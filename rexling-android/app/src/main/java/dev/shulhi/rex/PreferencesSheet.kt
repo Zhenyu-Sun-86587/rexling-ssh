@@ -137,7 +137,7 @@ import androidx.compose.ui.unit.dp
                     .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                         Text("Adaptive toolbar Enter",style=SettingsType.row)
-                        Text("In Claude Code, Codex, and Pi, the toolbar offers the action your Android Enter key doesn’t.",
+                        Text("In Claude Code, Codex, OpenCode, and Pi, the toolbar offers the action your Android Enter key doesn’t.",
                             style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked=separateSendAndNewline,onCheckedChange=null)
