@@ -650,6 +650,8 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         onNetwork={preferencesOpen=false;networkSettings=true},onSshKeys={preferencesOpen=false;sshKeysSettings=true},onClose={preferencesOpen=false},shortcutGesture=model.shortcutGesture,onShortcutGesture=model::changeShortcutGesture,
         onNeovim={preferencesOpen=false;neovimSettings=true},arrowJoystickEnabled=model.arrowJoystickEnabled,onArrowJoystick=model::changeArrowJoystick,
         enterSubmits=model.enterSubmits,onEnterSubmits=model::changeEnterSubmits,
+        hideKeyboardAfterSending=model.hideKeyboardAfterSending,onHideKeyboardAfterSending=model::changeHideKeyboardAfterSending,
+        separateSendAndNewline=model.separateSendAndNewline,onSeparateSendAndNewline=model::changeSeparateSendAndNewline,
         toolbarWithKeyboardOnly=model.toolbarWithKeyboardOnly,onToolbarWithKeyboardOnly=model::changeToolbarWithKeyboardOnly,
         toolbarSystemColors=model.toolbarSystemColors,onToolbarSystemColors=model::changeToolbarSystemColors,
         compactHeaderMode=model.compactHeaderMode,onCompactHeaderMode=model::changeCompactHeaderMode,
@@ -745,6 +747,11 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
 ) {
     val navigation=WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     val toolbarCoversNavigation=!model.toolbarWithKeyboardOnly && !extendUnderNav
+    val enterAction = ToolbarEnterAction.resolve(
+        model.separateSendAndNewline && !client.controlModifier && !client.altModifier && !client.shiftModifier,
+        model.enterSubmits,
+        state.programs[state.selectedBlock].takeUnless { state.selectedBlock in state.cachedPrograms },
+    )
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
         .then(if(extendUnderNav || toolbarCoversNavigation) Modifier else Modifier.windowInsetsPadding(navigation))) {
         if(!sideTabs) TerminalTabs(windows,activeWindowId,state.connected && !state.creating && !changingSession,client::selectWindow,
@@ -768,6 +775,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                     inputKey=keyTarget,shortcutGesture=model.shortcutGesture,arrowJoystickEnabled=model.arrowJoystickEnabled,onPaste={onPaste()},
                     onPrompt=if(client.hasSemanticPrompts && !changingSession) client::scrollPrompt else null,
                     toolbarKeys=model.toolbarKeys,controlItems=model.controlItems,showTopDivider=sideTabs,
+                    enterAction=enterAction,onEnter={client.toolbarEnter(it,keyTarget)},
                     onKeyboard=onKeyboard.takeUnless {sideTabs})
             }
         }

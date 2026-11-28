@@ -41,7 +41,9 @@ import androidx.compose.ui.unit.dp
     keepScreenAwake: KeepScreenAwake=KeepScreenAwake.SYSTEM,onKeepScreenAwake: (KeepScreenAwake)->Unit={},onToolbar: ()->Unit={},onControlItems: ()->Unit={},onSshKeys: ()->Unit={},hazeState: dev.chrisbanes.haze.HazeState?=null,
     compactHeaderMode: CompactHeaderMode=CompactHeaderMode.NEVER,onCompactHeaderMode: (CompactHeaderMode)->Unit={},
     immersiveStatusBar: Boolean=false,onImmersiveStatusBar: (Boolean)->Unit={},
-    toolbarSystemColors: Boolean=false,onToolbarSystemColors: (Boolean)->Unit={}) {
+    toolbarSystemColors: Boolean=false,onToolbarSystemColors: (Boolean)->Unit={},
+    hideKeyboardAfterSending: Boolean=false,onHideKeyboardAfterSending: (Boolean)->Unit={},
+    separateSendAndNewline: Boolean=false,onSeparateSendAndNewline: (Boolean)->Unit={}) {
     // Built outside the sheet on purpose: the frost redraws when its host window draws, and inside the
     // sheet that host is the sheet's own window, which then redraws itself every frame while open.
     val frost=Modifier.drawerFrost(hazeState,BottomSheetDefaults.ExpandedShape)
@@ -129,6 +131,26 @@ import androidx.compose.ui.unit.dp
                         Text(if(enterSubmits) "Submits, like a hardware Enter. Hold toolbar Shift for a newline." else "A newline. Programs such as Claude Code insert a line instead of submitting.",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked=enterSubmits,onCheckedChange=null)
+                }
+                SettingsDivider()
+                Row(Modifier.fillMaxWidth().toggleable(separateSendAndNewline,role=Role.Switch,onValueChange=onSeparateSendAndNewline)
+                    .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text("Adaptive toolbar Enter",style=SettingsType.row)
+                        Text("In Claude Code, Codex, and Pi, the toolbar offers the action your Android Enter key doesn’t.",
+                            style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked=separateSendAndNewline,onCheckedChange=null)
+                }
+                SettingsDivider()
+                Row(Modifier.fillMaxWidth().toggleable(hideKeyboardAfterSending,role=Role.Switch,onValueChange=onHideKeyboardAfterSending)
+                    .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text("Hide keyboard after sending",style=SettingsType.row)
+                        Text("After sending with the toolbar, or with Android Enter when Keyboard Enter sends is on.",
+                            style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked=hideKeyboardAfterSending,onCheckedChange=null)
                 }
                 SettingsDivider()
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
