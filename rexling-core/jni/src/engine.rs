@@ -1435,7 +1435,7 @@ impl Actor {
             Some(text) if !text.is_empty() => {
                 let mut target = self.input_target();
                 target.block = block.to_owned();
-                self.start_input(target, false, &text).await
+                self.start_input(target, false, &text, value).await
             }
             None => self.mirror.scroll(block, Some(lines)),
             _ => Ok(()),
