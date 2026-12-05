@@ -41,13 +41,15 @@ import androidx.compose.ui.unit.dp
     keepScreenAwake: KeepScreenAwake=KeepScreenAwake.SYSTEM,onKeepScreenAwake: (KeepScreenAwake)->Unit={},onToolbar: ()->Unit={},onControlItems: ()->Unit={},onSshKeys: ()->Unit={},hazeState: dev.chrisbanes.haze.HazeState?=null,
     compactHeaderMode: CompactHeaderMode=CompactHeaderMode.NEVER,onCompactHeaderMode: (CompactHeaderMode)->Unit={},
     immersiveStatusBar: Boolean=false,onImmersiveStatusBar: (Boolean)->Unit={},
-    toolbarSystemColors: Boolean=false,onToolbarSystemColors: (Boolean)->Unit={}) {
+    toolbarSystemColors: Boolean=false,onToolbarSystemColors: (Boolean)->Unit={},
+    hideKeyboardAfterSending: Boolean=false,onHideKeyboardAfterSending: (Boolean)->Unit={},
+    separateSendAndNewline: Boolean=false,onSeparateSendAndNewline: (Boolean)->Unit={}) {
     SettingsDrawer("Preferences","Close preferences",onClose,hazeState) {
         Column(Modifier.fillMaxWidth().heightIn(max=600.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             SettingsSection("Display",compact=true) {
                 SettingsRow("Appearance","Themes and light or dark mode",SettingsGlyph.APPEARANCE,onAppearance)
                 SettingsDivider()
-                SettingsRow("Font size","Terminal text size",SettingsGlyph.FONT,onFont)
+                SettingsRow("Font size","Terminal text size by window width",SettingsGlyph.FONT,onFont)
                 SettingsDivider()
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                     Text("Compact top bar",style=SettingsType.paneTitle)
@@ -97,7 +99,7 @@ import androidx.compose.ui.unit.dp
                         .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                             Text("Use system colors for toolbar",style=SettingsType.row)
-                            Text("Follow Android’s light or dark palette while the keyboard is open.",
+                            Text("Fade to Android’s light or dark palette when the keyboard opens.",
                                 style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked=toolbarSystemColors,onCheckedChange=null)
@@ -120,6 +122,26 @@ import androidx.compose.ui.unit.dp
                         Text(if(enterSubmits) "Submits, like a hardware Enter. Hold toolbar Shift for a newline." else "A newline. Programs such as Claude Code insert a line instead of submitting.",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked=enterSubmits,onCheckedChange=null)
+                }
+                SettingsDivider()
+                Row(Modifier.fillMaxWidth().toggleable(separateSendAndNewline,role=Role.Switch,onValueChange=onSeparateSendAndNewline)
+                    .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text("Adaptive toolbar Enter",style=SettingsType.row)
+                        Text("In Claude Code, Codex, OpenCode, and Pi, the toolbar offers the action your Android Enter key doesn’t.",
+                            style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked=separateSendAndNewline,onCheckedChange=null)
+                }
+                SettingsDivider()
+                Row(Modifier.fillMaxWidth().toggleable(hideKeyboardAfterSending,role=Role.Switch,onValueChange=onHideKeyboardAfterSending)
+                    .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text("Hide keyboard after sending",style=SettingsType.row)
+                        Text("After sending with the toolbar, or with Android Enter when Keyboard Enter sends is on.",
+                            style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked=hideKeyboardAfterSending,onCheckedChange=null)
                 }
                 SettingsDivider()
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -301,7 +323,7 @@ private fun paneLayoutLabel(multiple: Boolean)=if(multiple) "Multiple panes" els
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun <T> PreferenceSegments(options: List<T>,selected: T,label: (T)->String,showCheck: Boolean=false,onSelect: (T)->Unit) {
+@Composable internal fun <T> PreferenceSegments(options: List<T>,selected: T,label: (T)->String,showCheck: Boolean=false,onSelect: (T)->Unit) {
     val colors=MaterialTheme.colorScheme
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed {index,option->

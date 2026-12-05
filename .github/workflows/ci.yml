@@ -155,6 +155,8 @@ jobs:
           "${device[@]}" install -t rexling-android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
           classes=dev.shulhi.rex.SettingsScreensTest,dev.shulhi.rex.AppearanceSheetTest,dev.shulhi.rex.HostsUiTest
+          classes+=,dev.shulhi.rex.ServerUrlCheckTest,dev.shulhi.rex.TerminalTextInputTest
+          classes+=',dev.shulhi.rex.KeyboardBarTest#holdingKeyboardPastesOnceWithoutTogglingAndTapStillToggles,dev.shulhi.rex.TerminalImageInputTest#imeEnterSubmitsPendingTextAndLeavesNewlineAndPasteAsText'
           timeout --kill-after=5s 10m "${device[@]}" shell am instrument -w -e class "$classes" \
             dev.shulhi.rex.ssh.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/instrumentation.log"
           # am instrument can return zero even when assertions fail or the app crashes.

@@ -48,13 +48,10 @@ same server editor with their address filled in; enter the remote SSH username b
 The launcher and About screen use the official Superlogical Rex beta icon at the user's request;
 Rexling SSH remains an independent, unofficial client.
 
-The keyboard icon opens terminal input without suggestions. The adjacent **中** button
-opens normal text input with Chinese composition and suggestions. Tap the other button
-to switch modes, or tap the active mode again to hide the keyboard. The terminal button defaults to the normal system keyboard with suggestions disabled, using
-the same editable connection as Chinese mode. **Preferences → Keyboard → Secure terminal
-keyboard** optionally restores the device's password-style keyboard and dummy editor. The
-**中** button enables composition and suggestions independently. Typing requests ownership when needed; it does not
-silently discard the first key. `RexInput` logs target readiness and character counts, never
+The keyboard icon opens the system keyboard. Use the keyboard’s language selector for
+Chinese composition. **Preferences → Keyboard → Secure terminal keyboard** enables the
+device’s password-style keyboard. Typing requests ownership when needed and queues input
+for the selected pane. `RexInput` logs target readiness and character counts, never
 input contents. Navigation retains the latest requested pane across slow replies and reconnects. After
 1.5 seconds it shows a waiting hint and Retry action without reverting to an earlier pane.
 Buffered keys go only to the acknowledged intended pane, with a bounded wait and an
@@ -63,6 +60,14 @@ skipped before they issue RPCs.
 Optional program metadata requests have a three-second per-request deadline and a bounded
 ten-second batch. Successful batches refresh every 15 seconds; a failed batch retries after
 30 seconds on its independent connection.
+
+**Preferences → Keyboard** offers **Adaptive toolbar Enter** for Claude Code, Codex,
+OpenCode and Pi, and **Hide keyboard after sending**. With Adaptive toolbar Enter enabled,
+the toolbar and the system keyboard offer separate actions for sending and inserting a newline.
+
+Open a terminal file link to save a remote file to the phone. **Undo** restores recently
+closed panes and tabs on Rex Server API revision 23 or later. The terminal menu shows
+program resume availability on Rex Server API revision 24 or later.
 
 Panes use the original swipe carousel. Simultaneous Split display and its extra live
 subscriptions have been removed. Creating server-side split panes remains supported;

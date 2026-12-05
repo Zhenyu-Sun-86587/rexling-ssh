@@ -9,17 +9,17 @@ import org.junit.Test
 class TerminalTextInputTest {
     private val instrumentation=InstrumentationRegistry.getInstrumentation()
 
-    @Test fun normalTerminalUsesTheSameEditableInputPathAsChineseWithoutSuggestions() {
+    @Test fun ordinaryTerminalEditorAcceptsCompositionWithoutSuggestions() {
         instrumentation.runOnMainSync {
             val sent=mutableListOf<String>()
-            val view=TerminalView(instrumentation.targetContext).apply {inputAvailable=true;onInput={sent+=it}}
+            val view=TerminalView(instrumentation.targetContext).apply {inputAvailable=true;keyboardSuggestions=false;onInput={sent+=it}}
             val info=EditorInfo();val input=view.onCreateInputConnection(info)!!
             assertEquals(InputType.TYPE_TEXT_VARIATION_NORMAL,info.inputType and InputType.TYPE_MASK_VARIATION)
             assertTrue(info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS!=0)
             input.setComposingText("abc",1);assertTrue(sent.isEmpty())
             input.commitText("abc",1);input.finishComposingText()
             input.commitText("\n",1);input.deleteSurroundingText(1,0)
-            assertEquals(listOf("abc","\r","\u007f"),sent)
+            assertEquals(listOf("abc","\n","\u007f"),sent)
         }
     }
     @Test fun terminalInputRetainsUpstreamFlagsAndWorksAcrossOwnership() {
@@ -38,24 +38,25 @@ class TerminalTextInputTest {
     @Test fun terminalCompositionAndRepeatedConnectionProbesDoNotLoseInput() {
         instrumentation.runOnMainSync {
             val sent=mutableListOf<String>()
-            val view=TerminalView(instrumentation.targetContext).apply {inputAvailable=true;secureKeyboard=true;onInput={sent+=it}}
+            val view=TerminalView(instrumentation.targetContext).apply {inputAvailable=true;keyboardSuggestions=false;onInput={sent+=it}}
+            val retired=view.onCreateInputConnection(EditorInfo())!!
+            assertTrue(retired.setComposingText("abc",1))
             val input=view.onCreateInputConnection(EditorInfo())!!
-            assertTrue(input.setComposingText("abc",1))
-            val probe=view.onCreateInputConnection(EditorInfo())!!
-            probe.closeConnection()
+            assertFalse(retired.finishComposingText())
+            retired.closeConnection()
             assertTrue(input.finishComposingText())
             assertTrue(input.finishComposingText())
-            assertTrue(view.onCreateInputConnection(EditorInfo())!!.commitText("你好",1))
+            assertTrue(input.commitText("你好",1))
             assertEquals(listOf("abc","你好"),sent)
             view.controlled=true;view.controlled=false
             assertTrue(input.commitText("z",1))
             assertEquals(listOf("abc","你好","z"),sent)
         }
     }
-    @Test fun chineseCompositionCommitsOnlyTheSelectedCandidateOnce() {
+    @Test fun ordinaryKeyboardCommitsOnlyTheSelectedChineseCandidateOnce() {
         instrumentation.runOnMainSync {
             val sent=mutableListOf<String>()
-            val view=TerminalView(instrumentation.targetContext).apply {controlled=true;textInput=true;onInput={sent+=it}}
+            val view=TerminalView(instrumentation.targetContext).apply {controlled=true;onInput={sent+=it}}
             val info=EditorInfo();val input=view.onCreateInputConnection(info)!!
             assertEquals(0,info.inputType and InputType.TYPE_MASK_VARIATION)
             assertEquals(0,info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
@@ -73,9 +74,9 @@ class TerminalTextInputTest {
     @Test fun modeAndPaneChangesRejectStaleImeCommits() {
         instrumentation.runOnMainSync {
             val sent=mutableListOf<String>();var pane="a"
-            val view=TerminalView(instrumentation.targetContext).apply {controlled=true;secureKeyboard=true;textInput=true;mouseTarget={pane};onInput={sent+=it}}
+            val view=TerminalView(instrumentation.targetContext).apply {controlled=true;mouseTarget={pane};onInput={sent+=it}}
             val old=view.onCreateInputConnection(EditorInfo())!!
-            old.setComposingText("ni",1);view.textInput=false
+            old.setComposingText("ni",1);view.secureKeyboard=true
             assertFalse(old.commitText("你",1));assertFalse(old.finishComposingText())
             val info=EditorInfo();val direct=view.onCreateInputConnection(info)!!
             assertEquals(InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,info.inputType and InputType.TYPE_MASK_VARIATION)

@@ -78,6 +78,7 @@ func TestSSHJumpTrustAuthenticationAndStream(t *testing.T) {
 	defer reset(t, configuration{})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	probe := probeOptions{BuiltIn: true, Key: targetKey, Jump: jump}
 	for _, check := range []struct {
 		trusted     map[string]string
 		host        string
@@ -88,6 +89,13 @@ func TestSSHJumpTrustAuthenticationAndStream(t *testing.T) {
 	} {
 		config.Trusted = check.trusted
 		reset(t, config)
+		if conn, err := dialProbe(ctx, target, probe); err == nil {
+			conn.Close()
+			t.Fatal("draft accepted an untrusted hop")
+		}
+		if prompts := status()["hosts"].([]hostPrompt); len(prompts) != 0 {
+			t.Fatalf("draft created a trust prompt: %+v", prompts)
+		}
 		if conn, err := dial(ctx, target+"/"); err == nil {
 			conn.Close()
 			t.Fatal("untrusted host accepted")
@@ -99,6 +107,17 @@ func TestSSHJumpTrustAuthenticationAndStream(t *testing.T) {
 	}
 	config.Trusted = map[string]string{jumpHost: jumpFingerprint, targetHost: targetFingerprint}
 	reset(t, config)
+	checked, err := dialProbe(ctx, target, probe)
+	if err != nil {
+		t.Fatalf("check via saved jump: %v", err)
+	}
+	checked.Close()
+	state.Lock()
+	probeClients := len(state.clients)
+	state.Unlock()
+	if probeClients != 0 {
+		t.Fatalf("draft cached %d SSH clients", probeClients)
+	}
 	conn, err := dial(ctx, target+"/")
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +152,12 @@ func TestSSHJumpDoesNotFallBackToDirect(t *testing.T) {
 		t.Fatalf("control: target must be reachable directly: %v", err)
 	}
 	conn.Close()
+	if conn, err := dialProbe(ctx, target, probeOptions{Key: targetKey, Jump: jump}); err == nil {
+		conn.Close()
+		t.Fatal("draft fell back to a direct SSH connection")
+	} else if !strings.Contains(err.Error(), "could not forward") {
+		t.Fatalf("draft used the wrong route: %v", err)
+	}
 	for _, tc := range []struct {
 		name  string
 		jumps map[string]string

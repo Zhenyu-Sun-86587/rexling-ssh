@@ -15,6 +15,12 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
+internal val TerminalFontSizes=8f..20f
+internal const val TerminalFontSizeStep=.5f
+internal const val HIDE_KEYBOARD_AFTER_SENDING = "keyboard_hide_after_sending"
+internal const val KEYBOARD_ENTER_SUBMITS = "keyboard_enter_submits"
+internal const val SEPARATE_SEND_AND_NEWLINE = "keyboard_separate_send_and_newline"
+
 class RexModel @JvmOverloads constructor(application: Application, preferenceName: String="rex") : AndroidViewModel(application) {
     internal var activityVisible by mutableStateOf(false)
         private set
@@ -71,6 +77,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     private var serverSwitchSerial=0L
     internal var pendingImageTarget: ImageTarget?=null
     internal val images=ImageUploads(application,viewModelScope)
+    internal val downloads=FileDownloads(application,viewModelScope)
     internal fun imageTarget(): ImageTarget? {
         val client=activeClient;val state=client.state.value
         if(!foreground || !state.connected || !state.controlled || state.creating || client.navigationRequest.pending || state.selectedBlock.isBlank()) return null
@@ -127,8 +134,22 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         immersiveStatusBar=value
         preferences.edit {putBoolean("immersive_status_bar",value)}
     }
-    var fontSize by mutableIntStateOf(preferences.getInt("font_size",10).coerceIn(8,20))
+    internal var fontSizes by mutableStateOf(TabWidthClass.entries.associateWith {profile->
+        val key=fontSizeKey(profile)
+        val previous=preferences.getInt(key,preferences.getInt("font_size",10))
+        // SharedPreferences stores integers and floats as different types.
+        preferences.getFloat("${key}_sp",previous.toFloat()).coerceIn(TerminalFontSizes)
+    })
         private set
+    private fun fontSizeKey(profile: TabWidthClass)="font_size_${profile.name.lowercase()}"
+
+    internal fun changeFontSize(profile: TabWidthClass,size: Float) {
+        val clamped=size.coerceIn(TerminalFontSizes)
+        if(fontSizes[profile]==clamped) return
+        fontSizes=fontSizes+(profile to clamped)
+        preferences.edit {putFloat("${fontSizeKey(profile)}_sp",clamped)}
+    }
+
     internal fun theme(dark: Boolean): AppTheme {
         val id=if(dark) darkTheme else lightTheme
         return ThemeCatalog.defaults.firstOrNull {it.id==id && it.terminal.dark==dark} ?: ThemeCatalog.resolve(themes,dark,id)
@@ -138,7 +159,6 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         if(theme.terminal.dark) darkTheme=id else lightTheme=id
         preferences.edit {putString(if(theme.terminal.dark) "dark_theme" else "light_theme",id)}
     }
-    fun changeFontSize(size: Int) {fontSize=size.coerceIn(8,20);preferences.edit {putInt("font_size",fontSize)}}
     var appearance by mutableStateOf(runCatching {Appearance.valueOf(preferences.getString("appearance","SYSTEM")!!)}.getOrDefault(Appearance.SYSTEM))
         private set
     internal var minimizeFloatingPanes by mutableStateOf(preferences.getBoolean("minimize_floating_panes",false))
@@ -208,9 +228,21 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         compactHeaderMode=value
         preferences.edit {putString("compact_header_mode",value.name)}
     }
-    internal var enterSubmits by mutableStateOf(preferences.getBoolean("keyboard_enter_submits",false))
+    internal var enterSubmits by mutableStateOf(preferences.getBoolean(KEYBOARD_ENTER_SUBMITS,false))
         private set
-    internal fun changeEnterSubmits(value: Boolean) {enterSubmits=value;preferences.edit {putBoolean("keyboard_enter_submits",value)}}
+    internal fun changeEnterSubmits(value: Boolean) {enterSubmits=value;preferences.edit {putBoolean(KEYBOARD_ENTER_SUBMITS,value)}}
+    internal var separateSendAndNewline by mutableStateOf(preferences.getBoolean(SEPARATE_SEND_AND_NEWLINE, false))
+        private set
+    internal fun changeSeparateSendAndNewline(value: Boolean) {
+        separateSendAndNewline = value
+        preferences.edit { putBoolean(SEPARATE_SEND_AND_NEWLINE, value) }
+    }
+    internal var hideKeyboardAfterSending by mutableStateOf(preferences.getBoolean(HIDE_KEYBOARD_AFTER_SENDING, false))
+        private set
+    internal fun changeHideKeyboardAfterSending(value: Boolean) {
+        hideKeyboardAfterSending = value
+        preferences.edit { putBoolean(HIDE_KEYBOARD_AFTER_SENDING, value) }
+    }
     internal var shortcutGesture by mutableStateOf(runCatching {ControlShortcutGesture.valueOf(preferences.getString("ctrl_shortcut_gesture","HOLD")!!)}.getOrDefault(ControlShortcutGesture.HOLD))
         private set
     internal fun changeShortcutGesture(value: ControlShortcutGesture) {shortcutGesture=value;preferences.edit {putString("ctrl_shortcut_gesture",value.name)}}
@@ -308,7 +340,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
             observers[profile.id]=viewModelScope.launch {
                 client.chromeState.collect {state->
                     val wasConnected=serverStatuses[profile.id]?.connected==true
-                    val next=ServerStatus(state.phase,state.error)
+                    val next=ServerStatus(state.phase,state.error,state.serverVersion)
                     if(serverStatuses[profile.id]!=next) serverStatuses=serverStatuses+(profile.id to next)
 
                     updateSessionTargets()

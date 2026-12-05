@@ -41,7 +41,7 @@ Android project. To select another JDK on macOS, run `./gradlew` directly from
 ```
 
 Open `rexling-android/` in Android Studio. Gradle runs the native build helper
-automatically. libghostty-vt is pinned to release 1.0.1. Ghostty revision, source checksums, Zig downloads and NDK version
+automatically. libghostty-vt is pinned to release 1.0.2. Ghostty revision, source checksums, Zig downloads and NDK version
 are pinned in `rexling-core/native/ghostty-source.json`. Rust dependencies share
 `rexling-core/Cargo.lock`. SSH and built-in Tailscale dependencies are pinned in
 `rexling-network/go.mod` and `go.sum`; the helper builds their Android shared library with the NDK. The AGP, Kotlin/Compose, Gradle and AndroidX versions
@@ -103,8 +103,8 @@ workspace commands. Protocol-probe usage and evidence are in
 The [Build and test workflow](.github/workflows/ci.yml) runs on pull requests,
 pushes to `main`, and manual dispatch. It runs Go tests, Rust tests and the host
 JNI smoke test, Android unit tests and debug lint, then verifies the ARM64 debug APK.
-A separate KVM-backed Android emulator job runs the settings, appearance, and hosts
-UI tests with a native x86_64 debug APK. In the run's **Artifacts** section,
+A separate KVM-backed Android emulator job runs settings, appearance, host editor,
+and terminal keyboard tests with a native x86_64 debug APK. In the run's **Artifacts** section,
 `android-emulator-ui` contains screenshots and logs, and `rexling-debug-arm64`
 contains the verified ARM64 debug APK.
 The debug APK cannot update a release-signed installation in place. CI does not

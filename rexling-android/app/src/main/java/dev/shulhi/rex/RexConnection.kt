@@ -136,6 +136,9 @@ internal class RexConnection(application: Application, private val scope: Corout
         val current=state.value
         val live=current.selectedBlock.ifBlank {if(current.phase=="preview") "preview" else ""}
         if(block!=live) return false
+        view.onImeSubmit = {
+            if (boundView?.get() === view) sendInput(TerminalInput.key("enter"), submit = true)
+        }
         view.onSemanticCopy={frame,col,row,output->
             val active=state.value
             if(!visible || !foreground || navigationRequest.pending || active.selectedBlock!=block) false
@@ -261,7 +264,24 @@ internal class RexConnection(application: Application, private val scope: Corout
     internal val selectionVersion: Long get()=navigationSerial
     internal fun imageInputTarget(): String = "$navigationSerial:${state.value.connectionEpoch}:${state.value.selectedSession}:${state.value.selectedBlock}"
     fun keyTarget(): String = "$keyEpoch:$navigationSerial:${state.value.selectedSession}:${state.value.selectedBlock}"
-    fun keyForTarget(name: String,target: String) {if(target==keyTarget()) key(name)}
+    fun keyForTarget(name: String,target: String) {
+        if(target==keyTarget()) type(TerminalInput.key(name))
+    }
+    internal fun toolbarEnter(action: ToolbarEnterAction, target: String) {
+        if (target != keyTarget()) return
+        val current = state.value
+        // Recheck the foreground program before sending a key from the rendered toolbar.
+        val expected = ToolbarEnterAction.resolve(
+            !controlModifier && !altModifier && !shiftModifier && preferences.getBoolean(SEPARATE_SEND_AND_NEWLINE, false),
+            preferences.getBoolean(KEYBOARD_ENTER_SUBMITS, false),
+            current.programs[current.selectedBlock].takeUnless { current.selectedBlock in current.cachedPrograms },
+        )
+        if (action != expected) return
+        when (action) {
+            ToolbarEnterAction.NEWLINE -> type("\n")
+            ToolbarEnterAction.ENTER, ToolbarEnterAction.SEND -> sendInput(TerminalInput.key("enter"), submit = true)
+        }
+    }
     internal fun neovimShortcut(item: NeovimShortcut,target: String): Boolean {
         expireNavigation()
         val current=state.value
@@ -619,6 +639,21 @@ internal class RexConnection(application: Application, private val scope: Corout
             command("close_tab","session" to session,"id" to id,"blocks" to org.json.JSONArray(blocks))
         }
     }
+    internal fun watchProgramResume(target: AppState, watch: Boolean) {
+        command("program_resume", "watch" to watch, "session" to target.selectedSession,
+            "block" to target.selectedBlock, "connectionEpoch" to target.connectionEpoch,
+            "navigationId" to target.navigationId)
+    }
+
+    internal fun undoClose(serial: Long) {
+        val current=state.value
+        if(!visible || !foreground || !current.connected || current.creating || navigationRequest.pending ||
+            current.undoClose?.serial!=serial) return
+        activation.navigate();resizeJob?.cancel();cancelKeyRepeats()
+        controlModifier=false;altModifier=false;shiftState=ShiftKeyState();keyboardRequest=""
+        command("undo_close","serial" to serial,"session" to current.selectedSession,
+            "connectionEpoch" to current.connectionEpoch,"navigationId" to current.navigationId)
+    }
     fun refresh() = command("refresh")
     fun claimActivePane(force: Boolean=false) {
         val current=state.value
@@ -660,6 +695,19 @@ internal class RexConnection(application: Application, private val scope: Corout
                 "navigationId" to current.navigationId,"connectionEpoch" to current.connectionEpoch,
                 "lines" to lines,"col" to col,"row" to row,"cw" to cw,"ch" to ch,"columns" to lastSize.first,"rows" to lastSize.second)
     }
+    private fun mirrorScrollTarget(session: String,window: String,block: String): AppState? {
+        val current=state.value
+        val request=mirrorRequest
+        return current.takeIf {visible && foreground && it.connected && !it.creating && !navigationRequest.pending &&
+            session==it.selectedSession && block!=it.selectedBlock &&
+            request.session==session && request.window==window && request.panes.any {pane->pane.block==block}}
+    }
+    internal fun wheelMirror(session: String,window: String,block: String,lines: Int,col: Int,row: Int,cw: Int,ch: Int) {
+        val current=mirrorScrollTarget(session,window,block) ?: return
+        command("wheel","mirror" to true,"session" to session,"window" to window,"block" to block,
+            "navigationId" to current.navigationId,"connectionEpoch" to current.connectionEpoch,
+            "lines" to lines,"col" to col,"row" to row,"cw" to cw,"ch" to ch)
+    }
     fun releaseControl() { discardWaitingInput("released");activation.release();resizeJob?.cancel();cancelKeyRepeats();controlModifier = false; altModifier = false;shiftState=ShiftKeyState();keyboardRequest=""; if(state.value.selectedBlock.isNotBlank()) command("release") }
     fun pause() {
         discardWaitingInput("background")
@@ -688,12 +736,18 @@ internal class RexConnection(application: Application, private val scope: Corout
         resetModifiers()
         try {view.flushComposingText()} finally {controlModifier=control;altModifier=alt;shiftState=shift}
     }
-    fun type(text: String) {
-        if(text.isEmpty()) return
+    fun type(text: String) = sendInput(text)
+
+    private fun sendInput(text: String, submit: Boolean = false) {
+        if (text.isEmpty()) return
+        boundView?.get()?.keyboardPan?.followCursor()
         flushImeComposition()
+        val hideKeyboard = submit && !controlModifier && !altModifier && !shiftModifier &&
+            preferences.getBoolean(HIDE_KEYBOARD_AFTER_SENDING, false)
         val input = TerminalInput.modified(text, controlModifier, altModifier, shiftModifier)
         controlModifier = false; altModifier = false;shiftState=shiftState.consume();keyboardRequest=""
-        deliverInput("input",input)
+        val sent = deliverInput("input",input)
+        if (sent && hideKeyboard) boundView?.get()?.hideKeyboard()
     }
     fun scrollPrompt(direction: Int) {
         val current=state.value
@@ -703,7 +757,12 @@ internal class RexConnection(application: Application, private val scope: Corout
     }
     fun scroll(lines: Int) {if(!navigationRequest.pending && state.value.screen!=null) command("scroll","block" to state.value.selectedBlock,"lines" to lines)}
     fun scrollToBottom() {if(!navigationRequest.pending && state.value.screen!=null) command("scroll","block" to state.value.selectedBlock,"bottom" to true)}
-    fun key(name: String) = type(TerminalInput.key(name))
+    internal fun scrollMirror(session: String,window: String,block: String,lines: Int,bottom: Boolean=false) {
+        val current=mirrorScrollTarget(session,window,block) ?: return
+        command("scroll","mirror" to true,"session" to session,"window" to window,"block" to block,
+            "navigationId" to current.navigationId,"connectionEpoch" to current.connectionEpoch,
+            "lines" to lines,"bottom" to bottom)
+    }
     fun paste(text: String) {flushImeComposition();deliverInput("paste",text)}
     fun resize(columns: Int, rows: Int) {
         val size = columns.coerceIn(1, 512) to rows.coerceIn(1, 256)

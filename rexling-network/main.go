@@ -215,6 +215,10 @@ func networkDial(ctx context.Context, endpoint string, address string) (net.Conn
 	state.Lock()
 	builtIn := state.config.builtInFor(endpoint)
 	state.Unlock()
+	return dialNetwork(ctx, builtIn, address)
+}
+
+func dialNetwork(ctx context.Context, builtIn bool, address string) (net.Conn, error) {
 	if builtIn {
 		server, err := tailServer()
 		if err != nil {
@@ -287,25 +291,33 @@ func sshClient(ctx context.Context, endpoint string, u *url.URL) (*ssh.Client, e
 	var jump *url.URL
 	if jumpEndpoint, ok := settings.Jumps[endpoint]; ok {
 		var err error
-		jump, err = url.Parse(jumpEndpoint)
-		if err != nil || jump.Scheme != "ssh" || jump.Hostname() == "" || jump.User.Username() == "" || jump.ForceQuery || jump.RawQuery != "" || jump.Fragment != "" {
-			return nil, errors.New("invalid saved SSH jump endpoint")
-		}
-		if _, hasPassword := jump.User.Password(); hasPassword {
-			return nil, errors.New("invalid saved SSH jump endpoint")
-		}
-		if hostIdentity(u) == hostIdentity(jump) {
-			return nil, errors.New("an SSH server cannot jump through itself")
-		}
-		jumpEndpoint = sshEndpoint(jumpEndpoint, jump)
-		if _, chained := settings.Jumps[jumpEndpoint]; chained {
-			return nil, errors.New("the SSH jump must be a direct server")
-		}
-		if settings.SSH[jumpEndpoint].Key == "" {
-			return nil, errors.New("assign an SSH key to the saved jump server")
+		jump, err = resolveSSHJump(settings, u, jumpEndpoint)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return sshClientFor(ctx, endpoint, u, jump, settings, generation)
+}
+
+func resolveSSHJump(settings configuration, target *url.URL, endpoint string) (*url.URL, error) {
+	jump, err := url.Parse(endpoint)
+	if err != nil || jump.Scheme != "ssh" || jump.Hostname() == "" || jump.User.Username() == "" || jump.ForceQuery || jump.RawQuery != "" || jump.Fragment != "" {
+		return nil, errors.New("invalid saved SSH jump endpoint")
+	}
+	if _, hasPassword := jump.User.Password(); hasPassword {
+		return nil, errors.New("invalid saved SSH jump endpoint")
+	}
+	if hostIdentity(target) == hostIdentity(jump) {
+		return nil, errors.New("an SSH server cannot jump through itself")
+	}
+	endpoint = sshEndpoint(endpoint, jump)
+	if _, chained := settings.Jumps[endpoint]; chained {
+		return nil, errors.New("the SSH jump must be a direct server")
+	}
+	if settings.SSH[endpoint].Key == "" {
+		return nil, errors.New("assign an SSH key to the saved jump server")
+	}
+	return jump, nil
 }
 
 func sshClientFor(ctx context.Context, endpoint string, u, jump *url.URL, settings configuration, generation uint64) (*ssh.Client, error) {
@@ -319,16 +331,8 @@ func sshClientFor(ctx context.Context, endpoint string, u, jump *url.URL, settin
 	if cached != nil {
 		return cached, nil
 	}
-	user := ""
-	if u.User != nil {
-		user = u.User.Username()
-	}
-	if user == "" {
-		return nil, errors.New("include the SSH username, such as ssh://alice@host")
-	}
-	config := &ssh.ClientConfig{User: user, Timeout: 20 * time.Second}
 	identity := hostIdentity(u)
-	config.HostKeyCallback = func(_ string, _ net.Addr, key ssh.PublicKey) error {
+	hostKey := func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		fingerprint := ssh.FingerprintSHA256(key)
 		state.Lock()
 		defer state.Unlock()
@@ -343,7 +347,7 @@ func sshClientFor(ctx context.Context, endpoint string, u, jump *url.URL, settin
 		state.prompts[identity] = hostPrompt{Host: identity, Fingerprint: fingerprint, Previous: trusted, Type: key.Type()}
 		return errors.New("review the SSH host fingerprint in Rexling")
 	}
-	config.BannerCallback = func(message string) error {
+	banner := func(message string) error {
 		state.Lock()
 		defer state.Unlock()
 		if generation != state.generation {
@@ -352,34 +356,19 @@ func sshClientFor(ctx context.Context, endpoint string, u, jump *url.URL, settin
 		state.banners[endpoint] = message
 		return nil
 	}
-	if credential := settings.SSH[endpoint]; credential.Key != "" {
-		signer, err := ssh.ParsePrivateKey([]byte(credential.Key))
-		if err != nil {
-			return nil, errors.New("could not read the saved SSH key")
+	client, err := openSSH(ctx, u, settings.SSH[endpoint].Key, hostKey, banner, func(ctx context.Context, address string) (net.Conn, error) {
+		if jump == nil {
+			return dialNetwork(ctx, settings.builtInFor(endpoint), address)
 		}
-		config.Auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
-	}
-	var connection net.Conn
-	var err error
-	if jump == nil {
-		connection, err = networkDial(ctx, endpoint, identity)
-	} else {
 		jumpEndpoint := sshEndpoint(settings.Jumps[endpoint], jump)
 		firstHop, err := sshClientFor(ctx, jumpEndpoint, jump, nil, settings, generation)
 		if err != nil {
 			return nil, fmt.Errorf("SSH jump %s: %w", hostIdentity(jump), err)
 		}
-		connection, err = firstHop.DialContext(ctx, "tcp", identity)
-		if err != nil {
-			return nil, fmt.Errorf("SSH jump %s could not forward to %s: %w", hostIdentity(jump), identity, err)
-		}
-	}
+		return forwardSSH(ctx, firstHop, hostIdentity(jump), address)
+	})
 	if err != nil {
 		return nil, err
-	}
-	client, err := sshHandshake(ctx, connection, identity, config)
-	if err != nil {
-		return nil, fmt.Errorf("SSH login failed: %w", err)
 	}
 	state.Lock()
 	if generation != state.generation {
@@ -401,7 +390,6 @@ func sshClientFor(ctx context.Context, endpoint string, u, jump *url.URL, settin
 	}()
 	return client, nil
 }
-
 func sshHandshake(ctx context.Context, connection net.Conn, identity string, config *ssh.ClientConfig) (*ssh.Client, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
@@ -443,7 +431,46 @@ func forgetSSHClient(endpoint string, client *ssh.Client) {
 	state.Unlock()
 }
 
-func rexSocket(ctx context.Context, client *ssh.Client, u *url.URL) (string, error) {
+func forwardSSH(ctx context.Context, jump *ssh.Client, gateway, target string) (net.Conn, error) {
+	connection, err := jump.DialContext(ctx, "tcp", target)
+	if err != nil {
+		return nil, fmt.Errorf("SSH jump %s could not forward to %s: %w", gateway, target, err)
+	}
+	return connection, nil
+}
+
+func openSSH(ctx context.Context, u *url.URL, key string, hostKey ssh.HostKeyCallback, banner ssh.BannerCallback,
+	dial func(context.Context, string) (net.Conn, error)) (*ssh.Client, error) {
+	user := ""
+	if u.User != nil {
+		user = u.User.Username()
+	}
+	if user == "" {
+		return nil, errors.New("include the SSH username, such as ssh://alice@host")
+	}
+	config := &ssh.ClientConfig{User: user, Timeout: 20 * time.Second}
+	identity := hostIdentity(u)
+	config.HostKeyCallback = hostKey
+	config.BannerCallback = banner
+	if key != "" {
+		signer, err := ssh.ParsePrivateKey([]byte(key))
+		if err != nil {
+			return nil, errors.New("could not read the saved SSH key")
+		}
+		config.Auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
+	}
+	connection, err := dial(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	client, err := sshHandshake(ctx, connection, identity, config)
+	if err != nil {
+		return nil, fmt.Errorf("SSH login failed: %w", err)
+	}
+	return client, nil
+}
+
+func rexSocket(ctx context.Context, client *ssh.Client, u *url.URL, probe bool) (string, error) {
 	if u.Path != "" && u.Path != "/" {
 		return u.Path, nil
 	}
@@ -455,8 +482,16 @@ func rexSocket(ctx context.Context, client *ssh.Client, u *url.URL) (string, err
 	stop := context.AfterFunc(ctx, func() { session.Close() })
 	defer stop()
 	// Match Rex's CLI discovery. No user text is interpolated into the command.
-	output, err := session.Output(`sh -c 'if command -v rex >/dev/null 2>&1; then r=rex; elif test -x "$HOME/.local/bin/rex"; then r="$HOME/.local/bin/rex"; else echo "Rex is not installed on this SSH host" >&2; exit 127; fi; case "${REX_AUTOSTART-}" in ""|1|t|T|true|TRUE|True) "$r" server start --json;; *) "$r" server status --json;; esac'`)
+	const locate = `sh -c 'if command -v rex >/dev/null 2>&1; then r=rex; elif test -x "$HOME/.local/bin/rex"; then r="$HOME/.local/bin/rex"; else echo "Rex is not installed on this SSH host" >&2; exit 127; fi; `
+	command := locate + `case "${REX_AUTOSTART-}" in ""|1|t|T|true|TRUE|True) "$r" server start --json;; *) "$r" server status --json;; esac'`
+	if probe {
+		command = locate + `"$r" --autostart=false server status --json'`
+	}
+	output, err := session.Output(command)
 	if err != nil {
+		if probe {
+			return "", errors.New("Rex is not running on this SSH host")
+		}
 		return "", errors.New("could not find or start Rex over SSH; install Rex on the host")
 	}
 	var status struct {
@@ -482,7 +517,7 @@ func dial(ctx context.Context, endpoint string) (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		path, err := rexSocket(ctx, client, u)
+		path, err := rexSocket(ctx, client, u, false)
 		if err == nil {
 			var conn net.Conn
 			conn, err = client.DialContext(ctx, "unix", path)
@@ -494,6 +529,10 @@ func dial(ctx context.Context, endpoint string) (net.Conn, error) {
 		client.Close()
 		return nil, err
 	}
+	return networkDial(ctx, endpoint, serverAddress(u))
+}
+
+func serverAddress(u *url.URL) string {
 	port := u.Port()
 	if port == "" {
 		if u.Scheme == "https" || u.Scheme == "wss" {
@@ -502,8 +541,99 @@ func dial(ctx context.Context, endpoint string) (net.Conn, error) {
 			port = "80"
 		}
 	}
-	return networkDial(ctx, endpoint, net.JoinHostPort(u.Hostname(), port))
+	return net.JoinHostPort(u.Hostname(), port)
 }
+
+type probeOptions struct {
+	BuiltIn bool   `json:"builtin"`
+	Key     string `json:"key"`
+	Jump    string `json:"jump"`
+}
+
+type probeSSHConn struct {
+	net.Conn
+	client *ssh.Client
+	jump   *ssh.Client
+}
+
+func (c probeSSHConn) Close() error {
+	defer c.closeClients()
+	return c.Conn.Close()
+}
+
+func (c probeSSHConn) closeClients() {
+	c.client.Close()
+	if c.jump != nil {
+		c.jump.Close()
+	}
+}
+
+func dialProbe(ctx context.Context, endpoint string, options probeOptions) (net.Conn, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme != "ssh" {
+		return dialNetwork(ctx, options.BuiltIn, serverAddress(u))
+	}
+	state.Lock()
+	settings := state.config
+	state.Unlock()
+	probe := probeSSHConn{}
+	dialTarget := func(ctx context.Context, address string) (net.Conn, error) {
+		return dialNetwork(ctx, options.BuiltIn, address)
+	}
+	if options.Jump != "" {
+		jump, err := resolveSSHJump(settings, u, options.Jump)
+		if err != nil {
+			return nil, err
+		}
+		gateway := hostIdentity(jump)
+		jumpEndpoint := sshEndpoint(options.Jump, jump)
+		probe.jump, err = openProbeSSH(ctx, jump, settings.SSH[jumpEndpoint].Key, settings.Trusted[gateway], func(ctx context.Context, address string) (net.Conn, error) {
+			return dialNetwork(ctx, settings.builtInFor(jumpEndpoint), address)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("SSH jump %s: %w", gateway, err)
+		}
+		dialTarget = func(ctx context.Context, address string) (net.Conn, error) {
+			return forwardSSH(ctx, probe.jump, gateway, address)
+		}
+	}
+	probe.client, err = openProbeSSH(ctx, u, options.Key, settings.Trusted[hostIdentity(u)], dialTarget)
+	if err != nil {
+		if probe.jump != nil {
+			probe.jump.Close()
+		}
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, probe.closeClients)
+	defer stop()
+	path, err := rexSocket(ctx, probe.client, u, true)
+	if err == nil {
+		probe.Conn, err = probe.client.DialContext(ctx, "unix", path)
+		if err == nil {
+			return probe, nil
+		}
+	}
+	probe.closeClients()
+	return nil, err
+}
+
+func openProbeSSH(ctx context.Context, u *url.URL, key, trusted string,
+	dial func(context.Context, string) (net.Conn, error)) (*ssh.Client, error) {
+	// A draft uses saved trust without creating new trust prompts or cached clients.
+	if trusted == "" {
+		return nil, errors.New("verify this SSH host when connecting")
+	}
+	return openSSH(ctx, u, key, func(_ string, _ net.Addr, hostKey ssh.PublicKey) error {
+		if ssh.FingerprintSHA256(hostKey) != trusted {
+			return errors.New("verify this SSH host when connecting")
+		}
+		return nil
+	}, nil, dial)
+}
+
 func status() map[string]any {
 	state.Lock()
 	builtIn := state.config.tailscaleEnabled()
@@ -615,6 +745,23 @@ func rexnet_dial(raw *C.char, milliseconds C.int, errorOut **C.char) C.int {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(milliseconds)*time.Millisecond)
 	defer cancel()
 	connection, err := dial(ctx, C.GoString(raw))
+	return relay(connection, err, errorOut)
+}
+
+//export rexnet_probe_dial
+func rexnet_probe_dial(raw *C.char, options *C.char, milliseconds C.int, errorOut **C.char) C.int {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(milliseconds)*time.Millisecond)
+	defer cancel()
+	var draft probeOptions
+	err := json.Unmarshal([]byte(C.GoString(options)), &draft)
+	if err != nil {
+		return relay(nil, err, errorOut)
+	}
+	connection, err := dialProbe(ctx, C.GoString(raw), draft)
+	return relay(connection, err, errorOut)
+}
+
+func relay(connection net.Conn, err error, errorOut **C.char) C.int {
 	if err != nil {
 		*errorOut = C.CString(err.Error())
 		return -1

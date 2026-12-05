@@ -73,6 +73,8 @@ class TerminalView(context: Context) : View(context) {
     var onPaneDrag: ((Float, Boolean) -> Unit)? = null
     var onPaneDragEnd: ((Float, Float) -> Unit)? = null
     internal var onPaneControlsTap: ((Float,Float)->Boolean)?=null
+    internal var onFocusTap: (()->Unit)?=null
+    private val acceptsPointer: Boolean get()=interactive || onFocusTap!=null
     private var startX=0f
     private var startY=0f
     private var dragging=false
@@ -86,9 +88,11 @@ class TerminalView(context: Context) : View(context) {
     internal var onImage: (Uri,()->Unit)->Boolean = {_,release->release();false}
     internal var onPaste: ()->Boolean = {false}
     var onInput: (String) -> Unit = {}
+    internal var onImeSubmit: (() -> Unit)? = null
     internal var onInputConnectionReady: ()->Unit = {}
     var onScroll: (Int) -> Unit = {}
     var onWheel: (Int,Int,Int,Int,Int) -> Unit = {lines,_,_,_,_->onScroll(lines)}
+    internal var keyboardPan: TerminalImePanState?=null
     var onActivate: (Boolean) -> Unit = {}
     var onMouseClick: (Int,Int,Int,Int) -> Unit = {_,_,_,_->}
     internal var onSemanticCopy: ((TerminalScreen,Int,Int,Boolean)->Boolean)?=null
@@ -167,17 +171,9 @@ class TerminalView(context: Context) : View(context) {
         set(value) {
             if(field!=value) {
                 field=value
-                if(!textInput) {
-                    inputGeneration++;composing="";composingCursor=0;imeEditable=null;flushImeEditor=null
-                    (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).restartInput(this)
-                }
+                inputGeneration++;composing="";composingCursor=0;imeEditable=null;flushImeEditor=null
+                if(acceptsInput && hasFocus()) (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).restartInput(this)
             }
-        }
-    var textInput: Boolean = false
-        set(value) {
-            if(field==value) return
-            field=value;inputGeneration++;composing="";composingCursor=0;imeEditable=null;flushImeEditor=null;invalidate()
-            (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).restartInput(this)
         }
     var textSp: Float = 10f
         set(value) { if (field != value) { field = value; metrics(); invalidate() } }
@@ -202,6 +198,7 @@ class TerminalView(context: Context) : View(context) {
     private var recordedApplicationLines: List<List<TerminalCell>>?=null
     private var reuseApplicationRowsUntil=0L
     private var suppressScrollTap=false
+    private var draggedKeyboardViewport=false
     private val linkIndex=TerminalLinks.Index()
     private var recorded= arrayOfNulls<RecordedRow>(0)
     private var rowGeometry=""
@@ -561,6 +558,15 @@ class TerminalView(context: Context) : View(context) {
             invalidate()
         }
     }
+    private fun dragScroll(pixels: Float) {
+        val frame=screen ?: return
+        // Scrollback can reveal earlier text on its own. Application wheel events cannot expose
+        // the clipped part of this terminal view, so give the local viewport first use of the drag.
+        val remaining=if(pixels>0 || frame.scroll.offset==0L || (frame.applicationScroll && frame.scroll.below==0L))
+            keyboardPan?.consumeDrag(pixels) ?: pixels else pixels
+        if(remaining!=pixels) draggedKeyboardViewport=true
+        if(remaining!=0f) scrollByPixels(remaining)
+    }
     internal val scrollTranslation: Float get()=screen?.let {slideFor(it)} ?: 0f
     private fun slideFor(frame: TerminalScreen): Float {
         // Image placements outside the viewport are not yet available. Keep their
@@ -598,6 +604,10 @@ class TerminalView(context: Context) : View(context) {
 
     private fun finishTap(x: Float,y: Float,showKeyboard: Boolean) {
         if(pressedMouseTarget!=mouseTarget()) return
+        if(!interactive) {
+            onFocusTap?.invoke()
+            return
+        }
         val link=pressedLink
         if(link==null) terminalTap(x,y,showKeyboard)
         else if(link==linkAt(x,y)) onOpenLink(link.url)
@@ -624,14 +634,14 @@ class TerminalView(context: Context) : View(context) {
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if(interactive && event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+        if(acceptsPointer && event.isFromSource(InputDevice.SOURCE_MOUSE) &&
             event.actionButton==MotionEvent.BUTTON_PRIMARY &&
             event.actionMasked in MotionEvent.ACTION_BUTTON_PRESS..MotionEvent.ACTION_BUTTON_RELEASE) {
             primaryPointerButton(event.actionMasked==MotionEvent.ACTION_BUTTON_PRESS,event.x,event.y)
             return true
         }
         if(selection!=null && event.actionMasked==MotionEvent.ACTION_SCROLL) return true
-        if(interactive && event.actionMasked==MotionEvent.ACTION_SCROLL) {
+        if(acceptsPointer && event.actionMasked==MotionEvent.ACTION_SCROLL) {
             val lines=(-event.getAxisValue(MotionEvent.AXIS_VSCROLL)*3).roundToInt()
             if(lines!=0) {
                 scrollMotion.reset()
@@ -646,8 +656,7 @@ class TerminalView(context: Context) : View(context) {
     fun hideKeyboard() {
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(windowToken, 0)
     }
-    fun keyboard(textMode: Boolean=textInput) {
-        textInput=textMode
+    fun keyboard() {
         if (!acceptsInput) return
         requestFocus()
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(this, 0)
@@ -677,17 +686,17 @@ class TerminalView(context: Context) : View(context) {
         catch (_: SecurityException) {Toast.makeText(context,"Could not share this link",Toast.LENGTH_SHORT).show()}
     }
     internal fun selectedLinkAction(action: TerminalLinkAction): Boolean {
-        val url=selectionLink?.url?.let(TerminalLinks::webUrl) ?: return false
+        val url=selectionLink?.url?.let(TerminalLinks::openableUrl) ?: return false
         when(action) {
             TerminalLinkAction.OPEN->onOpenLink(url)
             TerminalLinkAction.COPY_ADDRESS->(context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText("Web link",url))
+                .setPrimaryClip(ClipData.newPlainText("Terminal link",url))
             TerminalLinkAction.SHARE->onShareLink(url)
         }
         clearSelection();return true
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if(!interactive) return false
+        if(!acceptsPointer) return false
         val fromMouse=event.isFromSource(InputDevice.SOURCE_MOUSE)
         if(event.actionMasked==MotionEvent.ACTION_DOWN) {
             pointerPress=null
@@ -695,7 +704,9 @@ class TerminalView(context: Context) : View(context) {
         }
         if(event.actionMasked==MotionEvent.ACTION_UP || event.actionMasked==MotionEvent.ACTION_CANCEL) mouseTouch=false
         if(selectionTouch || selection!=null) return selectionEvent(event)
-        if(event.actionMasked==MotionEvent.ACTION_DOWN) {touchVelocity?.recycle();touchVelocity=VelocityTracker.obtain()}
+        if(event.actionMasked==MotionEvent.ACTION_DOWN) {
+            touchVelocity?.recycle();touchVelocity=VelocityTracker.obtain();draggedKeyboardViewport=false
+        }
         val sample=MotionEvent.obtain(event)
         sample.offsetLocation(event.rawX-event.x,event.rawY-event.y)
         touchVelocity?.addMovement(sample);sample.recycle()
@@ -710,7 +721,7 @@ class TerminalView(context: Context) : View(context) {
                     if(kotlin.math.abs(dx)>slop || kotlin.math.abs(dy)>slop) removeCallbacks(longPress)
                     if(!scrolling && kotlin.math.abs(dx)>slop && kotlin.math.abs(dx)>kotlin.math.abs(dy)*1.5f) dragging=true
                     if(!dragging && kotlin.math.abs(dy)>slop && kotlin.math.abs(dy)>kotlin.math.abs(dx)*1.5f) {scrolling=true;paneGesture.cancel()}
-                    if(scrolling) {scrollByPixels(lastScrollY-event.rawY);lastScrollY=event.rawY}
+                    if(scrolling) {dragScroll(lastScrollY-event.rawY);lastScrollY=event.rawY}
                     else if(dragging) onPaneDrag?.invoke(dx,true)
                 }
             }
@@ -720,7 +731,7 @@ class TerminalView(context: Context) : View(context) {
                 val velocity=-(touchVelocity?.yVelocity ?: 0f).toInt()
                 val frame=screen
                 val history=frame?.scroll?.takeUnless {frame.applicationScroll && it.below==0L}
-                if(history!=null && history.available>0) {
+                if(!draggedKeyboardViewport && history!=null && history.available>0) {
                     val minimum=-(history.offset.toDouble()*cellHeight).coerceAtMost(1000000.0).toInt()
                     val maximum=(history.below.toDouble()*cellHeight).coerceAtMost(1000000.0).toInt()
                     lastFlingY=0;scrollFling.fling(0,0,0,velocity,0,0,minimum,maximum);postInvalidateOnAnimation()
@@ -731,7 +742,7 @@ class TerminalView(context: Context) : View(context) {
                 onPaneDragEnd?.invoke(event.rawX-startX,touchVelocity?.xVelocity ?: 0f);dragging=false;paneGesture.cancel()
             } else when (paneGesture.finish(event.x, event.y)) {
                 PaneGesture.Result.TAP -> if(!suppressScrollTap) {
-                    val openedControls=!fromMouse && pressedLink==null && onPaneControlsTap?.invoke(event.x,event.y)==true
+                    val openedControls=interactive && !fromMouse && pressedLink==null && onPaneControlsTap?.invoke(event.x,event.y)==true
                     if(!openedControls) finishTap(event.x,event.y,showKeyboard=!fromMouse)
                 }
                 PaneGesture.Result.NEXT -> onPaneSwipe(1)
@@ -831,10 +842,12 @@ class TerminalView(context: Context) : View(context) {
                     menu.add(0,0x524504,3,"Copy command").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
                     menu.add(0,0x524505,4,"Copy output").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
                 }
-                if(selectionLink!=null) {
-                    menu.add(0,0x524501,2,"Open link").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+                selectionLink?.let {link->
+                    val isFile=TerminalLinks.filePath(link.url)!=null
+                    val openLabel=if(isFile) "Download file" else "Open link"
+                    menu.add(0,0x524501,2,openLabel).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
                     menu.add(0,0x524502,3,"Copy link address").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-                    menu.add(0,0x524503,4,"Share link").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+                    if(!isFile) menu.add(0,0x524503,4,"Share link").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
                 }
                 return true
             }
@@ -892,12 +905,18 @@ class TerminalView(context: Context) : View(context) {
             (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).restartInput(this)
         }
     }
-    override fun performClick(): Boolean { super.performClick();if(interactive) {if(controlled) keyboard() else onActivate(true)};return true }
+    override fun performClick(): Boolean {
+        super.performClick()
+        if(!interactive) onFocusTap?.invoke()
+        else if(controlled) keyboard()
+        else onActivate(true)
+        return true
+    }
     override fun onCheckIsTextEditor() = acceptsInput
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!acceptsInput) {DevelopLog.event("ime","create blocked interactive=$interactive owned=$controlled available=$inputAvailable");return null}
-        val secure=!textInput && secureKeyboard
-        val suggestions=!secure && (textInput || keyboardSuggestions)
+        val secure=secureKeyboard
+        val suggestions=!secure && keyboardSuggestions
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             (if(suggestions) InputType.TYPE_TEXT_FLAG_AUTO_CORRECT else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) or
             (if(secure) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_NORMAL)
@@ -906,7 +925,7 @@ class TerminalView(context: Context) : View(context) {
         val imageTarget=imageInputTarget()
         val generation=inputGeneration
         val connectionId=++imeConnectionSerial
-        DevelopLog.event("ime","create view=${System.identityHashCode(this)} connection=$connectionId textMode=$textInput secure=$secure generation=$generation owned=$controlled available=$inputAvailable focused=${hasFocus()}")
+        DevelopLog.event("ime","create view=${System.identityHashCode(this)} connection=$connectionId secure=$secure generation=$generation owned=$controlled available=$inputAvailable focused=${hasFocus()}")
         // Dummy mode must not use BaseInputConnection's composing implementation:
         // it synthesizes key events and clears the buffer instead of keeping preedit.
         if(secure) {
@@ -930,6 +949,7 @@ class TerminalView(context: Context) : View(context) {
                 }
                 override fun commitText(text: CharSequence?,newCursorPosition: Int): Boolean {
                     if(!valid()) return false
+                    if(text?.toString() in listOf("\n","\r")) {sendEnter();return true}
                     preedit="";composing="";submit(text?.toString().orEmpty());invalidate();return true
                 }
                 override fun setComposingText(text: CharSequence?,newCursorPosition: Int): Boolean {
@@ -940,6 +960,10 @@ class TerminalView(context: Context) : View(context) {
                 override fun finishComposingText(): Boolean {
                     if(!valid()) return false
                     val text=preedit;preedit="";composing="";submit(text);invalidate();return true
+                }
+                private fun sendEnter() {
+                    finishComposingText()
+                    onImeSubmit?.invoke() ?: onInput("\r")
                 }
                 private fun delete(before: Int,after: Int,codePoints: Boolean): Boolean {
                     if(!valid() || before<0 || after<0) return false
@@ -957,10 +981,13 @@ class TerminalView(context: Context) : View(context) {
                     if(!valid()) return false
                     if(event.action!=KeyEvent.ACTION_DOWN) return true
                     DevelopLog.event("ime","terminal key printable=${event.unicodeChar!=0}")
-                    if(event.keyCode==KeyEvent.KEYCODE_ENTER) finishComposingText()
+                    if(event.keyCode==KeyEvent.KEYCODE_ENTER || event.keyCode==KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                        if(event.hasNoModifiers()) {sendEnter();return true}
+                        finishComposingText()
+                    }
                     return onKeyDown(event.keyCode,event)
                 }
-                override fun performEditorAction(actionCode: Int): Boolean {if(!valid()) return false;finishComposingText();onInput("\r");return true}
+                override fun performEditorAction(actionCode: Int): Boolean {if(!valid()) return false;sendEnter();return true}
                 override fun performContextMenuAction(id: Int): Boolean=if(id==android.R.id.paste || id==android.R.id.pasteAsPlainText) valid() && onPaste() else super.performContextMenuAction(id)
                 override fun commitContent(info: android.view.inputmethod.InputContentInfo,flags: Int,opts: android.os.Bundle?): Boolean {
                     if(!valid() || imageMimeTypes.none {info.description.hasMimeType(it)}) return false
@@ -1008,10 +1035,22 @@ class TerminalView(context: Context) : View(context) {
                     getComposingSpanStart(editor),getComposingSpanEnd(editor))
             }
             private fun submit(text: String,cursor: Int) {
-                val keys=TerminalInput.imeKeys(imeLine.edit(text,cursor),imeEnterSubmits)
+                val edit=imeLine.edit(text,cursor)
+                val keys=TerminalInput.imeKeys(edit,imeEnterSubmits)
                 if(keys.isNotEmpty()) {
                     deliveringImeInput=true
-                    try {onInput(keys)} finally {deliveringImeInput=false}
+                    try {
+                        val onSubmit = onImeSubmit.takeIf { imeEnterSubmits && edit == "\n" }
+                        if (onSubmit != null) onSubmit() else onInput(keys)
+                    } finally {deliveringImeInput=false}
+                }
+            }
+            private fun sendEnter() {
+                pendingCommit = false
+                val onSubmit = onImeSubmit
+                if (onSubmit != null) onSubmit() else {
+                    flush()
+                    onInput("\r")
                 }
             }
             fun flush() {
@@ -1065,6 +1104,10 @@ class TerminalView(context: Context) : View(context) {
                 if(!active()) return false
                 DevelopLog.event("ime","text commit connection=$connectionId chars=${text?.length ?: 0}")
                 awake.activity();refreshCursorBlink()
+                if (imeEnterSubmits && text?.toString() == "\n") {
+                    sendEnter()
+                    return true
+                }
                 if(text!=null) {super.commitText(text,newCursorPosition);pendingCommit=true;commitPending()}
                 return true
             }
@@ -1116,12 +1159,21 @@ class TerminalView(context: Context) : View(context) {
                     }
                     edited();return true
                 }
+                if (imeEnterSubmits && event.hasNoModifiers() &&
+                    (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                    awake.activity();refreshCursorBlink()
+                    sendEnter()
+                    return true
+                }
                 if(editor.isNotEmpty()) flushComposingText(restartIme=false)
                 return onKeyDown(event.keyCode,event)
             }
             override fun performEditorAction(actionCode: Int): Boolean {
                 if(!active()) return false
-                batchDepth=0;finishComposingText();flush();onInput("\r");return true
+                if (imeEnterSubmits) sendEnter() else {
+                    batchDepth=0;finishComposingText();flush();onInput("\r")
+                }
+                return true
             }
             override fun closeConnection() {
                 DevelopLog.event("ime","close connection=$connectionId mode=text composingChars=${editor.length}")

@@ -20,6 +20,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -37,6 +38,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -44,6 +46,8 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -51,6 +55,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,9 +77,7 @@ class MainActivity : ComponentActivity() {
             val dark=when(model.appearance) {Appearance.SYSTEM->isSystemInDarkTheme();Appearance.DARK->true;Appearance.LIGHT->false}
             val immersive=model.immersiveStatusBar
             LaunchedEffect(immersive) {window.applyImmersiveStatusBar(immersive)}
-            SideEffect {WindowCompat.getInsetsController(window,window.decorView).apply {
-                isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark
-            }}
+            SideEffect {WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=!dark}
             CompositionLocalProvider(LocalImmersiveStatusBar provides immersive) {
                 RexTheme(dark,model.theme(dark)) {RexApp(model)}
             }
@@ -134,6 +137,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     val window=windows.firstOrNull {w->w.blocks.any {it.id==displayedBlock}} ?: windows.firstOrNull {it.blocks.isNotEmpty()}
     val activeWindowId=window?.id.orEmpty()
     val ready=state.connected && !navigation.pending && !state.creating
+    var dismissedUndo by remember(client) {mutableLongStateOf(0)}
     val keyTarget=client.keyTarget()
     val terminalHaze=remember {HazeState()}
     val workspaceHaze=remember {HazeState()}
@@ -157,10 +161,8 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     var controlSettings by remember {mutableStateOf(false)}
     var alerts by remember {mutableStateOf(false)}
     var closeTarget by remember {mutableStateOf<TerminalCloseTarget?>(null)}
-    val fontSize=model.fontSize
     var fontPicker by remember {mutableStateOf(false)}
     var terminalView by remember {mutableStateOf<TerminalView?>(null)}
-    var textKeyboard by rememberSaveable {mutableStateOf(false)}
     val context=LocalContext.current
     val diagnosticScope=rememberCoroutineScope()
     val diagnosticExport=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) {uri->
@@ -226,9 +228,11 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     @OptIn(ExperimentalLayoutApi::class) val keyboardShown=WindowInsets.isImeVisible
     val toolbarHidden=model.toolbarWithKeyboardOnly && !keyboardShown
     val tabWidth=currentTabWidth()
+    val fontSize=model.fontSizes.getValue(tabWidth.first)
     // Whether the bottom panel shows (it then takes the bottom inset), and whether the terminal row
     // instead extends under the gesture handle: side tabs with the key toolbar hidden.
     val panelShown=state.connected || state.phase=="preview" || client.hasScreen
+    if(!panelShown || model.toolbarWithKeyboardOnly) AppGestureBarContrast(!palette.dark)
     val unfoldedFullScreen=isUnfoldedFullScreen()
     val paneOrientation=currentPaneOrientation()
     val multiplePanes=model.paneLayouts[paneOrientation]==true
@@ -291,6 +295,22 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     }
     var dockFloatingPane by remember(displayedSession,window?.id) {mutableStateOf<String?>(null)}
     val controlled=state.controlled && ready && client.hasScreen
+    fun showKeyboard() {
+        if(!controlled) client.takeControl()
+        terminalView?.keyboard()
+    }
+    fun toggleKeyboard() {if(controlled && keyboardVisible) terminalView?.hideKeyboard() else showKeyboard()}
+    val keyboardAction: (@Composable ()->Unit)?=when {
+        tabLayout.side -> ({
+            TerminalKeyboardButton(controlled,ready,keyboardVisible,readable=state.connected,inputKey=keyTarget,
+                onPaste={pasteClipboard()},onClick=::toggleKeyboard)
+        })
+        toolbarHidden -> ({
+            ChromeButton(ChromeIcon.KEYBOARD,if(controlled) "Show keyboard" else "Take control and show keyboard",
+                enabled=state.connected && state.selectedSession.isNotBlank(),onClick=::showKeyboard)
+        })
+        else -> null
+    }
     val paneObscured=menu || model.activityVisible || picker.isNotEmpty() || preferencesOpen || networkSettings || sshKeysSettings || servers || forwards || newSession || appearance || about || neovimSettings || toolbarSettings || controlSettings || alerts || fontPicker || closeTarget!=null || dockFloatingPane!=null
     val zoomed=window?.zoomed.orEmpty()
     val activityPaneIds=remember(chosen,tiles,floatingOverlay,zoomed) {activityPaneCandidates(chosen,tiles,floatingOverlay,zoomed)}
@@ -350,12 +370,6 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         if(index>=0 && blocks.size>1) client.prefetchPanes(listOf(blocks[Math.floorMod(index-1,blocks.size)].id,blocks[(index+1)%blocks.size].id).distinct())
     }
     LaunchedEffect(ready,chosen,client.hasScreen) {if(ready) client.claimActivePane()}
-    fun toggleKeyboard(textMode: Boolean) {
-        val hide=keyboardVisible && textKeyboard==textMode && controlled
-        textKeyboard=textMode
-        if(!controlled) client.takeControl()
-        if(hide) terminalView?.hideKeyboard() else terminalView?.keyboard(textMode)
-    }
     LaunchedEffect(controlled,terminalView) {
         if(controlled) {
             terminalView?.requestFocus()
@@ -367,7 +381,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     LaunchedEffect(controlled,client.keyboardRequest,terminalView,displayedBlock,menu,windowFocused) {
         val view=terminalView
         if(windowFocused && !menu && controlled && view!=null && client.keyboardRequest.isNotEmpty() && client.keyboardRequest==displayedBlock) {
-            view.keyboard(textKeyboard)
+            view.keyboard()
             client.keyboardShown()
         }
     }
@@ -429,9 +443,10 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                     val tabActions: @Composable (Boolean)->Unit={vertical->
                         TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
                             {model.showActivity(true)},{picker="tabs"},attentionCount=activityBadges.elsewhere,
-                            keyboardLabel=if(!controlled) "Take control and show keyboard" else "Show keyboard",
-                            onKeyboard=if(toolbarHidden) ({toggleKeyboard(false)}) else null,vertical=vertical)
+                            vertical=vertical,keyboard=keyboardAction)
                     }
+                    val railBackdrop=remember(tabLayout.position) {PaneSwipeBackdrop(tabLayout.position)}
+                    val swipeBackdrop=railBackdrop.takeIf {tabLayout.side && tiles==null && carouselBlocks.size>1}
                     val tabRail: @Composable ()->Unit={
                         TerminalTabRail(windows,activeWindowId,state.connected&&!state.creating&&!changingSession,client::selectWindow,client::tabPrograms,client::tabPaneIndex,
                             tabLayout.position,tabLayout.style,paneTitle={w,pane->state.titles[w.blocks.getOrNull(pane)?.id].orEmpty()},paneWorking={w->w.blocks.any {it.id in state.workingBlocks}},
@@ -441,11 +456,12 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                             onStyle={model.changeTabLayout(tabWidth.first,tabLayout.copy(style=it))},extendUnderNav=extendUnderNav,
                             onNewTab=client::createTab,windowWidthDp=tabWidth.second,
                             sessions=TabRailSessions(model.sessionTargets,currentSessionKey,model::selectSessionTarget),
-                            headerOverlap=currentHeaderOverlap) {
+                            headerOverlap=currentHeaderOverlap,swipeBackdrop=railBackdrop,hazeState=terminalHaze) {
                             tabActions(tabLayout.style==TabRailStyle.ICONS)
                         }
                     }
-                    if(blocks.isNotEmpty()) Row(Modifier.weight(1f).fillMaxWidth()) {
+                    if(blocks.isNotEmpty()) Row(Modifier.weight(1f).fillMaxWidth()
+                        .then(if(swipeBackdrop==null) Modifier else Modifier.clipToBounds())) {
                         if(tabLayout.position==TabBarPosition.LEFT) tabRail()
                         val paneCoordinates=remember {arrayOfNulls<LayoutCoordinates>(1)}
                         val viewLocation=remember {IntArray(2)}
@@ -462,7 +478,6 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                                 })) {
                         val onView: (TerminalView)->Unit={view->
                             view.secureKeyboard=model.secureTerminalKeyboard
-                            view.textInput=textKeyboard
                             if(tiles!=null) view.inputAvailable=ready && client.hasScreen && chosen==liveBlock
                             terminalView=view
                             view.onPaneControlsTap=if(singlePane==null) null else tap@{x,y->
@@ -476,8 +491,14 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                                 inCorner
                             }
                             view.onOpenLink={url->
+                                val remotePath=TerminalLinks.filePath(url)
                                 val loopback=LoopbackLink.parse(url)
-                                if(loopback==null) PortForwards.openBrowser(context,url)
+                                if(remotePath!=null) {
+                                    if(ready && chosen==liveBlock && displayedSession.isNotBlank()) {
+                                        model.downloads.offer(FileDownloadTarget(model.activeServer,displayedSession,chosen,remotePath))
+                                    } else model.downloads.notice="Wait for this pane to connect before downloading its file."
+                                }
+                                else if(loopback==null) PortForwards.openBrowser(context,url)
                                 else if(ready && chosen==liveBlock && displayedSession.isNotBlank()) {
                                     val sourceServer=model.activeServer;val sourceSession=displayedSession
                                     withUploadNetwork({if(model.servers.any {it.id==sourceServer.id && it.endpoint==sourceServer.endpoint}) PortForwards.openLink(context,sourceServer,sourceSession,loopback)})
@@ -491,7 +512,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                         }
                         else if(tiles!=null && window!=null) MultiPaneLayout(
                             client,displayedSession,window.id,tiles,chosen,liveBlock,controlled,state.programs,state.mirrorWaiting,
-                            fontSize.toFloat(),onFocus={id,grid->client.selectBlock(id,grid,keepTiled=true)},
+                            fontSize,onFocus={id,grid->client.selectBlock(id,grid,keepTiled=true)},
                             onView=onView,onImage=imageCommit,onPaste=::pasteClipboard,imeEnterSubmits=model.enterSubmits,
                             keyboardChrome={if(model.toolbarWithKeyboardOnly) toolbarHeight[0] else 0},
                             headerHeightSaved=currentHeaderSavings,headerOverlap=currentHeaderOverlap,
@@ -503,14 +524,14 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                             onClosePane={id->blocks.firstOrNull {it.id==id}?.let {closeTarget=closePaneTarget(it)}},
                             floatingMotion=floatingMotion,
                         )
-                        else LiveTerminal(client,carouselBlocks,chosen,liveBlock,state.programs,controlled,fontSize.toFloat(),ready,
+                        else LiveTerminal(client,carouselBlocks,chosen,liveBlock,state.programs,controlled,fontSize,ready,
                             client::type,client::scroll,client::wheel,client::takeControl,client::scrollToBottom,client::resize,::openPane,{picker="panes"},onView,
                             Modifier.fillMaxSize(),floatingDock=floating.isNotEmpty(),paneLayout=window?.layout.orEmpty(),titles=state.titles,directories=state.directories,
                             hazeState=terminalHaze,captureBackdrop=captureTerminal,onImage=imageCommit,onPaste=::pasteClipboard,imeEnterSubmits=model.enterSubmits,
                             keyboardChrome={if(model.toolbarWithKeyboardOnly) toolbarHeight[0] else 0},
                             headerHeightSaved=currentHeaderSavings,headerOverlap=currentHeaderOverlap,
                             squareCorners=squarePaneCorners,extendsUnderNavigation=extendUnderNav,
-                            navigationClearance=singlePaneNavigationClearance,bottomOverlayInset=bottomOverlayInset,floatingMotion=floatingMotion)
+                            navigationClearance=singlePaneNavigationClearance,bottomOverlayInset=bottomOverlayInset,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop)
                         if(showSinglePaneActions && window!=null && singlePane!=null) {
                             val placement=window.layout.firstOrNull {it.id==singlePane.id}
                             val tiledCount=window.layout.count {!it.floating}
@@ -549,13 +570,25 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                     if(state.connected || state.phase=="preview" || client.hasScreen) {
                         WorkspaceBottomBar(model,client,state,windows,activeWindowId,displayedSession,
                             tabLayout.side,extendUnderNav,changingSession,!workspaceBackdrop,activityBadges.tabs,
-                            ready && client.hasScreen,ready,keyboardVisible,keyTarget,toolbarHeight,
-                            onCloseTab={closeTarget=closeTabTarget(it)},onPaste=::pasteClipboard,textKeyboard=textKeyboard,
-                            onTextKeyboard={toggleKeyboard(true)},onKeyboard={toggleKeyboard(false)},actions={tabActions(false)})
+                            controlled,ready,keyboardVisible,keyTarget,toolbarHeight,
+                            onCloseTab={closeTarget=closeTabTarget(it)},onPaste=::pasteClipboard,onKeyboard=::toggleKeyboard,
+                            actions={tabActions(false)})
                     }
                 }
                 model.images.state?.let {status->ImageUploadOverlay(status,model.images::retry,model.images::cancel,
                     modifier=Modifier.align(Alignment.BottomEnd).padding(horizontal=16.dp).padding(bottom=if(state.connected) if(floating.isNotEmpty()) 152.dp else 112.dp else 16.dp),retryable=model.images.retryable,hazeState=terminalHaze)}
+                state.undoClose?.takeIf {ready && !paneObscured && it.serial!=dismissedUndo}?.let {close->
+                    Snackbar(
+                        modifier=Modifier.align(Alignment.BottomCenter).widthIn(max=380.dp).padding(horizontal=12.dp)
+                            .padding(bottom=if(tabLayout.side) 62.dp else 110.dp),
+                        action={TextButton(onClick={client.undoClose(close.serial)},
+                            colors=ButtonDefaults.textButtonColors(contentColor=SnackbarDefaults.actionColor)) {Text("Undo")}},
+                        dismissAction={IconButton(onClick={dismissedUndo=close.serial},
+                            modifier=Modifier.semantics {contentDescription="Dismiss Undo"}) {
+                            ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(18.dp),LocalContentColor.current)
+                        }},
+                    ) {Text(if(close.tab) "Tab closed" else "Pane closed")}
+                }
                 // Loading feedback must not resize the terminal grid during navigation.
                 if(state.creating)
                     LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp))
@@ -564,6 +597,13 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         }
     }
     if(menu) {
+        val showProgramResume=ready && chosenBlock!=null && chosen==liveBlock && state.supportsProgramResume
+        if(showProgramResume) {
+            DisposableEffect(client,state.selectedSession,liveBlock,state.connectionEpoch,state.navigationId) {
+                client.watchProgramResume(state,true)
+                onDispose {client.watchProgramResume(state,false)}
+            }
+        }
         val canTakeControl=ready && client.hasScreen
         val canAttach=controlled && model.images.state==null
         TerminalActionsDrawer(
@@ -601,6 +641,8 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                 TerminalDrawerAction("Servers · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {servers=true},
                 TerminalDrawerAction("Refresh sessions",ChromeIcon.REFRESH,enabled=state.connected) {client.refresh()},
             ),
+            showProgramResume=showProgramResume,
+            programResume=state.programResume,
             onPreferences={preferencesOpen=true},
             onClosePane=chosenBlock?.takeIf {ready}?.let {block-> {closeTarget=closePaneTarget(block)} },
             onDismiss={menu=false},
@@ -614,6 +656,8 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         onNetwork={preferencesOpen=false;networkSettings=true},onSshKeys={preferencesOpen=false;sshKeysSettings=true},onClose={preferencesOpen=false},shortcutGesture=model.shortcutGesture,onShortcutGesture=model::changeShortcutGesture,
         onNeovim={preferencesOpen=false;neovimSettings=true},arrowJoystickEnabled=model.arrowJoystickEnabled,onArrowJoystick=model::changeArrowJoystick,
         enterSubmits=model.enterSubmits,onEnterSubmits=model::changeEnterSubmits,
+        hideKeyboardAfterSending=model.hideKeyboardAfterSending,onHideKeyboardAfterSending=model::changeHideKeyboardAfterSending,
+        separateSendAndNewline=model.separateSendAndNewline,onSeparateSendAndNewline=model::changeSeparateSendAndNewline,
         toolbarWithKeyboardOnly=model.toolbarWithKeyboardOnly,onToolbarWithKeyboardOnly=model::changeToolbarWithKeyboardOnly,
         toolbarSystemColors=model.toolbarSystemColors,onToolbarSystemColors=model::changeToolbarSystemColors,
         compactHeaderMode=model.compactHeaderMode,onCompactHeaderMode=model::changeCompactHeaderMode,
@@ -640,6 +684,9 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         layout=model.neovimShortcutLayout,onLayout=model::changeNeovimShortcutLayout,effect=model.neovimShortcutEffect,onEffect=model::changeNeovimShortcutEffect,
         hapticsEnabled=model.neovimShortcutHaptics,onHaptics=model::changeNeovimShortcutHaptics,hazeState=settingsHaze)
     if(model.images.notice.isNotEmpty()) AlertDialog(onDismissRequest={model.images.notice=""},title={Text("File upload")},text={Text(model.images.notice)},confirmButton={TextButton(onClick={model.images.notice=""}) {Text("OK")}})
+    FileDownloadDialogs(model.downloads) {action->
+        withUploadNetwork(action) {model.downloads.notice="Allow local network access to download from this server."}
+    }
     if(about) AboutSheet(hazeState=settingsHaze) {about=false}
     if(alerts) BackgroundAlertsDialog(model,hazeState=settingsHaze) {alerts=false}
     if(forwards) PortForwardSheet(model.forwardServers(),model.activeServerId,workspaceHaze,onClose={forwards=false},onStart={id->
@@ -692,15 +739,17 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     }
     closeTarget?.let {target->
         AlertDialog(onDismissRequest={closeTarget=null},title={Text(if(target.tab) "Close tab?" else "Close pane?")},
-            text={Text(if(target.tab) "Close “${target.label}”? This ends every program in its ${target.blocks.size} pane${if(target.blocks.size==1) "" else "s"}."
+            text={Text(if(state.supportsUndoClose) "Close “${target.label}”? Rex can keep the running programs available briefly for Undo."
+                else if(target.tab) "Close “${target.label}”? This ends every program in its ${target.blocks.size} pane${if(target.blocks.size==1) "" else "s"}."
                 else "Close “${target.label}”? This ends the program running in this pane.")},
             confirmButton={TextButton(enabled=ready,onClick={closeTarget=null
+                menu=false
                 if(target.tab) client.closeTab(target.session,target.id,target.blocks) else client.closePane(target.session,target.id)
             }) {Text("Close",color=MaterialTheme.colorScheme.error)}},
             dismissButton={TextButton(onClick={closeTarget=null}) {Text("Cancel")}})
     }
     if(appearance) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),model::changeAppearance,model::chooseTheme,hazeState=settingsHaze) {appearance=false}
-    if(fontPicker) FontSizeDialog(fontSize,model::changeFontSize,hazeState=settingsHaze) {fontPicker=false}
+    if(fontPicker) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=settingsHaze) {fontPicker=false}
     if(newSession) NewSessionDialog(model.activeServer.label,ready,client::createSession) {newSession=false}
 
 }
@@ -709,10 +758,17 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     model: RexModel,client: RexConnection,state: AppState,windows: List<WindowItem>,activeWindowId: String,session: String,
     sideTabs: Boolean,extendUnderNav: Boolean,changingSession: Boolean,animateWorking: Boolean,tabAttention: Map<String,Int>,
     controlled: Boolean,ready: Boolean,keyboardVisible: Boolean,keyTarget: String,toolbarHeight: IntArray,
-    onCloseTab: (WindowItem)->Unit,onPaste: ()->Boolean,textKeyboard: Boolean,onTextKeyboard: ()->Unit,onKeyboard: ()->Unit,actions: @Composable ()->Unit,
+    onCloseTab: (WindowItem)->Unit,onPaste: ()->Boolean,onKeyboard: ()->Unit,actions: @Composable ()->Unit,
 ) {
+    val navigation=WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+    val toolbarCoversNavigation=!model.toolbarWithKeyboardOnly && !extendUnderNav
+    val enterAction = ToolbarEnterAction.resolve(
+        model.separateSendAndNewline && !client.controlModifier && !client.altModifier && !client.shiftModifier,
+        model.enterSubmits,
+        state.programs[state.selectedBlock].takeUnless { state.selectedBlock in state.cachedPrograms },
+    )
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
-        .then(if(extendUnderNav) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)))) {
+        .then(if(extendUnderNav || toolbarCoversNavigation) Modifier else Modifier.windowInsetsPadding(navigation))) {
         if(!sideTabs) TerminalTabs(windows,activeWindowId,state.connected && !state.creating && !changingSession,client::selectWindow,
             panePrograms=client::tabPrograms,selectedPane=client::tabPaneIndex,
             paneTitle={window,pane->state.titles[window.blocks.getOrNull(pane)?.id].orEmpty()},
@@ -727,29 +783,84 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
             },onNewTab=client::createTab,actions=actions)
         Box(Modifier.fillMaxWidth().then(if(model.toolbarWithKeyboardOnly)
             Modifier.keyboardRevealed(WindowInsets.ime,WindowInsets.navigationBars) {toolbarHeight[0]=it} else Modifier)) {
-            KeyboardToolbarTheme(model.toolbarSystemColors,keyboardVisible) {
+            KeyboardToolbarTheme(model.toolbarSystemColors,coverNavigation=toolbarCoversNavigation) {
                 KeyboardBar(controlled,ready,client.controlModifier,client.altModifier,client.shiftModifier,keyboardVisible,
                     client::toggleControl,client::toggleAlt,client::toggleShift,client::pressShift,client::releaseShift,
                     {client.keyForTarget(it,keyTarget)},readable=state.connected,onControlShortcut={client.controlShortcut(it,keyTarget)},
                     inputKey=keyTarget,shortcutGesture=model.shortcutGesture,arrowJoystickEnabled=model.arrowJoystickEnabled,onPaste={onPaste()},
                     onPrompt=if(client.hasSemanticPrompts && !changingSession) client::scrollPrompt else null,
-                    toolbarKeys=model.toolbarKeys,controlItems=model.controlItems,showTopDivider=sideTabs,textKeyboard=textKeyboard,onTextKeyboard=onTextKeyboard,onKeyboard=onKeyboard)
+                    toolbarKeys=model.toolbarKeys,controlItems=model.controlItems,showTopDivider=sideTabs,
+                    enterAction=enterAction,onEnter={client.toolbarEnter(it,keyTarget)},
+                    keysEnabled=ready && client.hasScreen,onKeyboard=onKeyboard.takeUnless {sideTabs})
             }
         }
     }
 }
 
-@Composable internal fun KeyboardToolbarTheme(enabled: Boolean,keyboardVisible: Boolean,content: @Composable ()->Unit) {
-    val systemColors=if(enabled && keyboardVisible && Build.VERSION.SDK_INT>=Build.VERSION_CODES.S) {
-        val context=LocalContext.current
-        val configuration=LocalConfiguration.current
-        val dark=isSystemInDarkTheme()
-        remember(context,configuration,dark) {
-            if(dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+@Composable private fun AppGestureBarContrast(useDarkHandle: Boolean) {
+    val window=LocalActivity.current?.window ?: return
+    LaunchedEffect(window,useDarkHandle) {
+        WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightNavigationBars=useDarkHandle
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun KeyboardToolbarTheme(
+    enabled: Boolean,
+    coverNavigation: Boolean=false,
+    ime: WindowInsets=WindowInsets.ime,
+    source: WindowInsets=WindowInsets.imeAnimationSource,
+    target: WindowInsets=WindowInsets.imeAnimationTarget,
+    navigation: WindowInsets=WindowInsets.navigationBars,
+    content: @Composable ()->Unit,
+) {
+    val navigationPadding=if(coverNavigation) Modifier.windowInsetsPadding(navigation.only(WindowInsetsSides.Bottom)) else Modifier
+    val appDark=LocalTerminalPalette.current.dark
+    if(!enabled || Build.VERSION.SDK_INT<Build.VERSION_CODES.S) {
+        if(coverNavigation) AppGestureBarContrast(!appDark)
+        Box(navigationPadding) {content()}
+        return
+    }
+    val context=LocalContext.current
+    val configuration=LocalConfiguration.current
+    val dark=isSystemInDarkTheme()
+    val systemColors=remember(context,configuration,dark) {
+        if(dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    }
+    val appColors=MaterialTheme.colorScheme
+    val density=LocalDensity.current
+    // Keep the fade in step with the keyboard's movement.
+    val blend by remember(ime,source,target,navigation,density) {
+        derivedStateOf {
+            val nav=navigation.getBottom(density)
+            val current=(ime.getBottom(density)-nav).coerceAtLeast(0)
+            val before=(source.getBottom(density)-nav).coerceAtLeast(0)
+            val after=(target.getBottom(density)-nav).coerceAtLeast(0)
+            when {
+                current==0 -> 0f
+                before>0 && after>0 -> 1f
+                else -> (current.toFloat()/maxOf(1,before,after)).coerceAtMost(1f)
+            }
         }
-    } else null
-    MaterialTheme(colorScheme=systemColors ?: MaterialTheme.colorScheme) {
-        Box(systemColors?.let {Modifier.background(it.surfaceContainer)} ?: Modifier) {content()}
+    }
+    val toolbarColors=when(blend) {
+        0f -> appColors
+        1f -> systemColors
+        else -> appColors.copy(
+            surface=lerp(appColors.surface,systemColors.surface,blend),
+            surfaceVariant=lerp(appColors.surfaceVariant,systemColors.surfaceVariant,blend),
+            surfaceContainer=lerp(appColors.surfaceContainer,systemColors.surfaceContainer,blend),
+            onSurface=lerp(appColors.onSurface,systemColors.onSurface,blend),
+            onSurfaceVariant=lerp(appColors.onSurfaceVariant,systemColors.onSurfaceVariant,blend),
+            primary=lerp(appColors.primary,systemColors.primary,blend),
+            onPrimary=lerp(appColors.onPrimary,systemColors.onPrimary,blend),
+            outline=lerp(appColors.outline,systemColors.outline,blend),
+        )
+    }
+    val background=lerp(appColors.surface,systemColors.surfaceContainer,blend)
+    if(coverNavigation) AppGestureBarContrast(if(blend==0f) !appDark else background.luminance()>.18f)
+    MaterialTheme(colorScheme=toolbarColors) {
+        Box(Modifier.background(background).then(navigationPadding)) {content()}
     }
 }
 
@@ -818,12 +929,12 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
     onInput: (String)->Unit,onScroll: (Int)->Unit,onWheel: (Int,Int,Int,Int,Int)->Unit,onActivate: (Boolean)->Unit,onBottom: ()->Unit,onDimensions: (Int,Int)->Unit,
     onSelect: (String)->Unit,onPanes: ()->Unit,onView: (TerminalView)->Unit,modifier: Modifier=Modifier,
     floatingDock: Boolean=false,paneLayout: List<PanePlacement> = emptyList(),titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),hazeState: HazeState?=null,captureBackdrop: Boolean=false,onImage: (android.net.Uri,()->Unit)->Boolean={_,release->release();false},onPaste: ()->Boolean={false},imeEnterSubmits: Boolean=false,keyboardChrome: ()->Int={0},squareCorners: Boolean=false,extendsUnderNavigation: Boolean=false,
-    navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},floatingMotion: FloatingPaneMotion?=null) {
+    navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null) {
     val layout by client.displayLayout.collectAsState()
     val screen=client.screenForLayout(layout)
     TerminalCarousel(blocks,chosen,liveBlock,screen,{client.paneFrames[it]},programs,controlled,fontSize,
         onInput,onScroll,onWheel,onActivate,onBottom,onDimensions,onSelect,onPanes,onView,modifier,client::bindTerminalView,onMouseClick=client::click,mouseTarget=client::keyTarget,onImage=onImage,onPaste=onPaste,imageTarget=client::imageInputTarget,bottomControlsInset=if(floatingDock) 56.dp else 0.dp,paneLayout=paneLayout,titles=titles,directories=directories,hazeState=hazeState,captureBackdrop=captureBackdrop,imeEnterSubmits=imeEnterSubmits,keyboardChrome=keyboardChrome,squareCorners=squareCorners,extendsUnderNavigation=extendsUnderNavigation,
-        navigationClearance=navigationClearance,bottomOverlayInset=bottomOverlayInset,headerHeightSaved=headerHeightSaved,headerOverlap=headerOverlap,floatingMotion=floatingMotion,inputReady=inputReady)
+        navigationClearance=navigationClearance,bottomOverlayInset=bottomOverlayInset,headerHeightSaved=headerHeightSaved,headerOverlap=headerOverlap,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,inputReady=inputReady)
 }
 
 @Composable private fun BackgroundAlertsDialog(model: RexModel,hazeState: HazeState?=null,onClose: ()->Unit) {
