@@ -55,12 +55,52 @@ class TerminalView(context: Context) : View(context) {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {if(event.actionMasked==MotionEvent.ACTION_DOWN) awake.activity();return super.dispatchTouchEvent(event)}
     var interactive = true
         set(value) {if(field!=value) {field=value;if(!value) {pointerPress=null;mouseTouch=false;clearSelection()};refreshCursorBlink()}}
+    private enum class SelectionTouchMode { NONE, HANDLE, SCROLL_OR_CLEAR, SCROLLING }
     private var selection: TerminalSelection?=null
     private var selectionMode: ActionMode?=null
     private var selectionLink: TerminalLink?=null
+    private var selectionLinkLine=0L
     private var selectionInputTarget: String?=null
     private var selectionTouch=false
+    private var selectionTouchMode=SelectionTouchMode.NONE
     private var moveSelectionAnchor=false
+    private var selectionDragX=0f
+    private var selectionDragY=0f
+    private var selectionPressX=0f
+    private var selectionPressY=0f
+    private var selectionScrollTarget: Long?=null
+    private var selectionScrollPixels=0f
+    private var selectionWheelDirection=0
+    private var selectionWheelUntil=0L
+    private var selectionAutoScrollLastMs=0L
+    private var selectionAutoScrollAccumulator=0f
+    private var selectionAutoScrolling=false
+    private val visibleSelectionRect=android.graphics.Rect()
+    private val selectionAutoScrollTick=object: Runnable {
+        override fun run() {
+            val current=selection
+            if(!selectionAutoScrolling || current==null || selectionTouchMode!=SelectionTouchMode.HANDLE) {
+                stopSelectionAutoScroll();return
+            }
+            val (direction,depth)=selectionEdgeScroll(selectionDragY)
+            if(direction==0 || !canScrollSelection(direction)) {
+                stopSelectionAutoScroll();return
+            }
+            val now=android.os.SystemClock.uptimeMillis()
+            val dt=(now-selectionAutoScrollLastMs).coerceIn(1L,100L)
+            selectionAutoScrollLastMs=now
+            val appScroll=current.frame.scroll.available==0L && current.frame.applicationScroll
+            val rate=if(appScroll) 4f+depth.coerceIn(0f,3f)*4f else 6f+depth.coerceIn(0f,3f)*14f
+            selectionAutoScrollAccumulator+=direction*rate*dt/1000f
+            val maxStep=if(appScroll) 1 else maxOf(1,current.frame.rows/3)
+            val step=selectionAutoScrollAccumulator.toInt().coerceIn(-maxStep,maxStep)
+            if(step!=0) {
+                selectionAutoScrollAccumulator-=step
+                scrollSelection(step)
+            }
+            postOnAnimation(this)
+        }
+    }
     private var pressedLink: TerminalLink?=null
     internal var onOpenLink: (String)->Unit={openWebLink(it)}
     internal var onForwardLink: ((ForwardLink)->Unit)?=null
@@ -134,6 +174,27 @@ class TerminalView(context: Context) : View(context) {
         val resetCursor=currentScreen?.let {it.cursorX!=value?.cursorX || it.cursorY!=value?.cursorY || it.cursorStyle!=value?.cursorStyle || it.cursorBlinking!=value?.cursorBlinking || it.scroll.below!=value?.scroll?.below} ?: true
         val columns=currentScreen?.columns;val rows=currentScreen?.rows;currentScreen=value;frameTraceToken=null
         if(columns!=value?.columns || rows!=value?.rows) {scrollMotion.reset();configureRendering()}
+        val activeSelection=selection
+        if(activeSelection!=null && value!=null) {
+            var updated=false
+            if(selectionScrollTarget!=null && activeSelection.updateFrame(value)) {
+                val target=selectionScrollTarget
+                if(target!=null && (value.scroll.offset==target ||
+                    (target<value.scroll.offset && value.scroll.offset==0L) ||
+                    (target>value.scroll.offset && value.scroll.offset>=value.scroll.available))) {
+                    selectionScrollTarget=null
+                }
+                updated=true
+            } else if(selectionWheelDirection!=0 && android.os.SystemClock.uptimeMillis()<=selectionWheelUntil &&
+                activeSelection.updateApplicationFrame(value,selectionWheelDirection)) {
+                updated=true
+            }
+            if(updated) {
+                if(selectionTouchMode==SelectionTouchMode.HANDLE) updateSelectionAt(selectionDragX,selectionDragY)
+                else updateSelectionLink()
+                selectionMode?.invalidateContentRect()
+            }
+        }
         reportCursorViewport()
         if(resetCursor) refreshCursorBlink()
         if(onDisplayFrame) invalidate() else postInvalidateOnAnimation()
@@ -614,7 +675,11 @@ class TerminalView(context: Context) : View(context) {
             primaryPointerButton(event.actionMasked==MotionEvent.ACTION_BUTTON_PRESS,event.x,event.y)
             return true
         }
-        if(selection!=null && event.actionMasked==MotionEvent.ACTION_SCROLL) return true
+        if(selection!=null && event.actionMasked==MotionEvent.ACTION_SCROLL) {
+            val lines=(-event.getAxisValue(MotionEvent.AXIS_VSCROLL)*3).roundToInt()
+            if(lines!=0) scrollSelection(lines)
+            return true
+        }
         if(acceptsPointer && event.actionMasked==MotionEvent.ACTION_SCROLL) {
             val lines=(-event.getAxisValue(MotionEvent.AXIS_VSCROLL)*3).roundToInt()
             if(lines!=0) {
@@ -757,40 +822,181 @@ class TerminalView(context: Context) : View(context) {
     }
     internal fun copySemanticSelection(output: Boolean): Boolean {
         val selected=selection ?: return false
-        if(!selected.frame.hasSemanticPrompt || selectionInputTarget!=imageInputTarget()) return false
-        if(onSemanticCopy?.invoke(selected.frame,selected.first.column,selected.first.row,output)!=true) return false
+        val row=selected.viewportRow(selected.first)
+        if(!selected.frame.hasSemanticPrompt || selectionInputTarget!=imageInputTarget() || row !in 0 until selected.frame.rows) return false
+        if(onSemanticCopy?.invoke(selected.frame,selected.first.column,row,output)!=true) return false
         selectionMode?.finish();return true
+    }
+    private fun selectionVisibleBounds(): Pair<Float,Float> {
+        val visible=isAttachedToWindow && getLocalVisibleRect(visibleSelectionRect) && !visibleSelectionRect.isEmpty
+        val headerBottom=keyboardPan?.headerBottomPx?.toFloat() ?: 0f
+        val top=if(visible) maxOf(insetTop,visibleSelectionRect.top.toFloat(),headerBottom) else insetTop
+        val bottom=if(visible) minOf(height-insetBottom,visibleSelectionRect.bottom.toFloat()) else height-insetBottom
+        return top to bottom
+    }
+    private fun selectionEdgeScroll(y: Float): Pair<Int,Float> {
+        val (visTop,visBottom)=selectionVisibleBounds()
+        val span=(visBottom-visTop).coerceAtLeast(1f)
+        val zone=maxOf(cellHeight*2.5f,48f*resources.displayMetrics.density).coerceAtMost(span/4f)
+        return when {
+            y<visTop+zone -> -1 to ((visTop+zone)-y)/zone
+            y>visBottom-zone -> 1 to (y-(visBottom-zone))/zone
+            else -> 0 to 0f
+        }
+    }
+    private fun canScrollSelection(direction: Int): Boolean {
+        val frame=selection?.frame ?: return false
+        val (visTop,visBottom)=selectionVisibleBounds()
+        if(direction<0 && visTop>insetTop+1f && keyboardPan!=null) return true
+        if(direction>0 && visBottom<height-insetBottom-1f && keyboardPan!=null) return true
+        if(frame.scroll.available==0L) return frame.applicationScroll
+        val currentOffset=selectionScrollTarget ?: frame.scroll.offset
+        return if(direction<0) currentOffset>0L else currentOffset<frame.scroll.available
+    }
+    private fun scrollSelection(lines: Int) {
+        val current=selection ?: return
+        if(lines==0) return
+        val frame=current.frame
+        val pixels=lines*cellHeight
+        val remainingPixels=if(lines>0 || frame.scroll.offset==0L || frame.scroll.available==0L)
+            keyboardPan?.consumeDrag(pixels) ?: pixels else pixels
+        if(remainingPixels!=pixels && selectionTouchMode==SelectionTouchMode.HANDLE) updateSelectionAt(selectionDragX,selectionDragY)
+        val remainingLines=(remainingPixels/cellHeight).roundToInt()
+        if(remainingLines==0) return
+        if(frame.scroll.available==0L) {
+            if(frame.applicationScroll) {
+                selectionWheelDirection=if(remainingLines<0) -1 else 1
+                selectionWheelUntil=android.os.SystemClock.uptimeMillis()+600L
+                sendWheel(remainingLines.coerceIn(-3,3),frame.columns/2,frame.rows/2)
+            }
+            return
+        }
+        val maxStep=maxOf(1,frame.rows-1)
+        val clamped=remainingLines.coerceIn(-maxStep,maxStep)
+        val from=(selectionScrollTarget ?: frame.scroll.offset).coerceIn(0,frame.scroll.available)
+        val next=(from+clamped).coerceIn(0,frame.scroll.available)
+        val actual=(next-from).toInt()
+        if(actual!=0) {
+            selectionScrollTarget=next
+            onScroll(actual)
+        }
+    }
+    private fun scrollSelectionPixels(pixels: Float) {
+        val frame=selection?.frame ?: return
+        val remaining=if(pixels>0 || frame.scroll.offset==0L || frame.scroll.available==0L)
+            keyboardPan?.consumeDrag(pixels) ?: pixels else pixels
+        if(remaining==0f || (frame.scroll.available==0L && !frame.applicationScroll)) return
+        selectionScrollPixels+=remaining
+        val lines=(selectionScrollPixels/cellHeight).toInt()
+        if(lines!=0) {
+            selectionScrollPixels-=lines*cellHeight
+            scrollSelection(lines)
+        }
+    }
+    private fun stopSelectionAutoScroll() {
+        selectionAutoScrolling=false
+        selectionAutoScrollAccumulator=0f
+        removeCallbacks(selectionAutoScrollTick)
+    }
+    private fun updateSelectionAutoScroll() {
+        if(selection==null || selectionTouchMode!=SelectionTouchMode.HANDLE) {stopSelectionAutoScroll();return}
+        val (direction,depth)=selectionEdgeScroll(selectionDragY)
+        if(direction==0 || !canScrollSelection(direction)) {stopSelectionAutoScroll();return}
+        if(!selectionAutoScrolling) {
+            selectionAutoScrolling=true
+            selectionAutoScrollLastMs=android.os.SystemClock.uptimeMillis()
+            selectionAutoScrollAccumulator=if(depth>=0.85f) direction*0.9f else 0f
+            postOnAnimation(selectionAutoScrollTick)
+        }
+    }
+    private fun updateSelectionLink() {
+        val current=selection ?: return
+        val link=selectionLink ?: return
+        if(current.first>TerminalSelection.Point(link.end-1,selectionLinkLine) || current.last<TerminalSelection.Point(link.start,selectionLinkLine)) {
+            selectionLink=null;selectionMode?.invalidate()
+        }
+    }
+    private fun updateSelectionAt(x: Float,y: Float) {
+        val current=selection ?: return
+        val (visTop,visBottom)=selectionVisibleBounds()
+        val clampedY=y.coerceIn(visTop,maxOf(visTop,visBottom-1f))
+        val col=floor((x-insetHorizontal)/cellWidth).toInt()
+        val row=floor((clampedY-insetTop)/cellHeight).toInt()
+        current.move(col,row,moveSelectionAnchor)
+        updateSelectionLink()
+        selectionMode?.invalidateContentRect();invalidate()
     }
     private fun clearSelection() {
         removeCallbacks(longPress)
-        selection=null;selectionLink=null;selectionInputTarget=null;selectionTouch=false
+        stopSelectionAutoScroll()
+        selection=null;selectionLink=null;selectionLinkLine=0L;selectionInputTarget=null
+        selectionTouch=false;selectionTouchMode=SelectionTouchMode.NONE
+        selectionScrollTarget=null;selectionScrollPixels=0f
+        selectionWheelDirection=0;selectionWheelUntil=0L
         val mode=selectionMode;selectionMode=null;mode?.finish();invalidate()
     }
     private fun selectionEvent(event: MotionEvent): Boolean {
         val current=selection
         when(event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                stopSelectionAutoScroll()
                 selectionTouch=true
                 if(current!=null) {
+                    val visibleRows=minOf(current.frame.rows,max(1,ceil(contentHeight/cellHeight).toInt()))
                     fun distance(point: TerminalSelection.Point,end: Boolean): Float {
+                        val row=current.viewportRow(point)
+                        if(row !in 0 until visibleRows) return Float.POSITIVE_INFINITY
                         val x=insetHorizontal+(if(end) current.endColumn(point) else point.column)*cellWidth
-                        val y=insetTop+(point.row+1)*cellHeight
+                        val y=insetTop+(row+1)*cellHeight
                         return kotlin.math.hypot(event.x-x,event.y-y)
                     }
-                    val a=distance(current.anchor,false);val b=distance(current.extent,true)
-                    if(minOf(a,b)<=28*resources.displayMetrics.density) moveSelectionAnchor=a<b
-                    else {clearSelection();selectionTouch=true}
+                    val dFirst=distance(current.first,false);val dLast=distance(current.last,true)
+                    if(minOf(dFirst,dLast)<=36*resources.displayMetrics.density) {
+                        val firstIsAnchor=current.anchor<=current.extent
+                        moveSelectionAnchor=if(dFirst<dLast) firstIsAnchor else !firstIsAnchor
+                        selectionTouchMode=SelectionTouchMode.HANDLE
+                        selectionDragX=event.x;selectionDragY=event.y
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    } else {
+                        selectionTouchMode=SelectionTouchMode.SCROLL_OR_CLEAR
+                        selectionPressX=event.rawX;selectionPressY=event.rawY
+                        lastScrollY=event.rawY;selectionScrollPixels=0f
+                    }
                 }
             }
             MotionEvent.ACTION_MOVE -> if(current!=null && event.pointerCount==1) {
-                current.move(((event.x-insetHorizontal)/cellWidth).toInt(),((event.y-insetTop)/cellHeight).toInt(),moveSelectionAnchor)
-                val link=selectionLink
-                if(link!=null && (current.first>TerminalSelection.Point(link.end-1,link.row) || current.last<TerminalSelection.Point(link.start,link.row))) {
-                    selectionLink=null;selectionMode?.invalidate()
+                when(selectionTouchMode) {
+                    SelectionTouchMode.HANDLE -> {
+                        selectionDragX=event.x;selectionDragY=event.y
+                        updateSelectionAt(selectionDragX,selectionDragY)
+                        updateSelectionAutoScroll()
+                    }
+                    SelectionTouchMode.SCROLL_OR_CLEAR -> {
+                        val dx=event.rawX-selectionPressX;val dy=event.rawY-selectionPressY
+                        val slop=ViewConfiguration.get(context).scaledTouchSlop
+                        if(kotlin.math.abs(dy)>slop && kotlin.math.abs(dy)>=kotlin.math.abs(dx)) {
+                            selectionTouchMode=SelectionTouchMode.SCROLLING
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            scrollSelectionPixels(lastScrollY-event.rawY)
+                            lastScrollY=event.rawY
+                        }
+                    }
+                    SelectionTouchMode.SCROLLING -> {
+                        scrollSelectionPixels(lastScrollY-event.rawY)
+                        lastScrollY=event.rawY
+                    }
+                    SelectionTouchMode.NONE -> Unit
                 }
-                selectionMode?.invalidateContentRect();invalidate()
+            } else if(event.pointerCount!=1) {
+                stopSelectionAutoScroll()
             }
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {selectionTouch=false;touchVelocity?.recycle();touchVelocity=null}
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
+                stopSelectionAutoScroll()
+                val shouldClear=event.actionMasked==MotionEvent.ACTION_UP && selectionTouchMode==SelectionTouchMode.SCROLL_OR_CLEAR
+                selectionTouchMode=SelectionTouchMode.NONE
+                selectionTouch=false;selectionScrollPixels=0f;touchVelocity?.recycle();touchVelocity=null
+                if(shouldClear) clearSelection()
+            }
         }
         return true
     }
@@ -805,11 +1011,13 @@ class TerminalView(context: Context) : View(context) {
         if(!interactive) return false
         clearSelection()
         selectionLink=linkAt(pressX,pressY)
+        selectionLinkLine=selectionLink?.let {frame.scroll.offset+it.row} ?: 0L
         pressedLink=null
         removeCallbacks(longPress);paneGesture.cancel();dragging=false;scrolling=false;scrollFling.abortAnimation();onPaneDrag?.invoke(0f,false)
         selectionInputTarget=imageInputTarget()
         selection=TerminalSelection(frame,((pressX-insetHorizontal)/cellWidth).toInt(),((pressY-insetTop)/cellHeight).toInt()).also {it.word()}
-        selectionTouch=true;moveSelectionAnchor=false;parent?.requestDisallowInterceptTouchEvent(true)
+        selectionTouch=true;selectionTouchMode=SelectionTouchMode.HANDLE;moveSelectionAnchor=false
+        selectionDragX=pressX;selectionDragY=pressY;parent?.requestDisallowInterceptTouchEvent(true)
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         selectionMode=startActionMode(object: ActionMode.Callback2() {
             override fun onCreateActionMode(mode: ActionMode,menu: Menu): Boolean {
@@ -851,29 +1059,52 @@ class TerminalView(context: Context) : View(context) {
                 0x524503 -> selectedLinkAction(TerminalLinkAction.SHARE)
                 else -> false
             }
-            override fun onDestroyActionMode(mode: ActionMode) {if(selectionMode===mode) {selectionMode=null;selection=null;selectionLink=null;selectionInputTarget=null;invalidate()}}
+            override fun onDestroyActionMode(mode: ActionMode) {if(selectionMode===mode) {stopSelectionAutoScroll();selectionMode=null;selection=null;selectionLink=null;selectionLinkLine=0L;selectionInputTarget=null;selectionTouch=false;selectionTouchMode=SelectionTouchMode.NONE;selectionScrollTarget=null;selectionScrollPixels=0f;selectionWheelDirection=0;selectionWheelUntil=0L;invalidate()}}
             override fun onGetContentRect(mode: ActionMode,view: View,outRect: android.graphics.Rect) {
                 val selected=selection ?: return super.onGetContentRect(mode,view,outRect)
-                outRect.set((insetHorizontal+selected.first.column*cellWidth).toInt(),(insetTop+selected.first.row*cellHeight).toInt(),
-                    (insetHorizontal+selected.endColumn(selected.last)*cellWidth).toInt().coerceAtMost(width),
-                    (insetTop+(selected.last.row+1)*cellHeight).toInt().coerceAtMost(height))
+                val firstRow=selected.viewportRow(selected.first)
+                val lastRow=selected.viewportRow(selected.last)
+                val visibleRows=selected.frame.rows
+                if(lastRow<0 || firstRow>=visibleRows) {
+                    val (visTop,_)=selectionVisibleBounds()
+                    outRect.set(insetHorizontal.toInt(),visTop.toInt(),
+                        (width-insetHorizontal).toInt().coerceAtLeast(insetHorizontal.toInt()+1),
+                        (visTop+cellHeight).toInt().coerceAtMost(height))
+                    return
+                }
+                val clampedFirst=firstRow.coerceIn(0,visibleRows-1)
+                val clampedLast=lastRow.coerceIn(0,visibleRows-1)
+                val leftCol=if(firstRow==clampedFirst) selected.first.column else 0
+                val rightCol=if(lastRow==clampedLast) selected.endColumn(selected.last) else selected.frame.columns
+                outRect.set((insetHorizontal+leftCol*cellWidth).toInt(),(insetTop+clampedFirst*cellHeight).toInt(),
+                    (insetHorizontal+rightCol*cellWidth).toInt().coerceAtMost(width),
+                    (insetTop+(clampedLast+1)*cellHeight).toInt().coerceAtMost(height))
             }
         },ActionMode.TYPE_FLOATING)
         invalidate();return true
     }
     private fun drawSelection(canvas: Canvas) {
         val selected=selection ?: return
+        val offset=selected.baseLine
+        val visibleRows=minOf(selected.frame.rows,max(1,ceil(contentHeight/cellHeight).toInt()))
+        val startRow=maxOf(0L,selected.first.line-offset).toInt()
+        val endRow=minOf(visibleRows-1L,selected.last.line-offset).toInt()
         backgroundPaint.color=(palette.accent and 0xffffff) or (0x55 shl 24)
-        for(row in selected.first.row..selected.last.row) {
-            val left=if(row==selected.first.row) selected.first.column else 0
-            val right=if(row==selected.last.row) selected.endColumn(selected.last) else selected.frame.columns
-            canvas.drawRect(insetHorizontal+left*cellWidth,insetTop+row*cellHeight,
-                (insetHorizontal+right*cellWidth).coerceAtMost(width-insetHorizontal),insetTop+(row+1)*cellHeight,backgroundPaint)
+        if(startRow<=endRow) {
+            for(row in startRow..endRow) {
+                val line=offset+row
+                val left=if(line==selected.first.line) selected.first.column else 0
+                val right=if(line==selected.last.line) selected.endColumn(selected.last) else selected.frame.columns
+                canvas.drawRect(insetHorizontal+left*cellWidth,insetTop+row*cellHeight,
+                    (insetHorizontal+right*cellWidth).coerceAtMost(width-insetHorizontal),insetTop+(row+1)*cellHeight,backgroundPaint)
+            }
         }
         backgroundPaint.color=palette.accent
         for((point,end) in listOf(selected.first to false,selected.last to true)) {
+            val row=selected.viewportRow(point)
+            if(row !in 0 until visibleRows) continue
             val x=insetHorizontal+(if(end) selected.endColumn(point) else point.column)*cellWidth
-            val y=insetTop+(point.row+1)*cellHeight
+            val y=insetTop+(row+1)*cellHeight
             canvas.drawCircle(x,y,5*resources.displayMetrics.density,backgroundPaint)
         }
     }
