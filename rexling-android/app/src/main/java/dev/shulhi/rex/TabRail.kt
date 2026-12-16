@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -187,6 +188,11 @@ internal data class TabRailSessions(val targets: List<SessionTarget>,val current
 private val sidebarLabelStyle=TextStyle(fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.sp,fontWeight=FontWeight.Normal)
 private val sidebarTabIconInset=10.5.dp
 private const val sidebarTransitionMillis=180
+@Composable private fun sidebarDensity(windowWidthDp: Int): Density {
+    val density=LocalDensity.current
+    val scale=if(TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE) 1.10f else 1.05f
+    return remember(density,scale) {Density(density.density*scale,density.fontScale)}
+}
 
 /** A vertical tab list beside the terminal; [actions] (switcher, Activity, keyboard) sit at its foot. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -199,7 +205,7 @@ private const val sidebarTransitionMillis=180
     windowWidthDp: Int=0,sessions: TabRailSessions?=null,headerOverlap: ()->Int={0},
     swipeBackdrop: PaneSwipeBackdrop?=null,hazeState: HazeState?=null,drawerWidth: Dp?=null,
     drawerHeader: (@Composable ()->Unit)?=null,wideWidth: Int?=null,onWideWidth: ((Int)->Unit)?=null,
-    actions: @Composable ()->Unit) {
+    actions: @Composable ()->Unit) = CompositionLocalProvider(LocalDensity provides sidebarDensity(windowWidthDp)) {
     val titles=style==TabRailStyle.TITLES
     val wideSessions=sessions.takeIf {titles && TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE}
     val portrait=currentPaneOrientation()==PaneOrientation.PORTRAIT
