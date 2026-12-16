@@ -24,6 +24,12 @@ internal class TerminalImePanState {
     private var previousOcclusion=-1
     private var offset=0
     private var manualOffset by mutableStateOf<Float?>(null)
+    internal val headerBottomPx: Int get() {
+        val occlusion=previousOcclusion.coerceAtLeast(0)
+        if(occlusion==0) return 0
+        val current=manualOffset?.coerceIn(-occlusion.toFloat(),offset.toFloat())?.roundToInt() ?: offset
+        return (current+occlusion).coerceAtLeast(0)
+    }
 
     fun position(focus: TerminalKeyboardFocus?,visibleHeight: Int,covered: Int,topOcclusion: Int=0): Int {
         if(focus!=null) lastFocus=focus

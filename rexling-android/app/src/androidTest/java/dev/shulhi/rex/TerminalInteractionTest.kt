@@ -65,6 +65,51 @@ class TerminalInteractionTest {
             view.interactive=false;assertNull(view.selectedText)
         }
     }
+    @Test fun selectionScrollsPastViewportAndKeepsOffscreenText() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        fun scrolledFrame(offset: Long): TerminalScreen {
+            val lines=List(5) {r->
+                "row-${offset+r}".mapIndexed {x,c->TerminalCell(x,r,c.toString(),-1,0,0,1)}
+            }
+            return TerminalScreen(20,5,null,null,-1,0,lines.flatten(),TerminalScroll(30,offset,5),lines)
+        }
+        var currentOffset=10L
+        lateinit var view: TerminalView
+        instrumentation.runOnMainSync {
+            view=TerminalView(instrumentation.targetContext).apply {
+                setTerminalPaddingDp(0,0,0)
+                screen=scrolledFrame(currentOffset)
+                onScroll={delta->
+                    currentOffset=(currentOffset+delta).coerceIn(0L,25L)
+                    screen=scrolledFrame(currentOffset)
+                }
+            }
+            view.layout(0,0,400,200)
+            val down=MotionEvent.obtain(0,0,MotionEvent.ACTION_DOWN,10f,5f,0)
+            view.onTouchEvent(down);down.recycle()
+            assertTrue(view.performLongClick())
+            assertEquals("row-10",view.selectedText)
+            // Drag handle past the bottom edge to trigger auto-scroll down.
+            val moveBottom=MotionEvent.obtain(0,50,MotionEvent.ACTION_MOVE,120f,240f,0)
+            view.onTouchEvent(moveBottom);moveBottom.recycle()
+        }
+        val deadline=android.os.SystemClock.uptimeMillis()+1500
+        while(android.os.SystemClock.uptimeMillis()<deadline && currentOffset<13L) Thread.sleep(20)
+        instrumentation.runOnMainSync {
+            val up=MotionEvent.obtain(0,200,MotionEvent.ACTION_UP,120f,240f,0)
+            view.onTouchEvent(up);up.recycle()
+            assertTrue("Expected selection drag to scroll down into history (offset=$currentOffset)",currentOffset>10L)
+            val selected=view.selectedText.orEmpty()
+            assertTrue("Selected text should keep original offscreen row: $selected",selected.startsWith("row-10"))
+            assertTrue("Selected text should include scrolled-in row: $selected",selected.contains("row-$currentOffset"))
+            // Tapping outside handles clears selection.
+            val tapDown=MotionEvent.obtain(300,300,MotionEvent.ACTION_DOWN,300f,100f,0)
+            val tapUp=MotionEvent.obtain(300,330,MotionEvent.ACTION_UP,300f,100f,0)
+            view.onTouchEvent(tapDown);view.onTouchEvent(tapUp)
+            tapDown.recycle();tapUp.recycle()
+            assertNull(view.selectedText)
+        }
+    }
     @Test fun packagedAdaptiveLauncherIconInflatesAndDraws() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals("Rexling",context.applicationInfo.loadLabel(context.packageManager).toString())
