@@ -184,7 +184,13 @@ internal class RexConnection(application: Application, private val scope: Corout
     internal fun imageInputTarget(): String = "$navigationSerial:${state.value.connectionEpoch}:${state.value.selectedSession}:${state.value.selectedBlock}"
     fun keyTarget(): String = "$keyEpoch:$navigationSerial:${state.value.selectedSession}:${state.value.selectedBlock}"
     fun keyForTarget(name: String,target: String) {
-        if(target==keyTarget()) type(TerminalInput.key(name))
+        if(target!=keyTarget()) return
+        val current=state.value
+        val program=current.programs[current.selectedBlock]?.kind
+        val arrow=when(name) {"left","right","up","down"->true;else->false}
+        val preserveViewport=arrow && current.selectedBlock !in current.cachedPrograms &&
+            (program==ProgramKind.CODEX || program==ProgramKind.CLAUDE)
+        sendInput(TerminalInput.key(name),preserveViewport=preserveViewport)
     }
     internal fun toolbarEnter(action: ToolbarEnterAction, target: String) {
         if (target != keyTarget()) return
@@ -639,15 +645,16 @@ internal class RexConnection(application: Application, private val scope: Corout
     }
     fun type(text: String) = sendInput(text)
 
-    private fun sendInput(text: String, submit: Boolean = false) {
+    private fun sendInput(text: String, submit: Boolean = false, preserveViewport: Boolean = false) {
         if (!visible || !state.value.controlled || state.value.creating || navigationRequest.pending || text.isEmpty()) return
-        boundView?.get()?.keyboardPan?.followCursor()
+        if(!preserveViewport) boundView?.get()?.keyboardPan?.followCursor()
         flushImeComposition()
         val hideKeyboard = submit && !controlModifier && !altModifier && !shiftModifier &&
             preferences.getBoolean(HIDE_KEYBOARD_AFTER_SENDING, false)
         val input = TerminalInput.modified(text, controlModifier, altModifier, shiftModifier)
         controlModifier = false; altModifier = false;shiftState=shiftState.consume();keyboardRequest=""
-        val sent = command("input", "text" to input,"session" to state.value.selectedSession,"block" to state.value.selectedBlock,"navigationId" to state.value.navigationId,"connectionEpoch" to state.value.connectionEpoch)
+        val sent = command("input", "text" to input,"session" to state.value.selectedSession,"block" to state.value.selectedBlock,
+            "navigationId" to state.value.navigationId,"connectionEpoch" to state.value.connectionEpoch,"preserveViewport" to preserveViewport)
         if (sent && hideKeyboard) boundView?.get()?.hideKeyboard()
     }
     fun scrollPrompt(direction: Int) {

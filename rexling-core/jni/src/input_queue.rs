@@ -95,7 +95,7 @@ impl Commands {
             while let Some(next) = self.items.front() {
                 if !plain(next)
                     || text.len() + next["text"].as_str().unwrap().len() > 4096
-                    || ["session", "block", "navigationId", "connectionEpoch"]
+                    || ["session", "block", "navigationId", "connectionEpoch", "preserveViewport"]
                         .iter()
                         .any(|key| value[key] != next[key])
                 {

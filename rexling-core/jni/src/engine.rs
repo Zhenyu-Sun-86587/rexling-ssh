@@ -97,6 +97,10 @@ type InputReply = Pin<Box<dyn Future<Output = Result<Value>>>>;
 struct InputAck {target:Target,paste:bool,reply:InputReply}
 // Kotlin's marker for Shift+Enter (TerminalInput.SHIFT_ENTER).
 const SHIFT_ENTER:&str="\x1b[13;2u";
+fn input_scrolls_to_bottom(value: &Value) -> bool {
+    value["type"] == "paste" || (value["type"] == "input" && value["preserveViewport"] != true)
+}
+
 fn input_event(paste:bool,text:&str)->Value {
     if paste {json!({"type":"paste","payload":{"text":text}})}
     // A real key event, so Rex encodes it for the program's keyboard mode:
@@ -1422,8 +1426,11 @@ impl Actor {
         // Render only if typing actually moved the viewport. An unconditional render here
         // publishes an unchanged frame and starts the 16 ms render throttle just before
         // the echo arrives, so every echo waited a full frame interval.
-        let scrolled_back=self.screen.as_ref().is_some_and(|f|f.scroll_offset+f.scroll_visible<f.scroll_total);
-        if !click && let Some(replica)=self.replica.as_mut().filter(|r|r.ready()) {replica.terminal()?.scroll_to_bottom();if scrolled_back {self.dirty=true;}}
+        if input_scrolls_to_bottom(&value)
+            && let Some(replica)=self.replica.as_mut().filter(|r|r.ready()) {
+            replica.terminal()?.scroll_to_bottom();
+            if self.screen.as_ref().is_some_and(|f|f.scroll_offset+f.scroll_visible<f.scroll_total) {self.dirty=true;}
+        }
         // Unlike terminal.write, block.event is serialized by Rex on this connection.
         // An unidentified key with text preserves our already-encoded input bytes;
         // it bypasses Lua bindings, matching the previous raw-write behavior.
@@ -2086,7 +2093,7 @@ impl Actor {
                 if value["type"]=="resize" && !self.controlled {return Ok(());}
                 ensure!(self.controlled, "Take control before typing");
                 let kind = value["type"].as_str().unwrap();
-                if kind != "resize"
+                if input_scrolls_to_bottom(&value)
                     && let Some(replica) = self.replica.as_mut().filter(|r| r.ready())
                 {
                     replica.terminal()?.scroll_to_bottom();
