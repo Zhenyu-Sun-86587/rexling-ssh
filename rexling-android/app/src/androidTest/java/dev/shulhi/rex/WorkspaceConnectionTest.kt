@@ -41,7 +41,7 @@ class WorkspaceConnectionTest {
                 .commit()
             try {
                 ActivityScenario.launch(MainActivity::class.java).use {
-                    val progress = hasText("Connecting…") or hasText("Reconnecting · input paused")
+                    val progress = hasText("Connecting…") or hasText("Reconnecting…")
                     ui.waitUntil(10_000) { ui.onAllNodes(progress).fetchSemanticsNodes().isNotEmpty() }
                     ui.onNode(progress).assertIsDisplayed()
                     ui.onNode(SemanticsMatcher.expectValue(

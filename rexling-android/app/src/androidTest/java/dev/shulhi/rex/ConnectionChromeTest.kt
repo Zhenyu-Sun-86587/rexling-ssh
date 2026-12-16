@@ -28,12 +28,13 @@ class ConnectionChromeTest {
     }
     @Test fun reconnectNoticeMakesPausedInputAndRetryExplicit() {
         val online=mutableStateOf<Boolean?>(false);var retries=0
-        ui.setContent {MaterialTheme {ConnectionNotice("reconnecting",online.value,{retries++})}}
-        ui.onNodeWithText("Waiting for network · input paused").assertIsDisplayed()
-        ui.onNodeWithText("Retry now").assertIsNotEnabled()
+        ui.setContent {MaterialTheme {ConnectionNotice("reconnecting",online.value,{retries++},serverName="Shipyard")}}
+        ui.onNodeWithText("Waiting for network").assertIsDisplayed()
+        ui.onNodeWithText("Shipyard · Input paused").assertIsDisplayed()
+        ui.onNodeWithText("Retry").assertIsNotEnabled()
         ui.runOnIdle {online.value=true}
-        ui.onNodeWithText("Reconnecting · input paused").assertIsDisplayed()
-        ui.onNodeWithText("Retry now").performClick();ui.runOnIdle {assertEquals(1,retries)}
+        ui.onNodeWithText("Reconnecting…").assertIsDisplayed()
+        ui.onNodeWithText("Retry").performClick();ui.runOnIdle {assertEquals(1,retries)}
     }
     @Test fun readyNoticeCancelsWhenInputStopsBeingReady() {
         val owned=mutableStateOf(true)

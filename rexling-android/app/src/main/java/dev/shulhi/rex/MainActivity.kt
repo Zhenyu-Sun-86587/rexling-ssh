@@ -213,6 +213,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     fun withUploadNetwork(action: ()->Unit,onDenied: ()->Unit={}) {
         requestLocalNetwork(action) {onDenied();model.images.notice="Allow local network access to connect to Rex."}
     }
+    val showConnectionNotice=model.servers.isNotEmpty() && connectionTitle(connectionPhase,model.networkAvailable)!=null
     fun retryConnection() {
         if(localNetworkBlocked) requestLocalNetwork({},{})
         else model.retryServer(model.activeServerId)
@@ -534,7 +535,6 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                             }
                         }
                     }
-                    if(blocks.isEmpty() && model.servers.isNotEmpty()) ConnectionNotice(connectionPhase,model.networkAvailable,::retryConnection)
                     if(blocks.isEmpty() && state.connected && !state.creating && state.sessions.isEmpty()) {
                         EmptySessionContent(model.activeServer.label,ready,{newSession=true},Modifier.weight(1f).fillMaxWidth())
                     }
@@ -582,7 +582,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                                     ?: PortForwards.tapRoute(linkServer.endpoint,link))
                             }
                         }
-                        val captureTerminal=floatingBackdrop || wheelBackdrop || ownerBackdrop || readyBackdrop || model.images.state!=null
+                        val captureTerminal=floatingBackdrop || wheelBackdrop || ownerBackdrop || readyBackdrop || showConnectionNotice || model.images.state!=null
                         if(carouselBlocks.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
                             Text("Floating panes minimized",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -622,7 +622,9 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                                 onClose={showSinglePaneActions=false;closeTarget=closePaneTarget(singlePane)},
                             )
                         }
-                        ConnectionNotice(connectionPhase,model.networkAvailable,::retryConnection,Modifier.align(Alignment.TopCenter).padding(8.dp))
+                        if(showConnectionNotice) ConnectionNotice(connectionPhase,model.networkAvailable,::retryConnection,
+                            Modifier.align(Alignment.TopCenter).offset {IntOffset(0,currentHeaderOverlap())}.padding(8.dp),
+                            serverName=model.activeServer.label,hazeState=terminalHaze)
                         val belowPaneControls=if(showSinglePaneActions) Modifier.offset {IntOffset(0,currentHeaderOverlap()+46.dp.roundToPx())} else Modifier
                         ReadyNotice(state.connectionEpoch,controlled,ready,Modifier.align(Alignment.TopCenter).then(belowPaneControls).padding(8.dp),
                             hazeState=terminalHaze,onVisibleChange={readyBackdrop=it})
@@ -644,7 +646,9 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                         }
                         if(tabLayout.position==TabBarPosition.RIGHT) tabRail(null)
                     } else Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp),contentAlignment=Alignment.Center) {
-                        if(state.connected || !connectionRequested) Text(if(state.connected) "Choose a session, or start a new one." else "Your terminals, anywhere.",
+                        if(showConnectionNotice) ConnectionNotice(connectionPhase,model.networkAvailable,::retryConnection,
+                            serverName=model.activeServer.label)
+                        else if(state.connected || !connectionRequested) Text(if(state.connected) "Choose a session, or start a new one." else "Your terminals, anywhere.",
                             fontFamily=MonoUi,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if(state.connected || state.phase=="preview" || client.hasScreen) {
