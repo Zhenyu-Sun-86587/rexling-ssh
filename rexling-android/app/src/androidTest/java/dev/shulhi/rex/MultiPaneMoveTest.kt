@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -46,6 +47,8 @@ class MultiPaneMoveTest {
         val acknowledgedRatio=mutableFloatStateOf(.5f)
         val singlePane=mutableStateOf(false)
         val focusedPane=mutableStateOf("")
+        val displayedTab=mutableStateOf("tab")
+        val tabReady=mutableStateOf(true)
         val placements=listOf(
             PanePlacement("left",0f,0f,.5f,1f),
             PanePlacement("upper",.5f,0f,.5f,.5f),
@@ -61,6 +64,7 @@ class MultiPaneMoveTest {
         try {
             ui.setContent {MaterialTheme {
                 val rail=side.value
+                val tabFade=rememberTerminalTabFade("session",displayedTab.value,PaneOutlineFadeMillis,LinearEasing) {tabReady.value}
                 val primary=MaterialTheme.colorScheme.primary
                 SideEffect {accent=primary}
                 val (serverPanes,serverSplits)=if(singlePane.value) listOf(placements.first()) to emptyList()
@@ -71,11 +75,11 @@ class MultiPaneMoveTest {
                 Row(Modifier.width(380.dp).height(360.dp)) {
                     if(rail==TabBarPosition.LEFT) sidebar()
                     Box(Modifier.weight(1f).fillMaxHeight().testTag("Tiled workspace")) {
-                        MultiPaneLayout(client,"session","tab",serverPanes,focused=focusedPane.value,liveBlock="",controlled=false,
+                        MultiPaneLayout(client,"session",displayedTab.value,serverPanes,focused=focusedPane.value,liveBlock="",controlled=false,
                             programs=emptyMap(),waiting=emptySet(),fontSize=11f,onFocus={_,_->},onView={},
                             onImage={_,_->false},onPaste={false},imeEnterSubmits=false,
                             keyboardChrome={0},extendsUnderNavigation=false,hazeState=remember {HazeState()},
-                            captureBackdrop=false,splits=serverSplits)
+                            captureBackdrop=false,splits=serverSplits,tabOutlineOpacity={tabFade.value})
                     }
                     if(rail==TabBarPosition.RIGHT) sidebar()
                 }
@@ -142,7 +146,18 @@ class MultiPaneMoveTest {
             val fading=paneOutline()
             assertNotEquals(unfocused,fading)
             assertNotEquals(accent,fading)
-            ui.mainClock.advanceTimeBy(150)
+            ui.mainClock.advanceTimeBy(260)
+            assertEquals(accent,paneOutline())
+
+            ui.runOnIdle {displayedTab.value="next-tab";tabReady.value=false}
+            ui.mainClock.advanceTimeBy(300)
+            assertEquals(unfocused,paneOutline())
+            ui.runOnIdle {tabReady.value=true}
+            ui.mainClock.advanceTimeBy(112)
+            val enteringTab=paneOutline()
+            assertNotEquals(unfocused,enteringTab)
+            assertNotEquals(accent,enteringTab)
+            ui.mainClock.advanceTimeBy(260)
             assertEquals(accent,paneOutline())
             ui.mainClock.autoAdvance=true
             ui.runOnIdle {singlePane.value=true}

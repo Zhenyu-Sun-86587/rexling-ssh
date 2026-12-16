@@ -12,6 +12,8 @@ import android.Manifest
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.ui.platform.LocalContext
@@ -429,10 +431,16 @@ private enum class WorkspaceDrawer {
     }
     val liveBlock=state.selectedBlock.ifBlank {if(state.phase=="preview") "preview" else ""}
     val incomingTabFrameReady={
-        chosen in client.paneFrames || (ready && chosen==liveBlock && display.value.hasScreen)
+        val cached=chosen in client.paneFrames
+        val live=ready && chosen==liveBlock && display.value.hasScreen
+        if(tiles==null) cached || live else ready && chosen==liveBlock && (cached || live)
     }
-    val tabFade=rememberTerminalTabFade(currentSessionKey,activeWindowId,incomingTabFrameReady)
-    val terminalFadeModifier=Modifier.terminalTabFade(Color(palette.background),tabFade,incomingTabFrameReady)
+    // A cached pane can draw during navigation, but the accent should become visible
+    // only once Rex has confirmed which pane is focused in the incoming tab.
+    val tabFade=rememberTerminalTabFade(currentSessionKey,activeWindowId,
+        durationMillis=if(tiles==null) 180 else PaneOutlineFadeMillis,
+        easing=if(tiles==null) LinearOutSlowInEasing else LinearEasing,frameReady=incomingTabFrameReady)
+    val terminalReveal=Modifier.terminalTabReveal(Color(palette.background),tabFade,tabLayout.position,incomingTabFrameReady)
     fun forwardLink(link: ForwardLink) {
         if(!ready || chosen!=liveBlock || displayedSession.isBlank()) {
             PortForwards.linkNotice=ForwardLinkNotice("offline","Port forwarding",
@@ -510,8 +518,10 @@ private enum class WorkspaceDrawer {
         (topCutout!=null || WindowInsets.displayCutout.getTop(keyboardDensity)<=immersiveTop.getTop(keyboardDensity))) {
         safety.only(WindowInsetsSides.Horizontal).union(immersiveTop)
     } else safety.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)
+    // Keep the inset with the header before the IME starts. The glass and overlap
+    // can then grow across both bars without changing the layout's inset ownership.
     val headerStatusInsets=workspaceInsets.only(WindowInsetsSides.Top)
-        .takeIf {keyboardHeader && (tabWidth.first!=TabWidthClass.WIDE || !multiplePanes) && !model.immersiveStatusBar}
+        .takeIf {keyboardHeader && !model.immersiveStatusBar}
     val contentInsets=if(headerStatusInsets!=null) workspaceInsets.only(WindowInsetsSides.Horizontal) else workspaceInsets
     val tabActions: @Composable (Boolean,Boolean)->Unit={vertical,sidebar->
         TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
@@ -654,7 +664,7 @@ private enum class WorkspaceDrawer {
                         )
                         else LiveTerminal(client,carouselBlocks,chosen,liveBlock,state.programs,controlled,fontSize,
                             client::type,client::scroll,client::wheel,client::takeControl,client::scrollToBottom,client::resize,::openPane,{pushDrawer(WorkspaceDrawer.PANES)},onView,
-                            Modifier.fillMaxSize().then(terminalFadeModifier),floatingDock=floating.isNotEmpty(),paneLayout=window?.layout.orEmpty(),titles=state.titles,directories=state.directories,
+                            Modifier.fillMaxSize().then(terminalReveal),floatingDock=floating.isNotEmpty(),paneLayout=window?.layout.orEmpty(),titles=state.titles,directories=state.directories,
                             hazeState=terminalHaze,captureBackdrop=captureTerminal,onImage=imageCommit,onPaste=::pasteClipboard,imeEnterSubmits=model.enterSubmits,
                             keyboardChrome={if(model.toolbarWithKeyboardOnly) toolbarHeight[0] else 0},
                             headerHeightSaved=currentHeaderSavings,headerOverlap=currentHeaderOverlap,

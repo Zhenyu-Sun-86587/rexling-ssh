@@ -55,6 +55,9 @@ class TerminalImeViewportTest {
         var covered by mutableIntStateOf(0)
         var focused by mutableStateOf("a")
         var expectedBottom=0
+        var columnTop=0f
+        var workspaceTop=0f
+        val maxInset=with(ui.density) {140.dp.roundToPx()}
         var headerHeightSaved=0
         var headerOverlap=0
         try {
@@ -64,14 +67,19 @@ class TerminalImeViewportTest {
                 val navigation=WindowInsets(bottom=24.dp)
                 val navClearance=14.dp
                 val toolbarHeight=40.dp
-                Column(Modifier.width(400.dp).height(520.dp-with(density) {covered.toDp()}).consumeWindowInsets(ime)) {
-                    KeyboardCollapsingHeader(ime,navigation,{headerHeightSaved=it},onOverlap={headerOverlap=it},
-                        full={Spacer(Modifier.fillMaxWidth().height(54.dp))},
-                        compact={Spacer(Modifier.fillMaxWidth().height(40.dp))})
+                val statusBar=WindowInsets(top=24.dp)
+                Column(Modifier.width(400.dp).height(520.dp-with(density) {covered.toDp()}).consumeWindowInsets(ime)
+                    .onGloballyPositioned {columnTop=it.positionInWindow().y}) {
+                    Box(Modifier.windowInsetsPadding(statusBar)) {
+                        KeyboardCollapsingHeader(ime,navigation,{headerHeightSaved=it},onOverlap={headerOverlap=it},
+                            full={Spacer(Modifier.fillMaxWidth().height(54.dp))},
+                            compact={Spacer(Modifier.fillMaxWidth().height(40.dp))},statusBarInsets=statusBar)
+                    }
                     Box(Modifier.weight(1f).fillMaxWidth().underWorkspaceHeader {headerOverlap}
                         .windowInsetsPadding(WindowInsets(bottom=navClearance)).onGloballyPositioned {
                             val paneMargins=with(density) {4.dp.roundToPx()+1.5.dp.roundToPx()}
-                            expectedBottom=it.positionInWindow().y.toInt()+it.size.height-paneMargins
+                            workspaceTop=it.positionInWindow().y
+                            expectedBottom=workspaceTop.toInt()+it.size.height-paneMargins
                         }) {
                     MultiPaneLayout(client,"session","tab",
                         listOf(PanePlacement("a",0f,0f,1f,.37f),PanePlacement("b",0f,.37f,1f,.63f)),
@@ -97,12 +105,13 @@ class TerminalImeViewportTest {
                 views.mapValues {(_,view)->view to view.height}
             }
             assertEquals(setOf("a","b"),original.keys)
-            for(inset in listOf(0,19,53,99,151,223,267,101,0)) {
+            for(inset in listOf(0,19,53,99,151,223,maxInset,101,0)) {
                 ui.runOnIdle {covered=inset}
                 ui.waitForIdle()
                 ui.onNodeWithContentDescription("Focus pane").performClick()
                 ui.waitForIdle()
                 ui.runOnIdle {
+                    if(inset==maxInset) assertEquals("The tiled workspace reaches under the status bar",columnTop,workspaceTop,1f)
                     for((id,pair) in original) {
                         assertSame("Focus must keep pane $id mounted",pair.first,views[id])
                         assertEquals("Keyboard must preserve the grid height of pane $id",pair.second,views[id]!!.height)

@@ -3,6 +3,7 @@ package dev.shulhi.rex
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -57,6 +58,8 @@ import androidx.compose.ui.zIndex
 import androidx.core.app.MultiWindowModeChangedInfo
 import androidx.core.util.Consumer
 import kotlin.math.ceil
+
+internal const val PaneOutlineFadeMillis=230
 
 internal enum class PaneOrientation(val title: String,val preferenceKey: String) {
     PORTRAIT("Portrait","multi_pane_unfolded_portrait"),
@@ -247,7 +250,7 @@ internal fun MultiPaneLayout(
             val active=!retiring && pane.id==focused
             val dropPosition=move?.drop?.takeIf {it.target==pane.id}?.position
             val moveSource=move?.source==pane.id
-            val focusOutline=animateFloatAsState(if(active) 1f else 0f,tween(110),label="Pane focus outline")
+            val focusOutline=animateFloatAsState(if(active) 1f else 0f,tween(PaneOutlineFadeMillis,easing=LinearEasing),label="Pane focus outline")
             val trim=inset*2
             Box(Modifier.offset(x+inset,y+inset).size((width-inset*2).coerceAtLeast(0.dp),(height-trim).coerceAtLeast(0.dp))
                 .then(if(floating && !retiring) Modifier.floatingPaneViewport(pane.id,floatingMotion,shape) else Modifier)

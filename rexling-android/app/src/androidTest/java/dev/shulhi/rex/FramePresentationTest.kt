@@ -50,27 +50,37 @@ class FramePresentationTest {
         ui.runOnIdle {assertSame(latest,view.screen)}
     }
 
-    @Test fun tabFadeWaitsForTheFirstFrameAndDoesNotReplayForPaneChanges() {
+    @Test fun tabRevealRecedesOnlyWhenAnIncomingTabHasAFrame() {
         val session=mutableStateOf("session")
         val tab=mutableStateOf("first")
         val frameReady=mutableStateOf(true)
         val content=mutableStateOf(Color.White)
         ui.setContent {
-            val fade=rememberTerminalTabFade(session.value,tab.value) {frameReady.value}
-            Box(Modifier.size(80.dp).testTag("Tab surface")
-                .terminalTabFade(Color.Black,fade) {frameReady.value}.background(content.value))
+            val fade=rememberTerminalTabFade(session.value,tab.value,durationMillis=180) {frameReady.value}
+            Box(Modifier.size(160.dp).testTag("Tab surface")) {
+                Box(Modifier.size(160.dp)
+                    .terminalTabReveal(Color.Black,fade,TabBarPosition.LEFT) {frameReady.value}
+                    .background(content.value).testTag("Terminal card"))
+            }
         }
-        fun pixel()=ui.onNodeWithTag("Tab surface").captureToImage().toPixelMap()[20,20]
+        fun pixel()=ui.onNodeWithTag("Tab surface").captureToImage().toPixelMap()[40,40]
+        val card=ui.onNodeWithTag("Terminal card")
+        val resting=card.fetchSemanticsNode().boundsInRoot
         assertEquals(Color.White,pixel())
         ui.mainClock.autoAdvance=false
         ui.runOnIdle {tab.value="second";frameReady.value=false}
         ui.mainClock.advanceTimeBy(200)
         assertEquals(Color.White,pixel())
+        assertEquals(resting,card.fetchSemanticsNode().boundsInRoot)
         ui.runOnIdle {frameReady.value=true}
         ui.mainClock.advanceTimeByFrame()
-        assertTrue(pixel().red in 0.50f..0.95f)
-        ui.mainClock.advanceTimeBy(160)
+        assertTrue(pixel().red in 0.65f..0.95f)
+        val receded=card.fetchSemanticsNode().boundsInRoot
+        assertTrue(receded.width<resting.width)
+        assertTrue(receded.center.x>resting.center.x)
+        ui.mainClock.advanceTimeBy(220)
         assertEquals(Color.White,pixel())
+        assertEquals(resting,card.fetchSemanticsNode().boundsInRoot)
         ui.runOnIdle {content.value=Color.Green;frameReady.value=false}
         ui.mainClock.advanceTimeByFrame()
         ui.runOnIdle {frameReady.value=true}
