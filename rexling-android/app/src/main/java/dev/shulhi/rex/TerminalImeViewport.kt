@@ -140,7 +140,8 @@ internal fun Modifier.keyboardRevealed(ime: WindowInsets,navigation: WindowInset
 
 @Composable
 internal fun KeyboardCollapsingHeader(ime: WindowInsets,navigation: WindowInsets,onHeightSaved: (Int)->Unit,
-    onOverlap: ((Int)->Unit)?=null,full: (@Composable ()->Unit)?,compact: @Composable ()->Unit) {
+    onOverlap: ((Int)->Unit)?=null,full: (@Composable ()->Unit)?,compact: @Composable ()->Unit,
+    statusBarInsets: WindowInsets?=null) {
     Layout(contents=if(full==null) listOf(compact) else listOf(full,compact),modifier=Modifier.clipToBounds()) {children,constraints->
         val compactHeader=children.last().single().measure(constraints)
         val fullHeader=if(full==null) compactHeader else children.first().single().measure(constraints)
@@ -151,7 +152,8 @@ internal fun KeyboardCollapsingHeader(ime: WindowInsets,navigation: WindowInsets
         val height=fullHeader.height-saved
         // Reclaim one pixel of workspace per pixel of keyboard coverage. Once the header has
         // shrunk, spend the remaining coverage on extending the terminal behind its glass.
-        val overlap=if(onOverlap!=null) (keyboard-saved).coerceIn(0,height) else 0
+        val statusBarHeight=statusBarInsets?.getTop(this) ?: 0
+        val overlap=if(onOverlap!=null) (keyboard-saved).coerceIn(0,height+statusBarHeight) else 0
         onOverlap?.invoke(overlap)
         onHeightSaved(saved+overlap)
         layout(fullHeader.width,height) {visible.placeRelative(0,(height-visible.height)/2)}

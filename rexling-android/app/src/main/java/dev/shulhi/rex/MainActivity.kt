@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -159,6 +160,11 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
 
 private data class TerminalCloseTarget(val session: String,val id: String,val label: String,val tab: Boolean,val blocks: List<String>)
 
+private enum class WorkspaceDrawer {
+    ACTIONS, PREFERENCES, APPEARANCE, FONT, ALERTS, ABOUT, NETWORK, SSH_KEYS,
+    NEOVIM, KEYBOARD, CONTROL, FORWARDS, SERVERS, ADD_SERVER, SESSIONS, TABS, PANES, NEW_SESSION
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun RexWorkspace(model: RexModel,client: RexConnection,requestLocalNetwork: LocalNetworkRequest) {
     val state by client.chromeState.collectAsState()
@@ -190,24 +196,21 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     var ownerBackdrop by remember {mutableStateOf(false)}
     val palette=LocalTerminalPalette.current
     var endpoint by rememberSaveable {mutableStateOf(client.savedEndpoint)}
-    var servers by remember {mutableStateOf(false)}
-    var addServer by remember {mutableStateOf(false)}
-    var forwards by remember {mutableStateOf(false)}
+    var drawers by rememberSaveable {mutableStateOf(emptyList<WorkspaceDrawer>())}
+    val drawer=drawers.lastOrNull()
+    val drawerState=rememberSaveableStateHolder()
+    fun pushDrawer(child: WorkspaceDrawer) {if(drawers.lastOrNull()!=child) drawers=drawers+child}
+    fun popDrawer() {
+        val current=drawers.lastOrNull() ?: return
+        drawerState.removeState(current.name)
+        drawers=drawers.dropLast(1)
+    }
+    fun closeDrawers() {
+        drawers.forEach {drawerState.removeState(it.name)}
+        drawers=emptyList()
+    }
     var connectionError by remember {mutableStateOf<String?>(null)}
-    var picker by remember {mutableStateOf("")}
-    var newSession by remember {mutableStateOf(false)}
-    var menu by remember {mutableStateOf(false)}
-    var appearance by remember {mutableStateOf(false)}
-    var about by remember {mutableStateOf(false)}
-    var networkSettings by remember {mutableStateOf(false)}
-    var sshKeysSettings by remember {mutableStateOf(false)}
-    var preferencesOpen by remember {mutableStateOf(false)}
-    var neovimSettings by remember {mutableStateOf(false)}
-    var toolbarSettings by remember {mutableStateOf(false)}
-    var controlSettings by remember {mutableStateOf(false)}
-    var alerts by remember {mutableStateOf(false)}
     var closeTarget by remember {mutableStateOf<TerminalCloseTarget?>(null)}
-    var fontPicker by remember {mutableStateOf(false)}
     var terminalView by remember {mutableStateOf<TerminalView?>(null)}
     val context=LocalContext.current
     fun withUploadNetwork(action: ()->Unit,onDenied: ()->Unit={}) {
@@ -346,7 +349,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     }
     val linkServer=model.activeServer
     var routeChoice by remember(currentSessionKey,chosen,linkServer.endpoint) {mutableStateOf<ForwardLink?>(null)}
-    val paneObscured=routeChoice!=null || menu || model.activityVisible || picker.isNotEmpty() || preferencesOpen || networkSettings || sshKeysSettings || servers || addServer || forwards || newSession || appearance || about || neovimSettings || toolbarSettings || controlSettings || alerts || fontPicker || closeTarget!=null || dockFloatingPane!=null
+    val paneObscured=routeChoice!=null || drawer!=null || model.activityVisible || closeTarget!=null || dockFloatingPane!=null
     val zoomed=window?.zoomed.orEmpty()
     val activityPaneIds=remember(chosen,tiles,floatingOverlay,zoomed) {activityPaneCandidates(chosen,tiles,floatingOverlay,zoomed)}
     val display=client.displayLayout.collectAsState()
@@ -384,7 +387,9 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
             client.floatingNavigation.returnPane(displayedSession,window)?.let(client::selectBlock)
     }
     SideEffect {window?.let {client.floatingNavigation.remember(displayedSession,it,chosen)}}
-    BackHandler(enabled=ready && !newSession && !appearance && !about && !neovimSettings && !alerts && !fontPicker && closeTarget==null && activeFloating?.layerId?.isNotBlank()==true && picker.isEmpty() && !preferencesOpen && !model.activityVisible) {activeFloating?.let {minimizeFloating(it.id)}}
+    BackHandler(enabled=ready && !paneObscured && activeFloating?.layerId?.isNotBlank()==true) {
+        activeFloating?.let {minimizeFloating(it.id)}
+    }
     val liveBlock=state.selectedBlock.ifBlank {if(state.phase=="preview") "preview" else ""}
     fun forwardLink(link: ForwardLink) {
         if(!ready || chosen!=liveBlock || displayedSession.isBlank()) {
@@ -440,9 +445,9 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     }
     // A modal drawer holds window focus until it closes. Keep the keyboard request until the terminal can receive it.
     val windowFocused=LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(controlled,client.keyboardRequest,terminalView,displayedBlock,menu,windowFocused) {
+    LaunchedEffect(controlled,client.keyboardRequest,terminalView,displayedBlock,drawer,windowFocused) {
         val view=terminalView
-        if(windowFocused && !menu && controlled && view!=null && client.keyboardRequest.isNotEmpty() && client.keyboardRequest==displayedBlock) {
+        if(windowFocused && drawer==null && controlled && view!=null && client.keyboardRequest.isNotEmpty() && client.keyboardRequest==displayedBlock) {
             view.keyboard()
             client.keyboardShown()
         }
@@ -450,7 +455,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     val chosenBlock=blocks.firstOrNull {it.id==chosen}
     val paneTitle=if(model.servers.isEmpty()) stringResource(R.string.app_name) else
         (state.programs[chosen] ?: ProgramIdentity.Loading).paneTitle(chosenBlock?.label.orEmpty(),state.titles[chosen].orEmpty())
-    val workspaceBackdrop=rememberBackdropCapture(menu || forwards || preferencesOpen || servers || networkSettings || sshKeysSettings || appearance || about || neovimSettings || toolbarSettings || controlSettings || fontPicker || alerts || picker in setOf("tabs","panes","sessions") || model.activityVisible || dockFloatingPane!=null)
+    val workspaceBackdrop=rememberBackdropCapture(drawer!=null || model.activityVisible || dockFloatingPane!=null)
     val sidebarDrawerVisible=compactSidebar && sidebarOpen && blocks.isNotEmpty()
     if((workspaceBackdrop || sidebarDrawerVisible) && tiles!=null) DisposableEffect(client) {
         client.setMirrorObscured(true)
@@ -463,10 +468,14 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         (topCutout!=null || WindowInsets.displayCutout.getTop(keyboardDensity)<=immersiveTop.getTop(keyboardDensity))) {
         safety.only(WindowInsetsSides.Horizontal).union(immersiveTop)
     } else safety.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)
-    val tabActions: @Composable (Boolean)->Unit={vertical->
+    val headerStatusInsets=workspaceInsets.only(WindowInsetsSides.Top)
+        .takeIf {keyboardHeader && tabWidth.first!=TabWidthClass.WIDE && !model.immersiveStatusBar}
+    val contentInsets=if(headerStatusInsets!=null) workspaceInsets.only(WindowInsetsSides.Horizontal) else workspaceInsets
+    val tabActions: @Composable (Boolean,Boolean)->Unit={vertical,sidebar->
         TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
-            {sidebarOpen=false;model.showActivity(true)},{sidebarOpen=false;picker="tabs"},attentionCount=activityBadges.elsewhere,
-            vertical=vertical,keyboard=keyboardAction)
+            {sidebarOpen=false;model.showActivity(true)},
+            {sidebarOpen=false;pushDrawer(if(sidebar) WorkspaceDrawer.SESSIONS else WorkspaceDrawer.TABS)},
+            attentionCount=activityBadges.elsewhere,vertical=vertical,keyboard=keyboardAction)
     }
     val railBackdrop=remember(tabLayout.position) {PaneSwipeBackdrop(tabLayout.position)}
     val swipeBackdrop=railBackdrop.takeIf {tabLayout.side && tiles==null && carouselBlocks.size>1}
@@ -492,9 +501,9 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
             sessions=TabRailSessions(model.sessionTargets,currentSessionKey,model::selectSessionTarget),
             headerOverlap=currentHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
             drawerWidth=drawerWidth,drawerHeader={
-                SidebarSessionHeader(model.activeServer,sessionLabel) {sidebarOpen=false;picker="sessions"}
+                SidebarSessionHeader(model.activeServer,sessionLabel) {sidebarOpen=false;pushDrawer(WorkspaceDrawer.SESSIONS)}
             },wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
-            tabActions(railStyle==TabRailStyle.ICONS)
+            tabActions(railStyle==TabRailStyle.ICONS,true)
         }
     }
     SidebarWorkspace(tabLayout.position,sidebarDrawerVisible,{sidebarOpen=false},drawer=tabRail) {
@@ -502,16 +511,16 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         // The bottom navigation inset (the gesture handle) is left to the lowest element, so it can
         // extend its background to the screen edge. imePadding consumes the keyboard first, so
         // that element's navigation padding shrinks to nothing as the keyboard opens.
-        Column(Modifier.fillMaxSize().windowInsetsPadding(workspaceInsets).imePadding()
+        Column(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).imePadding()
             .then(if(panelShown) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)))) {
             SessionHeader(sessionStrip,currentSessionKey,state.connected,model.sessionTargets.isNotEmpty(),
-                blocks.map {state.programs[it.id] ?: ProgramIdentity.Loading},blocks.indexOfFirst {it.id==chosen}.coerceAtLeast(0),{picker="sessions"},model::selectSessionTarget,model::jumpLastSession,
+                blocks.map {state.programs[it.id] ?: ProgramIdentity.Loading},blocks.indexOfFirst {it.id==chosen}.coerceAtLeast(0),{pushDrawer(WorkspaceDrawer.SESSIONS)},model::selectSessionTarget,model::jumpLastSession,
                 serverIcons=model.sessionTargets.associate {it.key to it.server.icon}+(currentSessionKey to model.activeServer.icon),
                 working=chosen in state.workingBlocks,title=paneTitle,directory=state.directories[chosen].orEmpty(),collapseForIme=keyboardInsets.takeIf {keyboardHeader},
                 alwaysCompact=compactHeaderMode==CompactHeaderMode.ALWAYS,
                 onHeaderHeightSaved={headerHeightSaved[0]=it},headerHaze=headerHaze.takeIf {captureHeaderBackdrop},onHeaderOverlap={headerOverlap[0]=it},
-                iconSlotWidth=headerIconSlot,topCutout=topCutout,modifier=Modifier.zIndex(1f),menu={
-                    ChromeButton(ChromeIcon.MORE,"Terminal menu") {menu=true}
+                iconSlotWidth=headerIconSlot,topCutout=topCutout,modifier=Modifier.zIndex(1f),statusBarInsets=headerStatusInsets,menu={
+                    ChromeButton(ChromeIcon.MORE,"Terminal menu") {pushDrawer(WorkspaceDrawer.ACTIONS)}
                 })
             Box(Modifier.weight(1f).fillMaxWidth()
                 .then(if(keyboardHeader) Modifier.underWorkspaceHeader(currentHeaderOverlap) else Modifier)
@@ -519,7 +528,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                 Column(Modifier.fillMaxSize()) {
                     if(model.servers.isEmpty() || (!connectionRequested && state.phase=="disconnected" && !client.hasScreen)) {
                         Surface(Modifier.padding(12.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface) {
-                            if(model.servers.isEmpty()) EmptyServerContent(onAdd={addServer=true}) else Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            if(model.servers.isEmpty()) EmptyServerContent(onAdd={pushDrawer(WorkspaceDrawer.ADD_SERVER)}) else Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Text(stringResource(R.string.app_name),fontWeight=FontWeight.Bold,fontSize=20.sp)
                                 Text(stringResource(R.string.app_subtitle),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("Connect over Tailscale",fontWeight=FontWeight.SemiBold)
@@ -529,14 +538,14 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     Button(onClick={connectionError=model.connect(endpoint) {requestLocalNetwork({}, {})}},
                                         enabled=endpoint.isNotBlank()){Text("Connect")}
-                                    TextButton(onClick={servers=true}) {Text("Servers")}
+                                    TextButton(onClick={pushDrawer(WorkspaceDrawer.SERVERS)}) {Text("Servers")}
                                     TextButton(onClick={model.previewServer(model.activeServerId)}){Text("Try preview")}
                                 }
                             }
                         }
                     }
                     if(blocks.isEmpty() && state.connected && !state.creating && state.sessions.isEmpty()) {
-                        EmptySessionContent(model.activeServer.label,ready,{newSession=true},Modifier.weight(1f).fillMaxWidth())
+                        EmptySessionContent(model.activeServer.label,ready,{pushDrawer(WorkspaceDrawer.NEW_SESSION)},Modifier.weight(1f).fillMaxWidth())
                     }
                     if(state.error.isNotBlank() && state.phase !in listOf("connecting","reconnecting")) Text(state.error,Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(10.dp),
                         color=MaterialTheme.colorScheme.onErrorContainer,fontSize=11.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
@@ -601,7 +610,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                             floatingMotion=floatingMotion,
                         )
                         else LiveTerminal(client,carouselBlocks,chosen,liveBlock,state.programs,controlled,fontSize,
-                            client::type,client::scroll,client::wheel,client::takeControl,client::scrollToBottom,client::resize,::openPane,{picker="panes"},onView,
+                            client::type,client::scroll,client::wheel,client::takeControl,client::scrollToBottom,client::resize,::openPane,{pushDrawer(WorkspaceDrawer.PANES)},onView,
                             Modifier.fillMaxSize(),floatingDock=floating.isNotEmpty(),paneLayout=window?.layout.orEmpty(),titles=state.titles,directories=state.directories,
                             hazeState=terminalHaze,captureBackdrop=captureTerminal,onImage=imageCommit,onPaste=::pasteClipboard,imeEnterSubmits=model.enterSubmits,
                             keyboardChrome={if(model.toolbarWithKeyboardOnly) toolbarHeight[0] else 0},
@@ -634,7 +643,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                             hazeState=terminalHaze,onVisibleChange={ownerBackdrop=it})
                         if(model.neovimShortcutsEnabled && ready && chosen==liveBlock && chosen !in state.cachedPrograms && state.programs[chosen]?.kind==ProgramKind.NEOVIM && model.neovimShortcuts.isNotEmpty()) {
                             NeovimShortcutButton(model.neovimShortcuts,keyTarget,controlled,
-                                onChoose={item,target->client.neovimShortcut(item,target)},onCustomize={neovimSettings=true},layout=model.neovimShortcutLayout,effect=model.neovimShortcutEffect,hapticsEnabled=model.neovimShortcutHaptics,hazeState=terminalHaze,onExpandedChange={wheelBackdrop=it},
+                                onChoose={item,target->client.neovimShortcut(item,target)},onCustomize={pushDrawer(WorkspaceDrawer.NEOVIM)},layout=model.neovimShortcutLayout,effect=model.neovimShortcutEffect,hapticsEnabled=model.neovimShortcutHaptics,hazeState=terminalHaze,onExpandedChange={wheelBackdrop=it},
                                 modifier=Modifier.fillMaxSize(),position=model.neovimShortcutPosition,onPosition=model::moveNeovimShortcut,bottomInset=bottomOverlayInset+(if(floating.isNotEmpty() || carouselBlocks.size>1) 64.dp else 10.dp))
                         }
                         val minimizingId=floatingMotion.minimizing?.id
@@ -656,7 +665,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                             tabLayout.side,extendUnderNav,changingSession,!workspaceBackdrop,activityBadges.tabs,
                             controlled,ready,keyboardVisible,keyTarget,toolbarHeight,
                             onCloseTab={closeTarget=closeTabTarget(it)},onPaste=::pasteClipboard,onKeyboard=::toggleKeyboard,
-                            actions={tabActions(false)})
+                            actions={tabActions(false,false)})
                     }
                 }
                 model.images.state?.let {status->ImageUploadOverlay(status,model.images::retry,model.images::cancel,
@@ -681,132 +690,144 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         }
     }
     }
-    if(menu) {
-        val showProgramResume=ready && chosenBlock!=null && chosen==liveBlock && state.supportsProgramResume
-        if(showProgramResume) {
-            DisposableEffect(client,state.selectedSession,liveBlock,state.connectionEpoch,state.navigationId) {
-                client.watchProgramResume(state,true)
-                onDispose {client.watchProgramResume(state,false)}
-            }
-        }
-        val canTakeControl=ready && client.hasScreen
-        val canAttach=controlled && model.images.state==null
-        TerminalActionsDrawer(
-            title=if(chosenBlock==null) "Terminal actions" else paneTitle,
-            subtitle=listOfNotNull(sessionLabel,model.activeServer.label.takeIf {model.servers.isNotEmpty()}).joinToString(" · "),
-            status=if(state.connected) if(controlled) "In control" else "Viewing terminal" else state.phase,
-            dimensions=client.screenDimensions,
-            controlled=controlled,
-            ownership=if(canTakeControl) ({
-                if(controlled) client.releaseControl() else client.takeControl()
-            }) else null,
-            quickActions=listOfNotNull(
-                TerminalDrawerAction("Paste",ChromeIcon.PASTE,enabled=controlled) {pasteClipboard()},
-                TerminalDrawerAction("Image",ChromeIcon.IMAGE,enabled=canAttach,run=::chooseImage),
-                TerminalDrawerAction("Attach file",ChromeIcon.FILE,enabled=canAttach,run=::chooseFile),
-                TerminalDrawerAction("Copy viewport",ChromeIcon.COPY,enabled=client.hasScreen) {
-                    client.terminal.value?.let {screen->
-                        (getClipboard(context) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Rex terminal",screen.plainText()))
-                    }
-                },
-                if(unfoldedFullScreen) {
-                    TerminalDrawerAction(if(multiplePanes) "Single pane" else "Multiple panes",
-                        if(multiplePanes) ChromeIcon.ZOOM else ChromeIcon.SPLIT) {
-                        model.changePaneLayout(paneOrientation,!multiplePanes)
-                    }
-                } else null,
-                TerminalDrawerAction(if(palette.dark) "Light theme" else "Dark theme",
-                    if(palette.dark) ChromeIcon.SUN else ChromeIcon.MOON) {
-                    model.changeAppearance(if(palette.dark) Appearance.LIGHT else Appearance.DARK)
-                },
-            ),
-            actions=listOf(
-                TerminalDrawerAction("New session",ChromeIcon.ADD,enabled=ready,opensDrawer=true) {newSession=true},
-                TerminalDrawerAction("Port forwarding",ChromeIcon.SERVER,opensDrawer=true) {forwards=true},
-                TerminalDrawerAction("Servers · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {servers=true},
-                TerminalDrawerAction("Refresh sessions",ChromeIcon.REFRESH,enabled=state.connected) {client.refresh()},
-            ),
-            showProgramResume=showProgramResume,
-            programResume=state.programResume,
-            onPreferences={preferencesOpen=true},
-            onClosePane=chosenBlock?.takeIf {ready}?.let {block-> {closeTarget=closePaneTarget(block)} },
-            onDismiss={menu=false},
-            hazeState=workspaceHaze,
-        )
-    }
     if(model.activityVisible) ActivitySheet(model.activitySources,model::refreshActivity,model::openActivity,onClose={model.showActivity(false)},onSeen=model::markActivitySeen,onMarkAll=model::markAllActivitySeen,hazeState=workspaceHaze)
     NetworkPrompts()
-    if(sshKeysSettings) SshKeysSheet(onClose={sshKeysSettings=false},hazeState=workspaceHaze)
-    if(networkSettings) NetworkSheet(model.activeServer,state.connected,hazeState=workspaceHaze,
-        backgroundConnectionMinutes=model.backgroundConnectionMinutes,onBackgroundConnectionMinutes=model::changeBackgroundConnectionMinutes) {networkSettings=false}
-    if(preferencesOpen) PreferencesSheet({preferencesOpen=false;appearance=true},{preferencesOpen=false;fontPicker=true},{preferencesOpen=false;alerts=true},{preferencesOpen=false;about=true},
-        onNetwork={preferencesOpen=false;networkSettings=true},onSshKeys={preferencesOpen=false;sshKeysSettings=true},onClose={preferencesOpen=false},shortcutGesture=model.shortcutGesture,onShortcutGesture=model::changeShortcutGesture,
-        onNeovim={preferencesOpen=false;neovimSettings=true},arrowJoystickEnabled=model.arrowJoystickEnabled,onArrowJoystick=model::changeArrowJoystick,
-        enterSubmits=model.enterSubmits,onEnterSubmits=model::changeEnterSubmits,
-        hideKeyboardAfterSending=model.hideKeyboardAfterSending,onHideKeyboardAfterSending=model::changeHideKeyboardAfterSending,
-        separateSendAndNewline=model.separateSendAndNewline,onSeparateSendAndNewline=model::changeSeparateSendAndNewline,
-        toolbarWithKeyboardOnly=model.toolbarWithKeyboardOnly,onToolbarWithKeyboardOnly=model::changeToolbarWithKeyboardOnly,
-        toolbarSystemColors=model.toolbarSystemColors,onToolbarSystemColors=model::changeToolbarSystemColors,
-        compactHeaderMode=model.compactHeaderMode,onCompactHeaderMode=model::changeCompactHeaderMode,
-        immersiveStatusBar=model.immersiveStatusBar,onImmersiveStatusBar=model::changeImmersiveStatusBar,
-        appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,
-        tabLayouts=model.tabLayouts,tabWidth=tabWidth,onTabLayout=model::changeTabLayout,
-        paneLayouts=model.paneLayouts,paneOrientation=paneOrientation,onPaneLayout=model::changePaneLayout,
-        codexTitleAttention=model.experimentalCodexAttention,onCodexTitleAttention=model::changeCodexAttention,
-        minimizeFloatingPanes=model.minimizeFloatingPanes,onMinimizeFloatingPanes=model::changeMinimizeFloatingPanes,
-        keepScreenAwake=model.keepScreenAwake,onKeepScreenAwake=model::changeKeepScreenAwake,onToolbar={preferencesOpen=false;toolbarSettings=true},onControlItems={preferencesOpen=false;controlSettings=true},hazeState=workspaceHaze)
-    if(controlSettings) ControlShortcutsSheet(model.controlItems,model::saveControlShortcuts,onClose={controlSettings=false},hazeState=workspaceHaze)
-    if(toolbarSettings) KeyboardToolbarSheet(model.toolbarKeys,model::changeToolbar,onClose={toolbarSettings=false},hazeState=workspaceHaze)
-    if(neovimSettings) NeovimShortcutsSheet(model.neovimShortcuts,model::saveNeovimShortcuts,onClose={neovimSettings=false},
-        enabled=model.neovimShortcutsEnabled,onEnabled=model::enableNeovimShortcuts,
-        layout=model.neovimShortcutLayout,onLayout=model::changeNeovimShortcutLayout,effect=model.neovimShortcutEffect,onEffect=model::changeNeovimShortcutEffect,
-        hapticsEnabled=model.neovimShortcutHaptics,onHaptics=model::changeNeovimShortcutHaptics,hazeState=workspaceHaze)
     if(model.images.notice.isNotEmpty()) AlertDialog(onDismissRequest={model.images.notice=""},title={Text("File upload")},text={Text(model.images.notice)},confirmButton={TextButton(onClick={model.images.notice=""}) {Text("OK")}})
     FileDownloadDialogs(model.downloads) {action->
         withUploadNetwork(action) {model.downloads.notice="Allow local network access to download from this server."}
     }
-    if(about) AboutSheet(hazeState=workspaceHaze) {about=false}
-    if(alerts) BackgroundAlertsDialog(model,hazeState=workspaceHaze) {alerts=false}
-    if(forwards) PortForwardSheet(model.forwardServers(),model.activeServerId,workspaceHaze,onClose={forwards=false},onStart={id->
-        val saved=PortForwards.items.firstOrNull {it.id==id}
-        val target=model.forwardServers().firstOrNull {it.profile.id==saved?.serverId && it.profile.endpoint==saved.endpoint}
-        if(saved!=null && target!=null && target.session.isNotBlank()) PortForwards.update(saved.copy(session=target.session,server=target.profile.label))
-        withUploadNetwork({PortForwards.requestStart(context,id)})
-    }) {target,host,port,local->
-        withUploadNetwork({PortForwards.start(context,target.profile,target.session,host,port,local)})
+    if(drawer!=null) CompositionLocalProvider(LocalNestedDrawer provides (drawers.size>1)) {
+        drawerState.SaveableStateProvider(drawer.name) {
+            if(drawer==WorkspaceDrawer.ACTIONS) {
+                val showProgramResume=ready && chosenBlock!=null && chosen==liveBlock && state.supportsProgramResume
+                if(showProgramResume) {
+                    DisposableEffect(client,state.selectedSession,liveBlock,state.connectionEpoch,state.navigationId) {
+                        client.watchProgramResume(state,true)
+                        onDispose {client.watchProgramResume(state,false)}
+                    }
+                }
+                val canTakeControl=ready && client.hasScreen
+                val canAttach=controlled && model.images.state==null
+                TerminalActionsDrawer(
+                    title=if(chosenBlock==null) "Terminal actions" else paneTitle,
+                    subtitle=listOfNotNull(sessionLabel,model.activeServer.label.takeIf {model.servers.isNotEmpty()}).joinToString(" · "),
+                    status=if(state.connected) if(controlled) "In control" else "Viewing terminal" else state.phase,
+                    dimensions=client.screenDimensions,
+                    controlled=controlled,
+                    ownership=if(canTakeControl) ({
+                        if(controlled) client.releaseControl() else client.takeControl()
+                    }) else null,
+                    quickActions=listOfNotNull(
+                        TerminalDrawerAction("Paste",ChromeIcon.PASTE,enabled=controlled) {pasteClipboard()},
+                        TerminalDrawerAction("Image",ChromeIcon.IMAGE,enabled=canAttach,run=::chooseImage),
+                        TerminalDrawerAction("Attach file",ChromeIcon.FILE,enabled=canAttach,run=::chooseFile),
+                        TerminalDrawerAction("Copy viewport",ChromeIcon.COPY,enabled=client.hasScreen) {
+                            client.terminal.value?.let {screen->
+                                (getClipboard(context) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Rex terminal",screen.plainText()))
+                            }
+                        },
+                        if(unfoldedFullScreen) {
+                            TerminalDrawerAction(if(multiplePanes) "Single pane" else "Multiple panes",
+                                if(multiplePanes) ChromeIcon.ZOOM else ChromeIcon.SPLIT) {
+                                model.changePaneLayout(paneOrientation,!multiplePanes)
+                            }
+                        } else null,
+                        TerminalDrawerAction(if(palette.dark) "Light theme" else "Dark theme",
+                            if(palette.dark) ChromeIcon.SUN else ChromeIcon.MOON) {
+                            model.changeAppearance(if(palette.dark) Appearance.LIGHT else Appearance.DARK)
+                        },
+                    ),
+                    actions=listOf(
+                        TerminalDrawerAction("New session",ChromeIcon.ADD,enabled=ready,opensDrawer=true) {pushDrawer(WorkspaceDrawer.NEW_SESSION)},
+                        TerminalDrawerAction("Port forwarding",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)},
+                        TerminalDrawerAction("Servers · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)},
+                        TerminalDrawerAction("Refresh sessions",ChromeIcon.REFRESH,enabled=state.connected) {client.refresh()},
+                    ),
+                    showProgramResume=showProgramResume,
+                    programResume=state.programResume,
+                    onPreferences={pushDrawer(WorkspaceDrawer.PREFERENCES)},
+                    onClosePane=chosenBlock?.takeIf {ready}?.let {block-> {closeTarget=closePaneTarget(block)} },
+                    onDismiss=::popDrawer,
+                    hazeState=workspaceHaze,
+                )
+            }
+            if(drawer==WorkspaceDrawer.SSH_KEYS) SshKeysSheet(onClose=::popDrawer,hazeState=workspaceHaze)
+            if(drawer==WorkspaceDrawer.NETWORK) NetworkSheet(model.activeServer,state.connected,hazeState=workspaceHaze,
+                backgroundConnectionMinutes=model.backgroundConnectionMinutes,onBackgroundConnectionMinutes=model::changeBackgroundConnectionMinutes) {popDrawer()}
+            if(drawer==WorkspaceDrawer.PREFERENCES) PreferencesSheet({pushDrawer(WorkspaceDrawer.APPEARANCE)},{pushDrawer(WorkspaceDrawer.FONT)},{pushDrawer(WorkspaceDrawer.ALERTS)},{pushDrawer(WorkspaceDrawer.ABOUT)},
+                onNetwork={pushDrawer(WorkspaceDrawer.NETWORK)},onSshKeys={pushDrawer(WorkspaceDrawer.SSH_KEYS)},onClose=::popDrawer,shortcutGesture=model.shortcutGesture,onShortcutGesture=model::changeShortcutGesture,
+                onNeovim={pushDrawer(WorkspaceDrawer.NEOVIM)},arrowJoystickEnabled=model.arrowJoystickEnabled,onArrowJoystick=model::changeArrowJoystick,
+                enterSubmits=model.enterSubmits,onEnterSubmits=model::changeEnterSubmits,
+                hideKeyboardAfterSending=model.hideKeyboardAfterSending,onHideKeyboardAfterSending=model::changeHideKeyboardAfterSending,
+                separateSendAndNewline=model.separateSendAndNewline,onSeparateSendAndNewline=model::changeSeparateSendAndNewline,
+                toolbarWithKeyboardOnly=model.toolbarWithKeyboardOnly,onToolbarWithKeyboardOnly=model::changeToolbarWithKeyboardOnly,
+                toolbarSystemColors=model.toolbarSystemColors,onToolbarSystemColors=model::changeToolbarSystemColors,
+                compactHeaderMode=model.compactHeaderMode,onCompactHeaderMode=model::changeCompactHeaderMode,
+                immersiveStatusBar=model.immersiveStatusBar,onImmersiveStatusBar=model::changeImmersiveStatusBar,
+                appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,
+                tabLayouts=model.tabLayouts,tabWidth=tabWidth,onTabLayout=model::changeTabLayout,
+                paneLayouts=model.paneLayouts,paneOrientation=paneOrientation,onPaneLayout=model::changePaneLayout,
+                codexTitleAttention=model.experimentalCodexAttention,onCodexTitleAttention=model::changeCodexAttention,
+                minimizeFloatingPanes=model.minimizeFloatingPanes,onMinimizeFloatingPanes=model::changeMinimizeFloatingPanes,
+                keepScreenAwake=model.keepScreenAwake,onKeepScreenAwake=model::changeKeepScreenAwake,onToolbar={pushDrawer(WorkspaceDrawer.KEYBOARD)},onControlItems={pushDrawer(WorkspaceDrawer.CONTROL)},hazeState=workspaceHaze)
+            if(drawer==WorkspaceDrawer.CONTROL) ControlShortcutsSheet(model.controlItems,model::saveControlShortcuts,onClose=::popDrawer,hazeState=workspaceHaze)
+            if(drawer==WorkspaceDrawer.KEYBOARD) KeyboardToolbarSheet(model.toolbarKeys,model::changeToolbar,onClose=::popDrawer,hazeState=workspaceHaze)
+            if(drawer==WorkspaceDrawer.NEOVIM) NeovimShortcutsSheet(model.neovimShortcuts,model::saveNeovimShortcuts,onClose=::popDrawer,
+                enabled=model.neovimShortcutsEnabled,onEnabled=model::enableNeovimShortcuts,
+                layout=model.neovimShortcutLayout,onLayout=model::changeNeovimShortcutLayout,effect=model.neovimShortcutEffect,onEffect=model::changeNeovimShortcutEffect,
+                hapticsEnabled=model.neovimShortcutHaptics,onHaptics=model::changeNeovimShortcutHaptics,hazeState=workspaceHaze)
+            if(drawer==WorkspaceDrawer.ABOUT) AboutSheet(hazeState=workspaceHaze) {popDrawer()}
+            if(drawer==WorkspaceDrawer.ALERTS) BackgroundAlertsDialog(model,hazeState=workspaceHaze) {popDrawer()}
+            if(drawer==WorkspaceDrawer.FORWARDS) PortForwardSheet(model.forwardServers(),model.activeServerId,workspaceHaze,onClose=::popDrawer,onStart={id->
+                val saved=PortForwards.items.firstOrNull {it.id==id}
+                val target=model.forwardServers().firstOrNull {it.profile.id==saved?.serverId && it.profile.endpoint==saved.endpoint}
+                if(saved!=null && target!=null && target.session.isNotBlank()) PortForwards.update(saved.copy(session=target.session,server=target.profile.label))
+                withUploadNetwork({PortForwards.requestStart(context,id)})
+            }) {target,host,port,local->
+                withUploadNetwork({PortForwards.start(context,target.profile,target.session,host,port,local)})
+            }
+            if(drawer==WorkspaceDrawer.SERVERS) ServersSheet(model,requestLocalNetwork,hazeState=workspaceHaze){popDrawer()}
+            if(drawer==WorkspaceDrawer.ADD_SERVER) ServerEditor(null,onClose=::popDrawer,requestLocalNetwork=requestLocalNetwork,
+                onSave={label,url,icon->model.saveServer(null,label,url,icon)})
+            // One drawer for sessions, tabs and panes; each entry point opens it on its own page.
+            if(drawer in setOf(WorkspaceDrawer.SESSIONS,WorkspaceDrawer.TABS,WorkspaceDrawer.PANES)) {
+                val allPanesOpen=rememberSaveable {mutableStateOf(false)}
+                TabPaneSwitcher(windows,window?.id.orEmpty(),chosen,
+                state.programs,state.titles,state.directories,client::tabPaneIndex,ready,
+                canCreateTab=ready && state.selectedSession.isNotBlank(),canCreatePane=ready && state.selectedSession.isNotBlank(),
+                onTab={closeDrawers();client.selectWindow(it)},onPane={closeDrawers();openPane(it)},
+                onNewTab={closeDrawers();client.createTab()},onNewPane={anchor,split->
+                    closeDrawers();client.createPane(split,anchor,keepTiled=allowFloatingOverlay && tiles!=null && floating.any {it.id==anchor})
+                },
+                onCloseTab={closeDrawers();closeTarget=closeTabTarget(it)},onClosePane={closeDrawers();closeTarget=closePaneTarget(it)},
+                onClose=::popDrawer,initialPage=if(drawer==WorkspaceDrawer.PANES) 1 else 0,onMoveTab=client::moveTab,onMovePane=client::movePane,reorderKey=currentSessionKey,
+                onRenameTab={tab,label->client.editTerminal(displayedSession,tab,tab,"rename_tab",label=label)},
+                onRenamePane={tab,id,label->client.editTerminal(displayedSession,tab,id,"rename_pane",label=label)},
+                onFloatPane={tab,id->client.editTerminal(displayedSession,tab,id,"float_pane")},
+                onDockPane={tab,id,anchor,split->client.editTerminal(displayedSession,tab,id,"dock_pane",anchor=anchor,split=split)},error=state.error,hazeState=workspaceHaze,
+                sessions=SwitcherSessions(model.sessionTargets.size,
+                    model.sessionTargets.firstOrNull {it.key==currentSessionKey}?.let {"${it.session.label} · ${it.server.label}"}.orEmpty(),
+                    onShown=model::refreshSessionDetails,
+                    onBack=if(allPanesOpen.value) ({allPanesOpen.value=false}) else null) {
+                    SessionsPage(model.sessionTargets,currentSessionKey,model.lastSessionKey,ready,model.closingSessionKey.ifBlank {model.renamingSessionKey},model.sessionActionError,model::closeSession,model::renameSession,
+                        onSelect={closeDrawers();model.selectSessionTarget(it)},onNew={pushDrawer(WorkspaceDrawer.NEW_SESSION)},
+                        allPanesOpen=allPanesOpen,
+                        allPanes={back->
+                            DisposableEffect(model) {
+                                model.showPaneCatalog(true)
+                                onDispose {model.showPaneCatalog(false)}
+                            }
+                            AllPanesPage(model.paneCatalogSources,model.activeServerId,displayedSession,chosen,back,model::refreshPaneCatalog) {target->
+                                model.openCatalogPane(target).also {opened->if(opened) closeDrawers()}
+                            }
+                        })
+                },openSessions=drawer==WorkspaceDrawer.SESSIONS)
+            }
+            if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze) {popDrawer()}
+            if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {popDrawer()}
+            if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionDialog(model.activeServer.label,ready,{name->client.createSession(name).also {if(it) closeDrawers()}},::popDrawer)
+        }
     }
-    if(servers) ServersSheet(model,requestLocalNetwork,hazeState=workspaceHaze){servers=false}
-    if(addServer) ServerEditor(null,onClose={addServer=false},requestLocalNetwork=requestLocalNetwork,
-        onSave={label,url,icon->model.saveServer(null,label,url,icon)})
-    // One drawer for sessions, tabs and panes; each entry point opens it on its own page.
-    if(picker=="sessions" || picker=="tabs" || picker=="panes") TabPaneSwitcher(windows,window?.id.orEmpty(),chosen,
-        state.programs,state.titles,state.directories,client::tabPaneIndex,ready,
-        canCreateTab=ready && state.selectedSession.isNotBlank(),canCreatePane=ready && state.selectedSession.isNotBlank(),
-        onTab={picker="";client.selectWindow(it)},onPane={picker="";openPane(it)},
-        onNewTab={picker="";client.createTab()},onNewPane={anchor,split->
-            picker="";client.createPane(split,anchor,keepTiled=allowFloatingOverlay && tiles!=null && floating.any {it.id==anchor})
-        },
-        onCloseTab={picker="";closeTarget=closeTabTarget(it)},onClosePane={picker="";closeTarget=closePaneTarget(it)},
-        onClose={picker=""},initialPage=if(picker=="panes") 1 else 0,onMoveTab=client::moveTab,onMovePane=client::movePane,reorderKey=currentSessionKey,
-        onRenameTab={tab,label->client.editTerminal(displayedSession,tab,tab,"rename_tab",label=label)},
-        onRenamePane={tab,id,label->client.editTerminal(displayedSession,tab,id,"rename_pane",label=label)},
-        onFloatPane={tab,id->client.editTerminal(displayedSession,tab,id,"float_pane")},
-        onDockPane={tab,id,anchor,split->client.editTerminal(displayedSession,tab,id,"dock_pane",anchor=anchor,split=split)},error=state.error,hazeState=workspaceHaze,
-        sessions=SwitcherSessions(model.sessionTargets.size,
-            model.sessionTargets.firstOrNull {it.key==currentSessionKey}?.let {"${it.session.label} · ${it.server.label}"}.orEmpty(),
-            onShown=model::refreshSessionDetails) {
-            SessionsPage(model.sessionTargets,currentSessionKey,model.lastSessionKey,ready,model.closingSessionKey.ifBlank {model.renamingSessionKey},model.sessionActionError,model::closeSession,model::renameSession,
-                onSelect={picker="";model.selectSessionTarget(it)},onNew={picker="";newSession=true},
-                allPanes={back->
-                    DisposableEffect(model) {
-                        model.showPaneCatalog(true)
-                        onDispose {model.showPaneCatalog(false)}
-                    }
-                    AllPanesPage(model.paneCatalogSources,model.activeServerId,displayedSession,chosen,back,model::refreshPaneCatalog) {target->
-                        model.openCatalogPane(target).also {opened->if(opened) picker=""}
-                    }
-                })
-        },openSessions=picker=="sessions")
     dockFloatingPane?.let {id->
         if(window!=null && window.layout.any {it.id==id && it.floating && !it.minimized}) {
             DockPaneSheet(window,state.programs,state.titles,ready,workspaceHaze,
@@ -823,14 +844,10 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                 else if(target.tab) "Close “${target.label}”? This ends every program in its ${target.blocks.size} pane${if(target.blocks.size==1) "" else "s"}."
                 else "Close “${target.label}”? This ends the program running in this pane.")},
             confirmButton={TextButton(enabled=ready,onClick={closeTarget=null
-                menu=false
                 if(target.tab) client.closeTab(target.session,target.id,target.blocks) else client.closePane(target.session,target.id)
             }) {Text("Close",color=MaterialTheme.colorScheme.error)}},
             dismissButton={TextButton(onClick={closeTarget=null}) {Text("Cancel")}})
     }
-    if(appearance) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze) {appearance=false}
-    if(fontPicker) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {fontPicker=false}
-    if(newSession) NewSessionDialog(model.activeServer.label,ready,client::createSession) {newSession=false}
 
 }
 
@@ -948,12 +965,11 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
 
 /** Sessions grouped by server, with search, New session, rename and close. A page of [TabPaneSwitcher]. */
 @Composable internal fun SessionsPage(targets: List<SessionTarget>,current: String,last: String,canCreate: Boolean,closing: String,error: String,onCloseSession: (SessionTarget)->Unit,onRenameSession: (SessionTarget,String)->Boolean,onSelect: (String)->Unit,onNew: ()->Unit,
-    allPanes: (@Composable (onBack: ()->Unit)->Unit)?=null) {
+    allPanes: (@Composable (onBack: ()->Unit)->Unit)?=null,
+    allPanesOpen: MutableState<Boolean> = rememberSaveable {mutableStateOf(false)}) {
     var search by rememberSaveable {mutableStateOf("")}
-    var showAllPanes by rememberSaveable {mutableStateOf(false)}
-    if(showAllPanes && allPanes!=null) {
-        BackHandler {showAllPanes=false}
-        allPanes {showAllPanes=false}
+    if(allPanesOpen.value && allPanes!=null) {
+        allPanes {allPanesOpen.value=false}
         return
     }
     var closeTarget by remember {mutableStateOf<SessionTarget?>(null)}
@@ -964,7 +980,7 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             SwitcherSearchField(search,{search=it},"Find session…",Modifier.weight(1f))
-            if(allPanes!=null) TextButton(onClick={showAllPanes=true},contentPadding=PaddingValues(horizontal=6.dp)) {
+            if(allPanes!=null) TextButton(onClick={allPanesOpen.value=true},contentPadding=PaddingValues(horizontal=6.dp)) {
                 Text("All panes",style=SettingsType.paneDetail,maxLines=1)
             }
             SwitcherAddButton("New session",canCreate,onNew)

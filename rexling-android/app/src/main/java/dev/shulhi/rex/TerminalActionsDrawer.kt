@@ -56,7 +56,7 @@ internal data class TerminalDrawerAction(
         action()
     }
     SettingsDrawer(title, "Close terminal menu", onDismiss, hazeState, subtitle = subtitle.ifBlank { null }, headerActions = {
-        ChromeButton(ChromeIcon.SETTINGS, "Preferences") { dispatch(onPreferences) }
+        ChromeButton(ChromeIcon.SETTINGS, "Preferences") { onPreferences() }
     }) {
         val colors = MaterialTheme.colorScheme
         Column(
@@ -108,7 +108,7 @@ internal data class TerminalDrawerAction(
                     }
                     actions.forEachIndexed { index, action ->
                         if (index > 0) SettingsDivider()
-                        TerminalDrawerRow(action) { dispatch(action.run) }
+                        TerminalDrawerRow(action) {if(action.opensDrawer) action.run() else dispatch(action.run)}
                     }
                 }
             }

@@ -45,9 +45,11 @@ import dev.chrisbanes.haze.HazeState
 
 private class DrawerPull(val start: ()->Unit,val move: (Float)->Unit,val finish: (Boolean)->Unit)
 private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
+internal val LocalNestedDrawer=staticCompositionLocalOf {false}
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun DrawerSheet(onClose: ()->Unit,animated: Boolean=true,dismissEnabled: Boolean=true,content: @Composable ColumnScope.(() -> Unit)->Unit) {
+@Composable internal fun DrawerSheet(onClose: ()->Unit,animated: Boolean=true,dismissEnabled: Boolean=true,
+    onNavigateUp: (() -> Unit)?=null,content: @Composable ColumnScope.(() -> Unit)->Unit) {
     val close by rememberUpdatedState(onClose)
     var closing by remember {mutableStateOf(false)}
     var entered by remember {mutableStateOf(!animated)}
@@ -67,7 +69,16 @@ private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
             returning=false
         }
     }
-    val dismiss: ()->Unit={if(dismissEnabled) {returning=false;closing=true}}
+    val dismiss: ()->Unit={
+        if(dismissEnabled && !closing) {
+            returning=false
+            if(onNavigateUp==null) closing=true
+            else {
+                dragOffset=0f
+                onNavigateUp()
+            }
+        }
+    }
     val drawerDensity=LocalDensity.current
     val threshold=with(drawerDensity) {52.dp.toPx()}
     val pull=DrawerPull(
@@ -80,10 +91,11 @@ private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
     )
     val scrim=BottomSheetDefaults.ScrimColor
     val immersive=LocalImmersiveStatusBar.current
+    val canNavigateBack=dismissEnabled && (LocalNestedDrawer.current || onNavigateUp!=null)
     // Compose recreates the dialog window when its density changes. Zoom only the contents.
     CompositionLocalProvider(LocalDensity provides (LocalUnzoomedDensity.current ?: drawerDensity)) {
-        Dialog(onDismissRequest=onClose,properties=DialogProperties(
-            dismissOnBackPress=false,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+        Dialog(onDismissRequest=dismiss,properties=DialogProperties(
+            dismissOnBackPress=canNavigateBack,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
             val window=(LocalView.current.parent as? DialogWindowProvider)?.window
             val light=MaterialTheme.colorScheme.surface.luminance()>.5f
             SideEffect {
@@ -145,9 +157,9 @@ private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
     // Built outside the sheet on purpose: drawerFrost redraws when its host window draws, and inside the
     // sheet that host is the sheet's own window, which then redraws itself every frame while open.
     val frost=if(!fixed) Modifier.drawerFrost(hazeState,shape)
-        else Modifier.paneFrost(hazeState ?: localHaze,shape,edge=false,opacity=.72f,blur=24.dp)
+        else Modifier.paneFrost(hazeState ?: localHaze,shape,edge=false,opacity=DrawerFrostOpacity,blur=24.dp)
     val surface=if(surfaceColor==Color.Transparent) frost else Modifier.background(surfaceColor,shape).then(frost)
-    DrawerSheet(onClose,animated=!fixed,dismissEnabled=dismissEnabled) {dismiss->
+    DrawerSheet(onClose,animated=!fixed,dismissEnabled=dismissEnabled,onNavigateUp=onBack) {dismiss->
         Column(surface.fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
             DrawerHandle(dismiss)

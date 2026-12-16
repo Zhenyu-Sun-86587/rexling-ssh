@@ -63,6 +63,8 @@ private class PopupFrostNode(haze: HazeState,style: HazeStyle,var invalidator: P
     }
 }
 
+internal const val DrawerFrostOpacity=.80f
+
 /** Stronger frosted surfaces share the workspace backdrop across dialog/popup windows. */
 @Composable internal fun Modifier.drawerFrost(hazeState: HazeState?,shape: Shape,visible: Boolean=true): Modifier {
     val localHaze=remember {HazeState()}
@@ -73,7 +75,7 @@ private class PopupFrostNode(haze: HazeState,style: HazeStyle,var invalidator: P
         onDispose {invalidator.stop()}
     }
     return testTag("Frosted overlay")
-        .paneFrost(hazeState ?: localHaze,shape,edge=false,invalidator=invalidator,opacity=.72f,blur=24.dp)
+        .paneFrost(hazeState ?: localHaze,shape,edge=false,invalidator=invalidator,opacity=DrawerFrostOpacity,blur=24.dp)
 }
 
 /** Retain the captured backdrop through sheet/menu exit animations. */

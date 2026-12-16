@@ -171,7 +171,7 @@ internal enum class TabWidthClass(val title: String,val range: String,val key: S
                 else RoundedCornerShape(topStart=22.dp,bottomStart=22.dp)
             Box(Modifier.align(if(atStart) Alignment.CenterStart else Alignment.CenterEnd).width(width).fillMaxHeight()
                 .graphicsLayer {translationX=-direction*size.width*(1f-progress.value)}
-                .paneFrost(backdrop,shape,edge=false,opacity=.88f,blur=16.dp)
+                .paneFrost(backdrop,shape,edge=false,opacity=.92f,blur=16.dp)
                 .pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false)}}
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Top+WindowInsetsSides.Bottom+

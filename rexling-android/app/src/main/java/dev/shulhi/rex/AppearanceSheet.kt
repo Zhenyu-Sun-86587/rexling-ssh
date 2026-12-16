@@ -1,6 +1,5 @@
 package dev.shulhi.rex
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +30,6 @@ import kotlin.math.roundToInt
 @Composable internal fun AppearanceSheet(appearance: Appearance,themes: List<AppTheme>,light: AppTheme,dark: AppTheme,
     onAppearance: (Appearance)->Unit,onTheme: (String)->Unit,hazeState: dev.chrisbanes.haze.HazeState?=null,onClose: ()->Unit) {
     var editing by remember {mutableStateOf<Boolean?>(null)}
-    BackHandler(editing!=null) {editing=null}
     SettingsDrawer(if(editing==null) "Appearance" else if(editing==true) "Dark theme" else "Light theme",
         "Close appearance",onClose,hazeState,onBack=if(editing!=null) ({editing=null}) else null) {
         Column(Modifier.fillMaxWidth().heightIn(max=600.dp).padding(bottom=12.dp)) {

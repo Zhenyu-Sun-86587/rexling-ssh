@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
  * pages show, and [content] is the page itself (see SessionsPage).
  */
 internal class SwitcherSessions(val count: Int,val current: String,
-    val onShown: ()->Unit={},val content: @Composable ()->Unit)
+    val onShown: ()->Unit={},val onBack: (() -> Unit)?=null,val content: @Composable ()->Unit)
 
 private enum class SwitcherPage(val label: String) { SESSIONS("Sessions"), TABS("Tabs"), PANES("Panes") }
 
@@ -74,7 +74,7 @@ private enum class SwitcherPage(val label: String) { SESSIONS("Sessions"), TABS(
         return program.tabTitle(tab.label,block?.label.orEmpty(),windows.indexOf(tab)+1,titles[block?.id].orEmpty())
     }
     val drawerSurface=Modifier.drawerFrost(hazeState,BottomSheetDefaults.ExpandedShape)
-    if(dock==null) DrawerSheet(onClose) {dismiss->
+    if(dock==null) DrawerSheet(onClose,onNavigateUp=sessions?.onBack.takeIf {page==SwitcherPage.SESSIONS}) {dismiss->
         BoxWithConstraints(Modifier.fillMaxWidth()) {
         Column(drawerSurface.fillMaxWidth().height(minOf(preferredHeight,maxHeight*.82f)).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
         DrawerHandle(dismiss)
