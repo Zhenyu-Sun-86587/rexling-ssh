@@ -739,7 +739,7 @@ private enum class WorkspaceDrawer {
                     ),
                     actions=listOf(
                         TerminalDrawerAction("New session",ChromeIcon.ADD,enabled=ready,opensDrawer=true) {pushDrawer(WorkspaceDrawer.NEW_SESSION)},
-                        TerminalDrawerAction("Port forwarding",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)},
+                        TerminalDrawerAction("Port forwarding",ChromeIcon.PORT_FORWARD,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)},
                         TerminalDrawerAction("Servers · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)},
                         TerminalDrawerAction("Refresh sessions",ChromeIcon.REFRESH,enabled=state.connected) {client.refresh()},
                     ),

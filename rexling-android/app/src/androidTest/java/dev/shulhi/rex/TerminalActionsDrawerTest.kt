@@ -42,7 +42,7 @@ class TerminalActionsDrawerTest {
                     ),
                     actions = listOf(
                         TerminalDrawerAction("New session", ChromeIcon.ADD, opensDrawer = true) {},
-                        TerminalDrawerAction("Port forwarding", ChromeIcon.SERVER, opensDrawer = true) {},
+                        TerminalDrawerAction("Port forwarding", ChromeIcon.PORT_FORWARD, opensDrawer = true) {},
                         TerminalDrawerAction("Servers", ChromeIcon.SERVER, opensDrawer = true) {},
                         TerminalDrawerAction("Refresh sessions", ChromeIcon.REFRESH) {},
                     ),

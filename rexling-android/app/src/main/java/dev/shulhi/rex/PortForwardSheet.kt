@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -152,12 +154,22 @@ import dev.chrisbanes.haze.HazeState
             .verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=12.dp,bottom=28.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             ExposedDropdownMenuBox(serverMenu,{serverMenu=it}) {
-                OutlinedTextField(server?.profile?.label.orEmpty(),{},Modifier.fillMaxWidth()
-                    .menuAnchor(MenuAnchorType.PrimaryNotEditable),
-                    readOnly=true,singleLine=true,label={Text("Server")},shape=shape,textStyle=SettingsType.body,
-                    placeholder={Text("Choose server",style=SettingsType.detail)},
-                    leadingIcon={server?.let {ServerGlyph(it.profile.icon,Modifier.size(20.dp))}},
-                    trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(serverMenu)})
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min=56.dp).menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                        .clip(shape).border(1.dp,if(serverMenu) colors.primary else colors.outline,shape)
+                        .padding(horizontal=14.dp,vertical=8.dp),
+                    verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(12.dp),
+                ) {
+                    server?.let {ServerGlyph(it.profile.icon,Modifier.size(20.dp))}
+                    Column(Modifier.weight(1f)) {
+                        Text("Server",style=SettingsType.detail,color=colors.onSurfaceVariant)
+                        Text(server?.profile?.label ?: "Choose server",style=SettingsType.body,
+                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                    ChromeSymbol(ChromeIcon.CHEVRON,Modifier.size(20.dp).rotate(if(serverMenu) 180f else 0f),
+                        color=colors.onSurfaceVariant)
+                }
                 ExposedDropdownMenu(serverMenu,{serverMenu=false}) {
                     servers.forEach {target->
                         val available=target.connected && target.session.isNotBlank()
