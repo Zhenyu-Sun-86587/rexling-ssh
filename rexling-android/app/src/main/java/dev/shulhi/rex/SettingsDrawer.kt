@@ -68,7 +68,8 @@ private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
         }
     }
     val dismiss: ()->Unit={if(dismissEnabled) {returning=false;closing=true}}
-    val threshold=with(LocalDensity.current) {52.dp.toPx()}
+    val drawerDensity=LocalDensity.current
+    val threshold=with(drawerDensity) {52.dp.toPx()}
     val pull=DrawerPull(
         start={returning=false},
         move={delta->if(dismissEnabled && entered && !closing) dragOffset=(dragOffset+delta).coerceIn(0f,drawerHeight.toFloat())},
@@ -79,30 +80,35 @@ private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
     )
     val scrim=BottomSheetDefaults.ScrimColor
     val immersive=LocalImmersiveStatusBar.current
-    Dialog(onDismissRequest=onClose,properties=DialogProperties(
-        dismissOnBackPress=false,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
-        val window=(LocalView.current.parent as? DialogWindowProvider)?.window
-        val light=MaterialTheme.colorScheme.surface.luminance()>.5f
-        SideEffect {
-            window?.let {
-                it.setDimAmount(0f)
-                WindowCompat.getInsetsController(it,it.decorView).apply {
-                    isAppearanceLightStatusBars=light
-                    isAppearanceLightNavigationBars=light
+    // Compose recreates the dialog window when its density changes. Zoom only the contents.
+    CompositionLocalProvider(LocalDensity provides (LocalUnzoomedDensity.current ?: drawerDensity)) {
+        Dialog(onDismissRequest=onClose,properties=DialogProperties(
+            dismissOnBackPress=false,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+            val window=(LocalView.current.parent as? DialogWindowProvider)?.window
+            val light=MaterialTheme.colorScheme.surface.luminance()>.5f
+            SideEffect {
+                window?.let {
+                    it.setDimAmount(0f)
+                    WindowCompat.getInsetsController(it,it.decorView).apply {
+                        isAppearanceLightStatusBars=light
+                        isAppearanceLightNavigationBars=light
+                    }
                 }
             }
-        }
-        LaunchedEffect(window,immersive) {window?.applyImmersiveStatusBar(immersive)}
-        Box(Modifier.fillMaxSize().drawBehind {
-            val shown=(1f-dragOffset/drawerHeight.coerceAtLeast(1)).coerceIn(0f,1f)
-            drawRect(scrim.copy(alpha=scrim.alpha*progress.value*shown))
-        }
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).imePadding()) {
-            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface,LocalDrawerPull provides pull) {
-                Column(Modifier.align(Alignment.BottomCenter).widthIn(max=BottomSheetDefaults.SheetMaxWidth).fillMaxWidth()
-                    .onSizeChanged {drawerHeight=it.height}
-                    .graphicsLayer {translationY=size.height-progress.value*(size.height-dragOffset.coerceAtMost(size.height))}) {
-                    content(dismiss)
+            LaunchedEffect(window,immersive) {window?.applyImmersiveStatusBar(immersive)}
+            CompositionLocalProvider(LocalDensity provides drawerDensity) {
+                Box(Modifier.fillMaxSize().drawBehind {
+                    val shown=(1f-dragOffset/drawerHeight.coerceAtLeast(1)).coerceIn(0f,1f)
+                    drawRect(scrim.copy(alpha=scrim.alpha*progress.value*shown))
+                }
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).imePadding()) {
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface,LocalDrawerPull provides pull) {
+                        Column(Modifier.align(Alignment.BottomCenter).widthIn(max=BottomSheetDefaults.SheetMaxWidth).fillMaxWidth()
+                            .onSizeChanged {drawerHeight=it.height}
+                            .graphicsLayer {translationY=size.height-progress.value*(size.height-dragOffset.coerceAtMost(size.height))}) {
+                            content(dismiss)
+                        }
+                    }
                 }
             }
         }

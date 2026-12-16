@@ -1,6 +1,8 @@
 package dev.shulhi.rex
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -11,10 +13,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,29 +34,39 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -59,6 +77,27 @@ internal enum class TabRailStyle(val label: String) { ICONS("Icons"), TITLES("Ic
 internal fun tabRailWidth(style: TabRailStyle,windowWidthDp: Int=0)=when(style) {
     TabRailStyle.ICONS->52.dp
     TabRailStyle.TITLES->(windowWidthDp/4f).dp.coerceIn(172.dp,240.dp)
+}
+
+internal const val MinWideSidebarWidth=172
+internal const val MaxWideSidebarWidth=380
+
+@Composable internal fun SidebarSessionHeader(server: ServerProfile,session: String?,onClick: ()->Unit) {
+    val scheme=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)
+        .clip(RoundedCornerShape(12.dp)).background(scheme.surfaceVariant.copy(alpha=.45f))
+        .clickable(role=Role.Button,onClickLabel="Switch session",onClick=onClick)
+        .padding(horizontal=12.dp,vertical=10.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        ServerGlyph(server.icon,Modifier.size(18.dp),scheme.primary)
+        Column(Modifier.weight(1f)) {
+            Text(session ?: "Sessions",style=SettingsType.paneTitle,fontWeight=FontWeight.Normal,letterSpacing=0.sp,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(server!=ServerProfile.Empty) Text(server.label,style=SettingsType.paneDetail,letterSpacing=0.sp,
+                color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        ChromeSymbol(ChromeIcon.SWITCH_SESSIONS,Modifier.size(18.dp),scheme.onSurfaceVariant)
+    }
 }
 
 /** Where the tab bar sits, and how a side rail draws its tabs. Kept separately for folded and unfolded screens. */
@@ -100,9 +139,52 @@ internal enum class TabWidthClass(val title: String,val range: String,val key: S
     return TabWidthClass.of(width) to width
 }
 
+/** Compact windows put the expanded rail over a visually receding, full-size workspace. */
+@Composable internal fun SidebarWorkspace(side: TabBarPosition,open: Boolean,onClose: ()->Unit,
+    drawer: @Composable (Dp)->Unit,content: @Composable ()->Unit) {
+    val transition=updateTransition(open,label="Sidebar drawer")
+    val progress=transition.animateFloat(transitionSpec={tween(260)},label="Sidebar reveal") {if(it) 1f else 0f}
+    val visible=open || transition.currentState || transition.isRunning
+    val backdrop=remember {HazeState()}
+    val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+    val atStart=side==TabBarPosition.LEFT
+    val direction=if(atStart!=rtl) 1f else -1f
+    val scheme=MaterialTheme.colorScheme
+    BackHandler(enabled=open,onBack=onClose)
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(if(visible) scheme.surfaceVariant else scheme.background)) {
+        Box(Modifier.fillMaxSize().then(if(visible) Modifier.hazeSource(backdrop) else Modifier).graphicsLayer {
+            val amount=progress.value
+            scaleX=1f-.075f*amount
+            scaleY=scaleX
+            translationX=direction*size.width*.11f*amount
+            shape=RoundedCornerShape(24.dp*amount)
+            clip=amount>0f
+        }.then(if(open) Modifier.semantics {hideFromAccessibility()} else Modifier)) {content()}
+
+        if(visible) {
+            val interaction=remember {MutableInteractionSource()}
+            Box(Modifier.matchParentSize().drawBehind {drawRect(scheme.scrim.copy(alpha=.30f*progress.value))}
+                .clickable(interactionSource=interaction,indication=null,onClick=onClose)
+                .semantics {contentDescription="Dismiss sidebar"})
+            val width=(maxWidth*.68f).coerceAtMost(360.dp)
+            val shape=if(atStart) RoundedCornerShape(topEnd=22.dp,bottomEnd=22.dp)
+                else RoundedCornerShape(topStart=22.dp,bottomStart=22.dp)
+            Box(Modifier.align(if(atStart) Alignment.CenterStart else Alignment.CenterEnd).width(width).fillMaxHeight()
+                .graphicsLayer {translationX=-direction*size.width*(1f-progress.value)}
+                .paneFrost(backdrop,shape,edge=false,opacity=.88f,blur=16.dp)
+                .pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false)}}
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Top+WindowInsetsSides.Bottom+
+                        if(atStart) WindowInsetsSides.Start else WindowInsetsSides.End))
+                .imePadding()) {
+                CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {drawer(width)}
+            }
+        }
+    }
+}
+
 internal data class TabRailSessions(val targets: List<SessionTarget>,val current: String,val onSelect: (String)->Unit)
-private val sidebarTextSize=11.sp
-private val sidebarLineHeight=14.sp
+private val sidebarLabelStyle=TextStyle(fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.sp,fontWeight=FontWeight.Normal)
 private val sidebarTabIconInset=10.5.dp
 private const val sidebarTransitionMillis=180
 
@@ -115,7 +197,9 @@ private const val sidebarTransitionMillis=180
     paneProgress: (WindowItem)->TerminalProgress?={null},tabAttention: (WindowItem)->Int={0},animateWorking: Boolean=true,
     onStyle: (TabRailStyle)->Unit={},extendUnderNav: Boolean=false,onNewTab: (() -> Unit)?=null,
     windowWidthDp: Int=0,sessions: TabRailSessions?=null,headerOverlap: ()->Int={0},
-    swipeBackdrop: PaneSwipeBackdrop?=null,hazeState: HazeState?=null,actions: @Composable ()->Unit) {
+    swipeBackdrop: PaneSwipeBackdrop?=null,hazeState: HazeState?=null,drawerWidth: Dp?=null,
+    drawerHeader: (@Composable ()->Unit)?=null,wideWidth: Int?=null,onWideWidth: ((Int)->Unit)?=null,
+    actions: @Composable ()->Unit) {
     val titles=style==TabRailStyle.TITLES
     val wideSessions=sessions.takeIf {titles && TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE}
     val portrait=currentPaneOrientation()==PaneOrientation.PORTRAIT
@@ -126,9 +210,17 @@ private const val sidebarTransitionMillis=180
     // that motion directly, without adding a second placement spring.
     val tabsFollowSwitcher=portrait && (switcherTransition.isRunning ||
         switcherTransition.currentState!=switcherTransition.targetState)
-    // Resizes are debounced, so the animated width sends the pane only its final size.
-    val width by androidx.compose.animation.core.animateDpAsState(tabRailWidth(style,windowWidthDp),
-        tween(sidebarTransitionMillis),label="Tab rail width")
+    val wide=drawerWidth==null && TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE
+    val allowResize=titles && wide && onWideWidth!=null
+    val minWidth=MinWideSidebarWidth.dp
+    val maxWidth=minOf(MaxWideSidebarWidth,windowWidthDp/2).coerceAtLeast(MinWideSidebarWidth).dp
+    val preferredWidth=if(wide && wideWidth!=null) wideWidth.dp.coerceIn(minWidth,maxWidth)
+        else tabRailWidth(TabRailStyle.TITLES,windowWidthDp)
+    var dragWidth by remember(allowResize) {mutableStateOf<Dp?>(null)}
+    val expandedFraction by animateFloatAsState(if(titles) 1f else 0f,tween(sidebarTransitionMillis),label="Tab rail width")
+    val width=lerp(tabRailWidth(TabRailStyle.ICONS),dragWidth ?: preferredWidth,expandedFraction)
+    val atStart=side==TabBarPosition.LEFT
+    val atLeftEdge=atStart==(LocalLayoutDirection.current==LayoutDirection.Ltr)
     val tabAlignment=animateFloatAsState(if(tabsAtTop) 0f else 1f,
         spring(dampingRatio=.82f,stiffness=Spring.StiffnessMediumLow),label="Tab rail alignment")
     val tabSpacing=4.dp
@@ -161,14 +253,13 @@ private const val sidebarTransitionMillis=180
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=2.dp)
                 .background(scheme.surfaceVariant.copy(alpha=.45f),RoundedCornerShape(12.dp))
                 .padding(2.dp).selectableGroup()) {
-                for(sessionsTab in listOf(false,true)) {
+                for(sessionsTab in listOf(true,false)) {
                     val active=showSessions==sessionsTab
                     Box(Modifier.weight(1f).heightIn(min=36.dp)
                         .background(if(active) scheme.primaryContainer else Color.Transparent,RoundedCornerShape(9.dp))
                         .selectable(active,enabled=wideSessions!=null,role=Role.Tab,onClick={showSessions=sessionsTab}),
                         contentAlignment=Alignment.Center) {
-                        Text(if(sessionsTab) "Sessions" else "Tabs",fontSize=sidebarTextSize,lineHeight=sidebarLineHeight,
-                            fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,
+                        Text(if(sessionsTab) "Sessions" else "Tabs",style=sidebarLabelStyle,
                             color=if(active) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
                     }
                 }
@@ -177,15 +268,16 @@ private const val sidebarTransitionMillis=180
     }
     val glassVisible by remember(swipeBackdrop) {derivedStateOf {(swipeBackdrop?.reveal?.invoke() ?: 0f)>0f}}
     val glass=if(glassVisible && hazeState!=null) Modifier.paneFrost(hazeState,RectangleShape,edge=false,opacity=.55f) else Modifier
-    Column(Modifier.zIndex(1f).fillMaxHeight().width(width)
+    Box(Modifier.zIndex(1f).fillMaxHeight().width(drawerWidth ?: width)) {
+    Column(Modifier.fillMaxSize()
         .onSizeChanged {swipeBackdrop?.railWidth=it.width}.then(glass)
         .drawWithContent {
             val opacity=1f-(swipeBackdrop?.reveal?.invoke() ?: 0f)
-            drawRect(scheme.surface.copy(alpha=opacity))
+            if(drawerWidth==null) drawRect(scheme.surface.copy(alpha=opacity))
             drawContent()
             val stroke=.5.dp.toPx()
             val x=if(side==TabBarPosition.LEFT) size.width-stroke/2 else stroke/2
-            drawLine(divider,Offset(x,0f),Offset(x,size.height),strokeWidth=stroke)
+            if(drawerWidth==null) drawLine(divider,Offset(x,0f),Offset(x,size.height),strokeWidth=stroke)
         }
         // Reaches the screen edge under the gesture handle; its buttons stay above it.
         .then(if(extendUnderNav) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier)
@@ -196,6 +288,7 @@ private const val sidebarTransitionMillis=180
             layout(content.width,content.height+inset) {content.placeRelative(0,inset)}
         } else Modifier)
         .padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+        if(drawerWidth!=null) drawerHeader?.invoke()
         if(!portrait) pageSwitcher()
         if(showSessions && wideSessions!=null) {
             TabRailSessionList(wideSessions,Modifier.weight(1f).fillMaxWidth(),
@@ -270,8 +363,8 @@ private const val sidebarTransitionMillis=180
                                     .semantics {testTag="Tab unread dot ${w.id}"})
                             }
                         }
-                        if(titles) Text(title,Modifier.weight(1f),fontSize=sidebarTextSize,lineHeight=sidebarLineHeight,
-                            maxLines=2,overflow=TextOverflow.Ellipsis,fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,
+                        if(titles) Text(title,Modifier.weight(1f),style=sidebarLabelStyle,
+                            maxLines=2,overflow=TextOverflow.Ellipsis,
                             color=if(active) scheme.onSurface else scheme.onSurfaceVariant)
                     }
                     DropdownMenu(menuId==w.id,{menuId=null},containerColor=scheme.surface,tonalElevation=0.dp) {
@@ -282,19 +375,19 @@ private const val sidebarTransitionMillis=180
                 }
             }
             if(tabsAtTop && onNewTab!=null) item(key=0) {
-                ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,
-                    modifier=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null).padding(start=14.dp),onClick=onNewTab)
+                Box(Modifier.fillMaxWidth().animateItem(fadeInSpec=null,fadeOutSpec=null),
+                    contentAlignment=Alignment.Center) {
+                    ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=onNewTab)
+                }
             }
         }
         if(portrait) pageSwitcher()
         HorizontalDivider(Modifier.padding(horizontal=9.dp,vertical=4.dp),thickness=.5.dp,color=divider)
-        val atStart=side==TabBarPosition.LEFT
-        val atLeftEdge=atStart==(LocalLayoutDirection.current==LayoutDirection.Ltr)
         val towardTerminal=if(atLeftEdge) -90f else 90f
         val toggleWidth=36.dp
         val toggleInset=(tabRailWidth(TabRailStyle.ICONS)-toggleWidth)/2
         val toggle: @Composable ()->Unit={
-            ChromeButton(ChromeIcon.CHEVRON,if(titles) "Show icons only" else "Show tab titles",
+            ChromeButton(ChromeIcon.CHEVRON,if(drawerWidth!=null) "Close sidebar" else if(titles) "Show icons only" else "Show tab titles",
                 modifier=Modifier.size(toggleWidth)
                     .graphicsLayer {rotationZ=if(titles) -towardTerminal else towardTerminal}) {
                 onStyle(if(titles) TabRailStyle.ICONS else TabRailStyle.TITLES)
@@ -315,6 +408,30 @@ private const val sidebarTransitionMillis=180
             if(!atStart) toggle()
         }
     }
+    if(allowResize) {
+        val density=LocalDensity.current
+        val resize=rememberDraggableState {delta->
+            val adjustment=with(density) {delta.toDp()}*(if(atLeftEdge) 1f else -1f)
+            dragWidth=((dragWidth ?: width)+adjustment).coerceIn(minWidth,maxWidth)
+        }
+        Box(Modifier.align(if(atStart) Alignment.CenterEnd else Alignment.CenterStart)
+            .size(20.dp,72.dp).semantics {
+                contentDescription="Resize sidebar"
+                progressBarRangeInfo=ProgressBarRangeInfo((dragWidth ?: preferredWidth).value,minWidth.value..maxWidth.value)
+                setProgress {
+                    onWideWidth(it.coerceIn(minWidth.value,maxWidth.value).roundToInt())
+                    true
+                }
+            }.draggable(resize,Orientation.Horizontal,
+                onDragStarted={dragWidth=width},
+                onDragStopped={dragWidth?.let {onWideWidth(it.value.roundToInt())};dragWidth=null}),
+            contentAlignment=if(atStart) Alignment.CenterEnd else Alignment.CenterStart) {
+            Box(Modifier.size(3.dp,34.dp).background(
+                if(dragWidth!=null) scheme.primary else scheme.outline.copy(alpha=.65f),CircleShape))
+        }
+    }
+    }
+
 }
 
 @Composable private fun TabRailSessionList(sessions: TabRailSessions,modifier: Modifier,alignment: Alignment.Vertical,onSelect: (String)->Unit) {
@@ -323,7 +440,7 @@ private const val sidebarTransitionMillis=180
     LazyColumn(modifier.semantics {contentDescription="Sessions by server"},contentPadding=PaddingValues(8.dp),
         verticalArrangement=Arrangement.spacedBy(4.dp,alignment)) {
         if(groups.isEmpty()) item {
-            Text("No sessions available",Modifier.padding(8.dp),fontSize=sidebarTextSize,lineHeight=sidebarLineHeight,
+            Text("No sessions available",Modifier.padding(8.dp),style=sidebarLabelStyle,
                 color=scheme.onSurfaceVariant)
         }
         for(group in groups) {
@@ -331,8 +448,8 @@ private const val sidebarTransitionMillis=180
                 Row(Modifier.fillMaxWidth().padding(start=8.dp,end=8.dp,top=8.dp,bottom=2.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     ServerGlyph(group.server.icon,Modifier.size(16.dp))
-                    Text(group.server.label,Modifier.weight(1f),fontSize=sidebarTextSize,lineHeight=sidebarLineHeight,
-                        fontWeight=FontWeight.SemiBold,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(group.server.label,Modifier.weight(1f),style=sidebarLabelStyle,
+                        color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
             items(group.sessions,key={it.key}) {target->
@@ -342,8 +459,8 @@ private const val sidebarTransitionMillis=180
                     .clickable(role=Role.Button,onClick={onSelect(target.key)}).semantics {selected=active}
                     .padding(horizontal=8.dp,vertical=4.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(target.session.label,Modifier.weight(1f),fontSize=sidebarTextSize,lineHeight=sidebarLineHeight,
-                        fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text(target.session.label,Modifier.weight(1f),style=sidebarLabelStyle,
+                        maxLines=2,overflow=TextOverflow.Ellipsis)
                     if(active) ChromeSymbol(ChromeIcon.CHECK,Modifier.size(16.dp),scheme.primary)
                 }
             }

@@ -24,12 +24,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun PreferencesSheet(onAppearance: ()->Unit,onFont: ()->Unit,onAlerts: ()->Unit,onAbout: ()->Unit,onClose: ()->Unit,
@@ -43,7 +45,8 @@ import androidx.compose.ui.unit.dp
     immersiveStatusBar: Boolean=false,onImmersiveStatusBar: (Boolean)->Unit={},
     toolbarSystemColors: Boolean=false,onToolbarSystemColors: (Boolean)->Unit={},
     hideKeyboardAfterSending: Boolean=false,onHideKeyboardAfterSending: (Boolean)->Unit={},
-    separateSendAndNewline: Boolean=false,onSeparateSendAndNewline: (Boolean)->Unit={}) {
+    separateSendAndNewline: Boolean=false,onSeparateSendAndNewline: (Boolean)->Unit={},
+    appZoomLevels: Map<TabWidthClass,Int> = emptyMap(),onAppZoom: (TabWidthClass,Int)->Unit={_,_->}) {
     // Built outside the sheet on purpose: the frost redraws when its host window draws, and inside the
     // sheet that host is the sheet's own window, which then redraws itself every frame while open.
     val frost=Modifier.drawerFrost(hazeState,BottomSheetDefaults.ExpandedShape)
@@ -59,6 +62,8 @@ import androidx.compose.ui.unit.dp
                 SettingsRow("Appearance","Themes and light or dark mode",SettingsGlyph.APPEARANCE,onAppearance)
                 SettingsDivider()
                 SettingsRow("Font size","Terminal text size by window width",SettingsGlyph.FONT,onFont)
+                SettingsDivider()
+                AppZoomPreference(appZoomLevels,tabWidth.first,onAppZoom)
                 SettingsDivider()
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                     Text("Compact top bar",style=SettingsType.paneTitle)
@@ -197,6 +202,27 @@ import androidx.compose.ui.unit.dp
                 SettingsRow("About Rexling","Version, build and project information",SettingsGlyph.INFO,onAbout)
             }
         }
+        }
+    }
+}
+
+@Composable private fun AppZoomPreference(levels: Map<TabWidthClass,Int>,current: TabWidthClass,
+    onChange: (TabWidthClass,Int)->Unit) {
+    var editing by rememberSaveable(current) {mutableStateOf(current)}
+    val percent=levels[editing] ?: DefaultAppZoom
+    Column(Modifier.fillMaxWidth().testTag("App zoom").padding(horizontal=16.dp,vertical=10.dp),
+        verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Text("App zoom",style=SettingsType.row)
+        Text("This window uses ${current.title}.",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        PreferenceSegments(TabWidthClass.entries,editing,{it.title}) {editing=it}
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            IconButton(onClick={onChange(editing,percent-AppZoomStep)},enabled=percent>AppZoomRange.first,
+                modifier=Modifier.semantics {contentDescription="Decrease app zoom"}) {Text("−",fontSize=24.sp)}
+            Text("$percent%",style=SettingsType.row,fontFamily=MonoUi)
+            IconButton(onClick={onChange(editing,percent+AppZoomStep)},enabled=percent<AppZoomRange.last,
+                modifier=Modifier.semantics {contentDescription="Increase app zoom"}) {Text("+",fontSize=24.sp)}
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick={onChange(editing,DefaultAppZoom)},enabled=percent!=DefaultAppZoom) {Text("Reset")}
         }
     }
 }

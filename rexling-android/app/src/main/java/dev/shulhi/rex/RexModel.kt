@@ -142,6 +142,20 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         immersiveStatusBar=value
         preferences.edit {putBoolean("immersive_status_bar",value)}
     }
+    internal var appZoomLevels by mutableStateOf(TabWidthClass.entries.associateWith {profile->
+        val previous=preferences.getInt("app_zoom_percent",DefaultAppZoom)
+        preferences.getInt(appZoomKey(profile),previous).coerceIn(AppZoomRange)
+    })
+        private set
+    private fun appZoomKey(profile: TabWidthClass)="app_zoom_percent_${profile.name.lowercase()}"
+
+    internal fun changeAppZoom(profile: TabWidthClass,percent: Int) {
+        val zoom=percent.coerceIn(AppZoomRange)
+        if(appZoomLevels[profile]==zoom) return
+        appZoomLevels=appZoomLevels+(profile to zoom)
+        preferences.edit {putInt(appZoomKey(profile),zoom)}
+    }
+
     internal var fontSizes by mutableStateOf(TabWidthClass.entries.associateWith {profile->
         val key=fontSizeKey(profile)
         val previous=preferences.getInt(key,preferences.getInt("font_size",10))
@@ -213,6 +227,16 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         tabLayouts[width]=layout
         preferences.edit {putString(width.key,layout.encode())}
     }
+    internal var wideSidebarWidth by mutableStateOf(preferences.getInt("wide_sidebar_width",0)
+        .takeIf {it in MinWideSidebarWidth..MaxWideSidebarWidth})
+        private set
+    internal fun changeWideSidebarWidth(width: Int) {
+        val clamped=width.coerceIn(MinWideSidebarWidth,MaxWideSidebarWidth)
+        if(wideSidebarWidth==clamped) return
+        wideSidebarWidth=clamped
+        preferences.edit {putInt("wide_sidebar_width",clamped)}
+    }
+
     /** Full-screen large layouts inherit the previous choice until configured per orientation. */
     internal var paneLayouts by mutableStateOf(PaneOrientation.entries.associateWith {orientation->
         preferences.getBoolean(orientation.preferenceKey,preferences.getBoolean("multi_pane_unfolded",false))

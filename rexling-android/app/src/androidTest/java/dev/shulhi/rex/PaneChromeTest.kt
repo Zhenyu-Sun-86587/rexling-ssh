@@ -444,14 +444,17 @@ class PaneChromeTest {
         val newTab=ui.onNodeWithContentDescription("New tab")
         fun bounds(node: SemanticsNodeInteraction)=node.fetchSemanticsNode().boundsInRoot
         tabs.assertIsDisplayed().assertIsSelected()
+        assertTrue(bounds(sessions).center.x<bounds(tabs).center.x)
+        assertEquals(bounds(tabsList).center.x,bounds(newTab).center.x,1f)
         fun assertSidebarText(node: SemanticsNodeInteraction,weight: FontWeight) {
             val layouts=mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {get->assertTrue(get(layouts))}
             assertEquals(11.sp,layouts.single().layoutInput.style.fontSize)
+            assertEquals(0.sp,layouts.single().layoutInput.style.letterSpacing)
             assertEquals(weight,layouts.single().layoutInput.style.fontWeight)
         }
-        assertSidebarText(ui.onNodeWithText("Tabs",useUnmergedTree=true),FontWeight.SemiBold)
-        assertSidebarText(ui.onNodeWithText("Shell workspace",useUnmergedTree=true),FontWeight.SemiBold)
+        assertSidebarText(ui.onNodeWithText("Tabs",useUnmergedTree=true),FontWeight.Normal)
+        assertSidebarText(ui.onNodeWithText("Shell workspace",useUnmergedTree=true),FontWeight.Normal)
         tabsList.assertWidthIsEqualTo(200.dp)
         assertTrue(bounds(activeTab).top-bounds(tabsList).top<=with(ui.density) {4.dp.toPx()})
         assertTrue(bounds(activeTab).bottom<=bounds(newTab).top)
@@ -461,7 +464,7 @@ class PaneChromeTest {
         ui.onNodeWithText("MacBook").assertIsDisplayed()
         ui.onNodeWithText("Shipyard").assertIsDisplayed()
         ui.onNodeWithText("Local work").assertIsSelected()
-        assertSidebarText(ui.onNodeWithText("Local work",useUnmergedTree=true),FontWeight.SemiBold)
+        assertSidebarText(ui.onNodeWithText("Local work",useUnmergedTree=true),FontWeight.Normal)
         ui.onNodeWithText("Remote work").assertIsNotSelected().performClick()
         tabs.assertIsSelected()
         ui.onNodeWithContentDescription("New tab").assertIsDisplayed()

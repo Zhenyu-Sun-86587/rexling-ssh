@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,7 +81,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(immersive) {window.applyImmersiveStatusBar(immersive)}
             SideEffect {WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=!dark}
             CompositionLocalProvider(LocalImmersiveStatusBar provides immersive) {
-                RexTheme(dark,model.theme(dark)) {RexApp(model)}
+                WithAppZoom(model.appZoomLevels) {RexTheme(dark,model.theme(dark)) {RexApp(model)}}
             }
         }
     }
@@ -92,6 +93,22 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {super.onWindowFocusChanged(hasFocus);model.windowFocusChanged(hasFocus)}
     override fun onStart(){super.onStart();BackgroundAlerts.foreground.value=true;model.resume()}
     override fun onStop(){if(!isChangingConfigurations) BackgroundAlerts.foreground.value=false;model.pause();super.onStop()}
+}
+
+internal const val DefaultAppZoom=100
+internal const val AppZoomStep=5
+internal val AppZoomRange=80..120
+internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
+
+@Composable internal fun WithAppZoom(levels: Map<TabWidthClass,Int>,content: @Composable ()->Unit) {
+    val percent=levels[currentTabWidth().first] ?: DefaultAppZoom
+    val systemDensity=LocalDensity.current
+    val zoomDensity=remember(systemDensity,percent) {
+        if(percent==DefaultAppZoom) systemDensity
+        else Density(systemDensity.density*(percent.toFloat()/DefaultAppZoom),systemDensity.fontScale)
+    }
+    // Native terminal text keeps its Android font metrics. Only the Compose UI uses this density.
+    CompositionLocalProvider(LocalUnzoomedDensity provides systemDensity,LocalDensity provides zoomDensity,content=content)
 }
 
 @Composable internal fun RexTheme(dark: Boolean,theme: AppTheme,content: @Composable ()->Unit) {
@@ -250,6 +267,10 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     val hasHinge=remember(context) {context.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)}
     val allowFloatingOverlay=unfoldedFullScreen && hasHinge
     val tabLayout=model.tabLayout(tabWidth.first)
+    val compactSidebar=tabLayout.side && tabWidth.first!=TabWidthClass.WIDE
+    var sidebarOpen by rememberSaveable(tabWidth.first,tabLayout.position,tabLayout.style) {
+        mutableStateOf(compactSidebar && tabLayout.style==TabRailStyle.TITLES)
+    }
     // A foldable's cover screen can fall in the medium tab width class.
     val squarePaneCorners=tabLayout.side || tabWidth.first==TabWidthClass.NARROW || (hasHinge && !unfoldedFullScreen)
     // From the setting, not the keyboard, so the layout keeps one mode while the keyboard animates.
@@ -307,7 +328,10 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     var dockFloatingPane by remember(displayedSession,window?.id) {mutableStateOf<String?>(null)}
     val controlled=state.controlled && ready && client.hasScreen
     fun showKeyboard() {if(!controlled) client.takeControl() else terminalView?.keyboard()}
-    fun toggleKeyboard() {if(controlled && keyboardVisible) terminalView?.hideKeyboard() else showKeyboard()}
+    fun toggleKeyboard() {
+        sidebarOpen=false
+        if(controlled && keyboardVisible) terminalView?.hideKeyboard() else showKeyboard()
+    }
     val keyboardAction: (@Composable ()->Unit)?=when {
         tabLayout.side -> ({
             TerminalKeyboardButton(controlled,ready,keyboardVisible,readable=state.connected,inputKey=keyTarget,
@@ -426,7 +450,8 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
     val paneTitle=if(model.servers.isEmpty()) stringResource(R.string.app_name) else
         (state.programs[chosen] ?: ProgramIdentity.Loading).paneTitle(chosenBlock?.label.orEmpty(),state.titles[chosen].orEmpty())
     val workspaceBackdrop=rememberBackdropCapture(menu || forwards || preferencesOpen || servers || networkSettings || sshKeysSettings || appearance || about || neovimSettings || toolbarSettings || controlSettings || fontPicker || alerts || picker in setOf("tabs","panes","sessions") || model.activityVisible || dockFloatingPane!=null)
-    if(workspaceBackdrop && tiles!=null) DisposableEffect(client) {
+    val sidebarDrawerVisible=compactSidebar && sidebarOpen && blocks.isNotEmpty()
+    if((workspaceBackdrop || sidebarDrawerVisible) && tiles!=null) DisposableEffect(client) {
         client.setMirrorObscured(true)
         onDispose {client.setMirrorObscured(false)}
     }
@@ -437,6 +462,41 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         (topCutout!=null || WindowInsets.displayCutout.getTop(keyboardDensity)<=immersiveTop.getTop(keyboardDensity))) {
         safety.only(WindowInsetsSides.Horizontal).union(immersiveTop)
     } else safety.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)
+    val tabActions: @Composable (Boolean)->Unit={vertical->
+        TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
+            {sidebarOpen=false;model.showActivity(true)},{sidebarOpen=false;picker="tabs"},attentionCount=activityBadges.elsewhere,
+            vertical=vertical,keyboard=keyboardAction)
+    }
+    val railBackdrop=remember(tabLayout.position) {PaneSwipeBackdrop(tabLayout.position)}
+    val swipeBackdrop=railBackdrop.takeIf {tabLayout.side && tiles==null && carouselBlocks.size>1}
+    val tabRail: @Composable (Dp?)->Unit={drawerWidth->
+        val railStyle=when {
+            drawerWidth!=null -> TabRailStyle.TITLES
+            compactSidebar -> TabRailStyle.ICONS
+            else -> tabLayout.style
+        }
+        TerminalTabRail(windows,activeWindowId,state.connected&&!state.creating&&!changingSession,
+            {id->sidebarOpen=false;client.selectWindow(id)},client::tabPrograms,client::tabPaneIndex,
+            tabLayout.position,railStyle,paneTitle={w,pane->state.titles[w.blocks.getOrNull(pane)?.id].orEmpty()},paneWorking={w->w.blocks.any {it.id in state.workingBlocks}},
+            onClose={sidebarOpen=false;closeTarget=closeTabTarget(it)},onMove=client::moveTab,reorderKey=displayedSession,
+            paneProgress={w->state.terminalProgress[w.blocks.getOrNull(client.tabPaneIndex(w))?.id] ?: w.blocks.mapNotNull {state.terminalProgress[it.id]}.firstOrNull()},
+            tabAttention={w->activityBadges.tabs[w.id] ?: 0},animateWorking=!workspaceBackdrop,
+            onStyle={style->
+                if(compactSidebar) {
+                    sidebarOpen=style==TabRailStyle.TITLES
+                    if(sidebarOpen && keyboardVisible) terminalView?.hideKeyboard()
+                } else model.changeTabLayout(tabWidth.first,tabLayout.copy(style=style))
+            },extendUnderNav=extendUnderNav && drawerWidth==null,
+            onNewTab={sidebarOpen=false;client.createTab()},windowWidthDp=tabWidth.second,
+            sessions=TabRailSessions(model.sessionTargets,currentSessionKey,model::selectSessionTarget),
+            headerOverlap=currentHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
+            drawerWidth=drawerWidth,drawerHeader={
+                SidebarSessionHeader(model.activeServer,sessionLabel) {sidebarOpen=false;picker="sessions"}
+            },wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
+            tabActions(railStyle==TabRailStyle.ICONS)
+        }
+    }
+    SidebarWorkspace(tabLayout.position,sidebarDrawerVisible,{sidebarOpen=false},drawer=tabRail) {
     Surface(Modifier.fillMaxSize().then(if(workspaceBackdrop) Modifier.hazeSource(workspaceHaze) else Modifier),color=MaterialTheme.colorScheme.background) {
         // The bottom navigation inset (the gesture handle) is left to the lowest element, so it can
         // extend its background to the screen edge. imePadding consumes the keyboard first, so
@@ -480,29 +540,9 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                     }
                     if(state.error.isNotBlank() && state.phase !in listOf("connecting","reconnecting")) Text(state.error,Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(10.dp),
                         color=MaterialTheme.colorScheme.onErrorContainer,fontSize=11.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
-                    val tabActions: @Composable (Boolean)->Unit={vertical->
-                        TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
-                            {model.showActivity(true)},{picker="tabs"},attentionCount=activityBadges.elsewhere,
-                            vertical=vertical,keyboard=keyboardAction)
-                    }
-                    val railBackdrop=remember(tabLayout.position) {PaneSwipeBackdrop(tabLayout.position)}
-                    val swipeBackdrop=railBackdrop.takeIf {tabLayout.side && tiles==null && carouselBlocks.size>1}
-                    val tabRail: @Composable ()->Unit={
-                        TerminalTabRail(windows,activeWindowId,state.connected&&!state.creating&&!changingSession,client::selectWindow,client::tabPrograms,client::tabPaneIndex,
-                            tabLayout.position,tabLayout.style,paneTitle={w,pane->state.titles[w.blocks.getOrNull(pane)?.id].orEmpty()},paneWorking={w->w.blocks.any {it.id in state.workingBlocks}},
-                            onClose={closeTarget=closeTabTarget(it)},onMove=client::moveTab,reorderKey=displayedSession,
-                            paneProgress={w->state.terminalProgress[w.blocks.getOrNull(client.tabPaneIndex(w))?.id] ?: w.blocks.mapNotNull {state.terminalProgress[it.id]}.firstOrNull()},
-                            tabAttention={w->activityBadges.tabs[w.id] ?: 0},animateWorking=!workspaceBackdrop,
-                            onStyle={model.changeTabLayout(tabWidth.first,tabLayout.copy(style=it))},extendUnderNav=extendUnderNav,
-                            onNewTab=client::createTab,windowWidthDp=tabWidth.second,
-                            sessions=TabRailSessions(model.sessionTargets,currentSessionKey,model::selectSessionTarget),
-                            headerOverlap=currentHeaderOverlap,swipeBackdrop=railBackdrop,hazeState=terminalHaze) {
-                            tabActions(tabLayout.style==TabRailStyle.ICONS)
-                        }
-                    }
                     if(blocks.isNotEmpty()) Row(Modifier.weight(1f).fillMaxWidth()
                         .then(if(swipeBackdrop==null) Modifier else Modifier.clipToBounds())) {
-                        if(tabLayout.position==TabBarPosition.LEFT) tabRail()
+                        if(tabLayout.position==TabBarPosition.LEFT) tabRail(null)
                         val paneCoordinates=remember {arrayOfNulls<LayoutCoordinates>(1)}
                         val viewLocation=remember {IntArray(2)}
                         val cornerSize=with(keyboardDensity) {44.dp.toPx()}
@@ -602,7 +642,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
                             directories=state.directories,hazeState=terminalHaze,onExpandedChange={floatingBackdrop=it},onDockBounds={floatingMotion.dockBounds=it},
                             position=model.floatingDockPosition,onMove=model::moveFloatingDock,unread=activityBadges.panes,topOcclusion=currentHeaderOverlap)
                         }
-                        if(tabLayout.position==TabBarPosition.RIGHT) tabRail()
+                        if(tabLayout.position==TabBarPosition.RIGHT) tabRail(null)
                     } else Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp),contentAlignment=Alignment.Center) {
                         if(state.connected || !connectionRequested) Text(if(state.connected) "Choose a session, or start a new one." else "Your terminals, anywhere.",
                             fontFamily=MonoUi,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -635,6 +675,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
 
             }
         }
+    }
     }
     if(menu) {
         val showProgramResume=ready && chosenBlock!=null && chosen==liveBlock && state.supportsProgramResume
@@ -704,6 +745,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
         toolbarSystemColors=model.toolbarSystemColors,onToolbarSystemColors=model::changeToolbarSystemColors,
         compactHeaderMode=model.compactHeaderMode,onCompactHeaderMode=model::changeCompactHeaderMode,
         immersiveStatusBar=model.immersiveStatusBar,onImmersiveStatusBar=model::changeImmersiveStatusBar,
+        appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,
         tabLayouts=model.tabLayouts,tabWidth=tabWidth,onTabLayout=model::changeTabLayout,
         paneLayouts=model.paneLayouts,paneOrientation=paneOrientation,onPaneLayout=model::changePaneLayout,
         codexTitleAttention=model.experimentalCodexAttention,onCodexTitleAttention=model::changeCodexAttention,
