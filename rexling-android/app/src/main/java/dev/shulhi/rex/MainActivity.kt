@@ -185,7 +185,12 @@ private enum class WorkspaceDrawer {
     val displayedBlock=navigation.block ?: state.selectedBlock
     val changingSession=navigation.session!=null && navigation.session!=state.selectedSession
     val windows=if(changingSession) emptyList() else client.orderedWindows(state)
-    val window=windows.firstOrNull {w->w.blocks.any {it.id==displayedBlock}} ?: windows.firstOrNull {it.blocks.isNotEmpty()}
+    val serverWindow=windows.firstOrNull {w->w.blocks.any {it.id==displayedBlock}} ?: windows.firstOrNull {it.blocks.isNotEmpty()}
+    var previewRestore by remember(client,displayedSession,serverWindow?.id) {mutableStateOf<String?>(null)}
+    val restoringPreview=previewRestore?.takeIf {it==navigation.block}
+    // A cached preview can start opening while Rex confirms the restore. Navigation
+    // keeps input disabled and drops this projection if the restore fails.
+    val window=remember(serverWindow,restoringPreview) {serverWindow?.previewFloatingRestore(restoringPreview)}
     val activeWindowId=window?.id.orEmpty()
     val ready=state.connected && !navigation.pending && !state.creating
     var dismissedUndo by remember(client) {mutableLongStateOf(0)}
@@ -377,13 +382,23 @@ private enum class WorkspaceDrawer {
         client.selectBlock(id,null,keepTiled=tiles!=null,restoreMinimized=true)
     }
     fun restoreFloating(id: String) {
-        if(window?.layout?.any {it.id==id && it.floating && (it.minimized || tiles==null)}==true) floatingMotion.restoring=id
+        val placement=serverWindow?.layout?.firstOrNull {it.id==id && it.floating}
+        if(placement!=null && (placement.minimized || tiles==null)) floatingMotion.restoring=id
+        previewRestore=id.takeIf {placement?.minimized==true && it in client.paneFrames}
         openPane(id)
     }
     fun minimizeFloating(id: String) {
         val tab=window ?: return
         val pane=tab.layout.firstOrNull {it.id==id && it.floating && !it.minimized} ?: return
-        if(client.minimizeFloating(displayedSession,tab.id,pane)) floatingMotion.capture(id)
+        val tiled=tab.tiledPanes().firstOrNull()
+        val returnsToCarousel=tiled!=null && (!multiplePanes || !unfoldedFullScreen ||
+            multiPaneTiles(tab,tiled.id,allowFloatingOverlay)==null)
+        if(client.minimizeFloating(displayedSession,tab.id,pane)) {
+            floatingMotion.capture(id,singlePane?.takeIf {it.id==id && returnsToCarousel})
+        }
+    }
+    LaunchedEffect(navigation.pending) {
+        if(!navigation.pending) previewRestore=null
     }
     LaunchedEffect(model.minimizeFloatingPanes) {
         if(model.minimizeFloatingPanes && activeFloating!=null && tiles==null)
@@ -650,7 +665,10 @@ private enum class WorkspaceDrawer {
                                 modifier=Modifier.fillMaxSize(),position=model.neovimShortcutPosition,onPosition=model::moveNeovimShortcut,bottomInset=bottomOverlayInset+(if(floating.isNotEmpty() || carouselBlocks.size>1) 64.dp else 10.dp))
                         }
                         val minimizingId=floatingMotion.minimizing?.id
-                        MinimizingFloatingPane(floatingMotion,window?.layout?.any {it.id==minimizingId && it.minimized}==true)
+                        MinimizingFloatingPane(floatingMotion,window?.layout?.any {it.id==minimizingId && it.minimized}==true) {
+                            tiles!=null || chosen.isBlank() || chosen in client.paneFrames ||
+                                (chosen==liveBlock && display.value.hasScreen)
+                        }
                         if(floating.isNotEmpty()) FloatingPaneDock(floating,activeFloating?.id,state.programs,state.titles,ready,
                             ::restoreFloating,{activeFloating?.let {minimizeFloating(it.id)}},Modifier.matchParentSize().padding(bottom=bottomOverlayInset),
                             directories=state.directories,hazeState=terminalHaze,onExpandedChange={floatingBackdrop=it},onDockBounds={floatingMotion.dockBounds=it},

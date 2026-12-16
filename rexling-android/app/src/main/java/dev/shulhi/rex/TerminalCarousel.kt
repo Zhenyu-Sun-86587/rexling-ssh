@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -124,7 +126,13 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
         val showSwitch=(dragging || settling || toast) && blocks.size>1 && blocks.getOrNull(candidate)!=null
         val pages=offsets.map {offset->blocks[Math.floorMod(index+offset,blocks.size)] to offset}
         val retained=imeHandoff.retainFor(pages.map {it.first})
-        val mountedPages=pages+listOfNotNull(retained?.let {it.pane to 4})
+        val minimizing=floatingMotion?.minimizing?.takeIf {snapshot->
+            snapshot.carouselPane!=null && paneLayout.any {it.id==snapshot.id && it.minimized}
+        }
+        val mountedPages=pages+listOfNotNull(
+            retained?.takeUnless {it.pane.id==minimizing?.id}?.let {it.pane to 4},
+            minimizing?.carouselPane?.let {it to 0},
+        )
         val motion=dragging || settling
         val railExtension=if(motion && swipeBackdrop!=null) Modifier.layout {measurable,constraints->
             // Give the haze source room behind the rail and report the original viewport width.
@@ -145,23 +153,28 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
             .then(if(showSwitch || captureBackdrop || (motion && swipeBackdrop!=null)) Modifier.hazeSource(haze) else Modifier)
             .clipToBounds().then(pageInset)) {
         for((block,offset) in mountedPages) {
+            val outgoing=minimizing?.takeIf {it.id==block.id}
             val retiring=retained?.pane?.id==block.id
-            val center=offset==0 && !retiring
-            val preferredFrame=if(retiring) retained!!.frame else liveScreen.takeIf {block.id==liveBlock}
+            val center=offset==0 && !retiring && outgoing==null
+            val preferredFrame=outgoing?.frame ?: if(retiring) retained!!.frame else liveScreen.takeIf {block.id==liveBlock}
             val pageOffset=offset*stride
             key(block.id) {
                 DisposableEffect(block.id,floatingMotion) {onDispose {imeHandoff.remove(block.id);floatingMotion?.forget(block.id)}}
                 val trackFloating=center && paneLayout.any {it.id==block.id && it.floating}
+                val shape=if(squareCorners) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(21.dp)
                 var keyboardFocus by remember {mutableStateOf<TerminalKeyboardFocus?>(null)}
                 val keyboardPan=remember {TerminalImePanState()}
                 Box(Modifier.width(cardWidth).fillMaxHeight().graphicsLayer {
                     val position=pageOffset+drag
                     translationX=kotlin.math.round(leftPx+position)
-                    alpha=if(retiring) 0f else 1f
-                }.then(if(trackFloating) Modifier.floatingPaneViewport(block.id,floatingMotion) else Modifier)
-                    .clip(if(squareCorners) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(21.dp)).background(Color(palette.background))
+                    alpha=if(retiring && outgoing==null) 0f else 1f
+                    if(outgoing!=null)
+                        applyFloatingMinimize(checkNotNull(floatingMotion),outgoing)
+                }.then(if(trackFloating) Modifier.floatingPaneViewport(block.id,floatingMotion,shape) else Modifier)
+                    .then(if(outgoing!=null) Modifier.zIndex(1f).testTag("Minimizing floating pane") else Modifier)
+                    .clip(shape).background(Color(palette.background))
                     .paneScrim(backdrop) {(abs(pageOffset+drag)/stride).coerceIn(0f,1f)*.48f}
-                    .then(if(center || retiring) Modifier else Modifier.clickable(role=Role.Button){latestSelect(block.id)})) {
+                    .then(if(center || retiring || outgoing!=null) Modifier else Modifier.clickable(role=Role.Button){latestSelect(block.id)})) {
                     CarouselPageFrame(block.id,preferredFrame,previewFrame,imeHandoff) {frame->
                         Box(Modifier.fillMaxSize()) {
                             if(frame!=null) AndroidView(
@@ -174,13 +187,17 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                                     view.onInputConnectionReady={if(center) imeHandoff.served(block.id,view)}
                                     view.onKeyboardFocus={keyboardFocus=it}
                                     keyboardFocus=view.keyboardFocus
-                                    view.keyboardPan=keyboardPan.takeIf {center && block.id==liveBlock}
-                                    if(view.keyboardPan==null) keyboardPan.followCursor()
+                                    if(outgoing==null) {
+                                        view.keyboardPan=keyboardPan.takeIf {center && block.id==liveBlock}
+                                        if(view.keyboardPan==null) keyboardPan.followCursor()
+                                    }
                                     view.onDimensions=if(center && block.id==liveBlock) onDimensions else {_,_->}
                                     val bottomPadding=if(bottomControlsInset>0.dp || blocks.size>1) 28 else 6
                                     view.setTerminalPaddingDp(12,8,bottomPadding+navigationClearance.value.roundToInt())
                                     view.palette=palette;view.textSp=fontSize
-                                    if(retiring || block.id!=liveBlock || bindLiveView?.invoke(block.id,view)!=true) view.screen=frame
+                                    if(outgoing!=null) {
+                                        if(view.screen==null) view.screen=frame
+                                    } else if(retiring || block.id!=liveBlock || bindLiveView?.invoke(block.id,view)!=true) view.screen=frame
                                     view.interactive=center
                                     view.keyboardSuggestions=programs[block.id]?.kind!=ProgramKind.NEOVIM
                                     view.imeEnterSubmits=imeEnterSubmits
@@ -209,7 +226,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                                 Text(if(center) "Opening terminal…" else block.label,fontFamily=MonoUi,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        if(center && (frame?.scroll?.below ?: 0)>0) {
+                        if((center || outgoing!=null) && (frame?.scroll?.below ?: 0)>0) {
                             ScrollToLatestButton(haze,Modifier.align(Alignment.BottomEnd)
                                 .padding(end=12.dp,bottom=(if(blocks.size>1) if(hasMinimap) 128.dp else 88.dp else 10.dp)+bottomControlsInset+bottomOverlayInset),
                                 onClick=onBottom)

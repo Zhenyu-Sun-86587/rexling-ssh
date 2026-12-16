@@ -1752,7 +1752,11 @@ impl Actor {
             }
             "rename_tab" | "rename_pane" | "float_pane" | "dock_pane" | "resize_floating" | "minimize_floating" | "place_pane" => {
                 ensure!(self.visible && !self.paused && self.phase=="connected" && !self.creating,"Connect before editing a terminal");
-                self.refresh_view().await?;
+                // Minimize targets a stable layer ID, which Rex validates on mutation.
+                // The post-mutation refresh reconciles focus and the complete layout.
+                if value["type"]!="minimize_floating" {
+                    self.refresh_view().await?;
+                }
                 let (method,args)=terminal_edit_call(&self.windows,&self.selected_session,&value)?;
                 self.error.clear();
                 // Send once: never repeat a layout mutation after an uncertain reply.

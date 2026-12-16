@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -94,8 +95,20 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
     val fanReach=(12+3*(panes.size-2).coerceIn(0,5)).dp
     val pendingCount=panes.sumOf {unread[it.id] ?: 0}
     val scheme=MaterialTheme.colorScheme
+    val tapScale=remember {Animatable(1f)}
+    var tap by remember {mutableIntStateOf(0)}
+    LaunchedEffect(tap) {
+        if(tap!=0) {
+            tapScale.animateTo(.93f,tween(55))
+            tapScale.animateTo(1f,tween(120))
+        }
+    }
     fun title(pane: BlockItem)=(programs[pane.id] ?: ProgramIdentity.Loading).paneTitle(pane.label,titles[pane.id].orEmpty())
-    fun choose(pane: BlockItem) {if(pane.id==active) onMinimize() else onOpen(pane.id);expanded=false}
+    fun choose(pane: BlockItem) {
+        tap++
+        if(pane.id==active) onMinimize() else onOpen(pane.id)
+        expanded=false
+    }
     BoxWithConstraints(modifier.fillMaxSize().layout {measurable,constraints->
         val inset=topOcclusion().coerceIn(0,constraints.maxHeight)
         val child=measurable.measure(constraints.copy(minHeight=(constraints.minHeight-inset).coerceAtLeast(0),maxHeight=constraints.maxHeight-inset))
@@ -234,6 +247,7 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
                 if(menuState.isNotBlank() || activity.isNotBlank()) stateDescription=listOf(menuState,activity).filter {it.isNotBlank()}.joinToString(", ")
             },contentAlignment=Alignment.Center) {
             TransferNoticeSurface(Modifier.size(dockWidth,dockHeight).onPlaced {onDockBounds(it.boundsInWindow())}
+                .graphicsLayer {scaleX=tapScale.value;scaleY=tapScale.value}
                 .shadow(4.dp,capsuleShape,clip=false).background(scheme.surface,capsuleShape)
                 .border(if(active!=null) 1.dp else .5.dp,if(active!=null) scheme.primary else scheme.outlineVariant,capsuleShape)
                 .testTag("Floating dock capsule"),hazeState=haze,container=scheme.surface,title=null) {

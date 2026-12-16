@@ -197,6 +197,7 @@ class FloatingPaneDockTest {
 
     @Test fun paneRestoresFromAndMinimizesIntoTheIconCapsule() {
         val visible=mutableStateOf(false)
+        val replacementReady=mutableStateOf(false)
         val motion=FloatingPaneMotion()
         var primary=Color.Unspecified
         var surface=Color.Unspecified
@@ -204,12 +205,12 @@ class FloatingPaneDockTest {
             primary=MaterialTheme.colorScheme.primary
             surface=MaterialTheme.colorScheme.surface
             Box(Modifier.fillMaxSize().onPlaced {motion.workspaceOrigin=it.positionInWindow()}) {
-                if(visible.value) Box(Modifier.size(250.dp,200.dp).floatingPaneViewport("one",motion).testTag("Restored pane")) {
+                if(visible.value) Box(Modifier.size(250.dp,320.dp).floatingPaneViewport("one",motion).testTag("Restored pane")) {
                     AndroidView(factory={TerminalView(it).apply {
                         screen=TerminalScreen(16,9,null,null,-1,0,listOf(TerminalCell(0,0,"Editor",-1,0,0,1)))
                     }},modifier=Modifier.fillMaxSize(),update={motion.trackView("one",it)})
                 }
-                MinimizingFloatingPane(motion,!visible.value)
+                MinimizingFloatingPane(motion,!visible.value) {replacementReady.value}
                 FloatingPaneDock(listOf(BlockItem("one","Editor")),"one".takeIf {visible.value},
                     mapOf("one" to ProgramIdentity(ProgramKind.NEOVIM,"nvim")),emptyMap(),true,
                     {motion.restoring=it;visible.value=true},{motion.capture("one");visible.value=false},
@@ -238,6 +239,15 @@ class FloatingPaneDockTest {
         ui.mainClock.advanceTimeBy(96)
         pane.assertDoesNotExist()
         val snapshot=ui.onNodeWithTag("Minimizing floating pane")
+        assertEquals(restored,snapshot.fetchSemanticsNode().boundsInRoot)
+        ui.runOnIdle {
+            val frame=checkNotNull(motion.minimizing)
+            val image=checkNotNull(frame.image)
+            assertEquals(frame.bounds.width.toInt(),image.width)
+            assertEquals(frame.bounds.height.toInt(),image.height)
+        }
+        ui.runOnIdle {replacementReady.value=true}
+        ui.mainClock.advanceTimeBy(96)
         val shrinking=snapshot.fetchSemanticsNode().boundsInRoot
         assertTrue(shrinking.width<restored.width && shrinking.center.y>restored.center.y)
         ui.mainClock.advanceTimeBy(260)
@@ -245,6 +255,50 @@ class FloatingPaneDockTest {
         ui.mainClock.autoAdvance=true
         open.assertIsDisplayed()
     }
+    @Test fun carouselMinimizesTheSameTerminalViewWhileTheNextPaneIsLoading() {
+        val floating=BlockItem("floating","Logs")
+        val tiled=BlockItem("tiled","Shell")
+        val placement=PanePlacement(floating.id,0f,0f,1f,1f,floating=true)
+        val frame=TerminalScreen(16,9,null,null,-1,0,listOf(TerminalCell(0,0,"Logs",-1,0,0,1)))
+        val confirmed=mutableStateOf(false)
+        val ready=mutableStateOf(false)
+        val motion=FloatingPaneMotion()
+        lateinit var original: TerminalView
+        ui.setContent {MaterialTheme {
+            Box(Modifier.size(320.dp,400.dp)) {
+                val current=if(confirmed.value) tiled else floating
+                TerminalCarousel(listOf(current),current.id,current.id,frame.takeIf {!confirmed.value || ready.value},
+                    {null},emptyMap(),false,10f,{},{},{_,_,_,_,_->},{},{},{_,_->},{},{},
+                    {if(!confirmed.value) original=it},Modifier.fillMaxSize(),
+                    paneLayout=listOf(placement.copy(minimized=confirmed.value)),floatingMotion=motion)
+                MinimizingFloatingPane(motion,confirmed.value) {ready.value}
+            }
+        }}
+        ui.mainClock.autoAdvance=false
+        ui.runOnIdle {
+            motion.dockBounds=Rect(260f,330f,298f,368f)
+            motion.capture(floating.id,floating)
+            assertNull(checkNotNull(motion.minimizing).image)
+            confirmed.value=true
+        }
+        val collapsing=ui.onNodeWithTag("Minimizing floating pane")
+        ui.mainClock.advanceTimeBy(96)
+        val full=collapsing.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        ui.runOnIdle {
+            assertTrue(original.isAttachedToWindow)
+            assertSame(frame,original.screen)
+            assertFalse(original.interactive)
+            ready.value=true
+        }
+        ui.mainClock.advanceTimeBy(124)
+        val shrinking=collapsing.fetchSemanticsNode().boundsInRoot
+        assertTrue(shrinking.width<full.width)
+        ui.mainClock.advanceTimeBy(320)
+        collapsing.assertDoesNotExist()
+        ui.mainClock.autoAdvance=true
+        ui.runOnIdle {assertFalse(original.isAttachedToWindow)}
+    }
+
     @Test fun preferenceCanBeEnabledAndDisabled() {
         val enabled=mutableStateOf(false)
         ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
