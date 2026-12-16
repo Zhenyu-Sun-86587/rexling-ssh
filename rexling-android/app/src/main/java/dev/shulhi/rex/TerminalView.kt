@@ -167,7 +167,7 @@ class TerminalView(context: Context) : View(context) {
         val row=cursor ?: lastText.takeIf {it>=0} ?: return null
         val bottom=insetTop+(row+1)*cellHeight+insetBottom
         return TerminalKeyboardFocus(insetTop+row*cellHeight,bottom,
-            max(bottom,insetTop+(lastText+1)*cellHeight+insetBottom))
+            max(bottom,insetTop+(lastText+1)*cellHeight+insetBottom),fullScreen=frame.alternateScreen)
     }
     private fun reportCursorViewport() {onKeyboardFocus?.invoke(keyboardFocus)}
     private var frameTraceToken: String?=null

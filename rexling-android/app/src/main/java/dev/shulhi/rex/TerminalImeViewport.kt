@@ -14,7 +14,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-internal data class TerminalKeyboardFocus(val top: Float,val cursorBottom: Float,val contentBottom: Float)
+internal data class TerminalKeyboardFocus(val top: Float,val cursorBottom: Float,val contentBottom: Float,val fullScreen: Boolean=false)
 
 /** Keep the viewport anchored while the cursor is hidden during a repaint or scrollback. */
 internal class TerminalImePanState {
@@ -24,10 +24,13 @@ internal class TerminalImePanState {
     private var previousOcclusion=-1
     private var offset=0
     private var manualOffset by mutableStateOf<Float?>(null)
+    // An alternate-screen app can put a status line below the area that follows its cursor.
+    private val dragBottom: Float get()=if(lastFocus?.fullScreen==true) previousCoverage.coerceAtLeast(0).toFloat() else offset.toFloat()
+    private fun currentOffset(top: Float)=manualOffset?.coerceIn(top,dragBottom) ?: offset.toFloat()
     internal val headerBottomPx: Int get() {
         val occlusion=previousOcclusion.coerceAtLeast(0)
         if(occlusion==0) return 0
-        val current=manualOffset?.coerceIn(-occlusion.toFloat(),offset.toFloat())?.roundToInt() ?: offset
+        val current=currentOffset(-occlusion.toFloat()).roundToInt()
         return (current+occlusion).coerceAtLeast(0)
     }
 
@@ -49,16 +52,16 @@ internal class TerminalImePanState {
             }.coerceIn(-topOcclusion,covered)
         }
         if(covered==0 && topOcclusion==0) followCursor()
-        return manualOffset?.coerceIn(-topOcclusion.toFloat(),offset.toFloat())?.roundToInt() ?: offset
+        return currentOffset(-topOcclusion.toFloat()).roundToInt()
     }
 
     /** Move only the visible part of the pane and return any drag left for terminal scrollback. */
     fun consumeDrag(pixels: Float): Float {
         val top=-previousOcclusion.coerceAtLeast(0).toFloat()
-        val end=offset.toFloat()
-        val before=manualOffset?.coerceIn(top,end) ?: end
+        val end=dragBottom
+        val before=currentOffset(top)
         val after=(before+pixels).coerceIn(top,end)
-        if(after!=before) manualOffset=after.takeIf {it<end}
+        if(after!=before) manualOffset=after.takeUnless {it==offset.toFloat()}
         return pixels-(after-before)
     }
 

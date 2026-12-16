@@ -466,21 +466,9 @@ class TerminalImeViewportTest {
         ui.runOnIdle {covered=280}
         val automaticTop=ui.runOnIdle {terminalTop().also {assertTrue(it<viewportTop)}}
         val distance=(viewportTop+headerOverlap-automaticTop).toInt()
-        fun drag(delta: Int) {
-            val down=android.os.SystemClock.uptimeMillis()
-            val start=if(delta>0) 40f else 40f-delta
-            val end=start+delta
-            fun send(action: Int,time: Long,y: Float) {
-                val event=MotionEvent.obtain(down,down+time,action,40f,y,0)
-                try {view.onTouchEvent(event)} finally {event.recycle()}
-            }
-            send(MotionEvent.ACTION_DOWN,0,start)
-            send(MotionEvent.ACTION_MOVE,50,end)
-            send(MotionEvent.ACTION_UP,100,end)
-        }
-        ui.runOnIdle {drag(distance)}
+        ui.runOnIdle {dragTerminal(view,distance)}
         ui.runOnIdle {assertEquals(viewportTop+headerOverlap,terminalTop().toFloat(),1f)}
-        ui.runOnIdle {drag(-distance)}
+        ui.runOnIdle {dragTerminal(view,-distance)}
         ui.runOnIdle {
             assertEquals(automaticTop,terminalTop())
             assertEquals(count,sizes.size)
@@ -488,4 +476,58 @@ class TerminalImeViewportTest {
         }
     }
 
+    @Test fun draggingAnEditorRevealsTheStatusLineBelowItsCursor() {
+        var covered by mutableIntStateOf(0)
+        var focus by mutableStateOf<TerminalKeyboardFocus?>(null)
+        val pan=TerminalImePanState()
+        val sizes=mutableListOf<Pair<Int,Int>>()
+        var wheelLines=0
+        lateinit var view: TerminalView
+        fun terminalTop()=IntArray(2).also {view.getLocationInWindow(it)}[1]
+        ui.setContent {
+            val height=440.dp-with(LocalDensity.current) {covered.toDp()}
+            Box(Modifier.width(320.dp).height(height).clipToBounds()) {
+                AndroidView(factory={TerminalView(it).also {terminal->
+                    view=terminal
+                    terminal.keyboardPan=pan
+                    terminal.onKeyboardFocus={focus=it}
+                    terminal.onWheel={lines,_,_,_,_->wheelLines+=lines}
+                    terminal.onDimensions={cols,rows->
+                        sizes+=cols to rows
+                        terminal.screen=TerminalScreen(cols,rows,0,1,-1,0,listOf(
+                            TerminalCell(0,1,"Cursor near the top",-1,0,0,1),
+                            TerminalCell(0,rows-1,"Editor status line",-1,0,0,1)
+                        ),inputFlags=3)
+                    }
+                }},modifier=Modifier.fillMaxSize().terminalImeViewport(WindowInsets(bottom=covered),WindowInsets(0,0,0,0),pan=pan) {focus})
+            }
+        }
+        val (originalTop,gridUpdates)=ui.runOnIdle {terminalTop() to sizes.size}
+        ui.runOnIdle {covered=260}
+        ui.runOnIdle {
+            assertEquals("The initial position keeps the cursor in view",originalTop,terminalTop())
+            assertTrue("The fixture status line starts below the keyboard",view.keyboardFocus!!.contentBottom>view.height-covered)
+            dragTerminal(view,-covered)
+        }
+        ui.runOnIdle {
+            assertEquals("A drag reveals the bottom of the terminal grid",originalTop-covered,terminalTop())
+            assertEquals(gridUpdates,sizes.size)
+            assertEquals(0,wheelLines)
+            pan.followCursor()
+        }
+        ui.runOnIdle {assertEquals(originalTop,terminalTop())}
+    }
+
+    private fun dragTerminal(view: TerminalView,delta: Int) {
+        val down=android.os.SystemClock.uptimeMillis()
+        val start=if(delta>0) 40f else 40f-delta
+        val end=start+delta
+        fun send(action: Int,time: Long,y: Float) {
+            val event=MotionEvent.obtain(down,down+time,action,40f,y,0)
+            try {view.onTouchEvent(event)} finally {event.recycle()}
+        }
+        send(MotionEvent.ACTION_DOWN,0,start)
+        send(MotionEvent.ACTION_MOVE,50,end)
+        send(MotionEvent.ACTION_UP,100,end)
+    }
 }
