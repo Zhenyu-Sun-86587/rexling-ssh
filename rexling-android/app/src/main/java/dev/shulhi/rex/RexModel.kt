@@ -292,14 +292,24 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     internal var neovimShortcutsEnabled by mutableStateOf(preferences.getBoolean("neovim_shortcuts_enabled",true))
         private set
     internal fun enableNeovimShortcuts(value: Boolean) {neovimShortcutsEnabled=value;preferences.edit {putBoolean("neovim_shortcuts_enabled",value)}}
-    internal var neovimShortcutPosition by mutableStateOf(androidx.compose.ui.geometry.Offset(
+    private var standardNeovimPosition by mutableStateOf(androidx.compose.ui.geometry.Offset(
         preferences.getFloat("neovim_shortcut_x",0f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 0f,
         preferences.getFloat("neovim_shortcut_y",1f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 1f))
         private set
+    private var carouselNeovimPosition by mutableStateOf(androidx.compose.ui.geometry.Offset(
+        preferences.getFloat("neovim_carousel_edge",1f).takeIf {it==0f} ?: 1f,
+        preferences.getFloat("neovim_carousel_y",1f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 1f))
+    internal val neovimShortcutPosition get()=if(neovimShortcutLayout==NeovimShortcutLayout.CAROUSEL) carouselNeovimPosition else standardNeovimPosition
     internal fun moveNeovimShortcut(value: androidx.compose.ui.geometry.Offset) {
         if(!value.x.isFinite() || !value.y.isFinite()) return
-        neovimShortcutPosition=androidx.compose.ui.geometry.Offset(value.x.coerceIn(0f,1f),value.y.coerceIn(0f,1f))
-        preferences.edit {putFloat("neovim_shortcut_x",neovimShortcutPosition.x);putFloat("neovim_shortcut_y",neovimShortcutPosition.y)}
+        val position=androidx.compose.ui.geometry.Offset(value.x.coerceIn(0f,1f),value.y.coerceIn(0f,1f))
+        if(neovimShortcutLayout==NeovimShortcutLayout.CAROUSEL) {
+            carouselNeovimPosition=position
+            preferences.edit {putFloat("neovim_carousel_edge",position.x);putFloat("neovim_carousel_y",position.y)}
+        } else {
+            standardNeovimPosition=position
+            preferences.edit {putFloat("neovim_shortcut_x",position.x);putFloat("neovim_shortcut_y",position.y)}
+        }
     }
     internal fun saveNeovimShortcuts(text: String): String? = runCatching {
         val items=NeovimShortcuts.parse(text)

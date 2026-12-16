@@ -94,7 +94,7 @@ private data class NeovimEditorRow(val id: String,val node: NeovimEditNode,val c
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.45f)).clickable {options=true}.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Menu appearance",style=SettingsType.row)
-                        Text(if(layout==NeovimShortcutLayout.CIRCULAR) "Circular · ${effect.label}" else "Grid",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if(layout==NeovimShortcutLayout.CIRCULAR) "${layout.label} · ${effect.label}" else layout.label,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     ChromeSymbol(ChromeIcon.RIGHT,Modifier.size(16.dp),MaterialTheme.colorScheme.onSurfaceVariant)
                 }
