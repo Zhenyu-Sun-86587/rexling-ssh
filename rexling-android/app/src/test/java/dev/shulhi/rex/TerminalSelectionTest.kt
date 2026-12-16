@@ -80,4 +80,47 @@ class TerminalSelectionTest {
         selection.move(6,5)
         assertEquals("body-8\nbody-9\nbody-10\nbody-11\nbody-12\nbody-13\nbody-14\nbody-15",selection.text())
     }
+    @Test fun applicationScrollKeepsFixedHeaderAndFooterSelectedAtTheirOriginalRows() {
+        val initial=appFrame(10).copy(scroll=TerminalScroll(27,20,7))
+        val next=appFrame(11).copy(scroll=initial.scroll)
+        for((row,text) in listOf(0 to "HEADER",6 to "FOOTER")) {
+            val selection=TerminalSelection(initial,0,row).apply {word()}
+            assertTrue(selection.updateApplicationFrame(next,1))
+            assertEquals(row,selection.viewportRow(selection.first))
+            assertEquals(text,selection.text())
+            assertEquals(next,selection.frame)
+        }
+    }
+    @Test fun applicationScrollKeepsBodySelectionOutOfFixedRows() {
+        val selection=TerminalSelection(appFrame(10),0,3).apply {word()}
+        assertTrue(selection.updateApplicationFrame(appFrame(11),1))
+        assertEquals(1..5,selection.selectableRows)
+        selection.move(6,6)
+        assertEquals("body-12\nbody-13\nbody-14\nbody-15",selection.text())
+    }
+    @Test fun applicationScrollRejectsARedrawWithOnlyOneMatchingRow() {
+        val initial=appFrame(10)
+        val selection=TerminalSelection(initial,0,3).apply {word()}
+        val next=appFrame(11).let {it.copy(lines=it.lines.mapIndexed {row,line->
+            if(row in 2..4) line.map {cell->cell.copy(text="x")} else line
+        })}
+        assertFalse(selection.updateApplicationFrame(next,1))
+        assertEquals(initial,selection.frame)
+        assertEquals("body-12",selection.text())
+    }
+    @Test fun applicationScrollTracksTranscriptWhenStatusLineAlsoChanges() {
+        fun redraw(start: Int,status: String): TerminalScreen {
+            val source=appFrame(start)
+            val lines=source.lines.toMutableList()
+            lines[6]=status.mapIndexed {x,c->TerminalCell(x,6,c.toString(),-1,0,0,1)}
+            return source.copy(lines=lines,cells=lines.flatten())
+        }
+        val selection=TerminalSelection(redraw(10,"Working"),0,3).apply {word()}
+        assertTrue(selection.updateApplicationFrame(redraw(11,"Thinking"),1))
+        assertTrue(selection.updateApplicationFrame(redraw(12,"Done"),1))
+        assertEquals(1..5,selection.selectableRows)
+        assertEquals(1,selection.viewportRow(selection.first))
+        selection.move(6,6)
+        assertEquals("body-12\nbody-13\nbody-14\nbody-15\nbody-16",selection.text())
+    }
 }

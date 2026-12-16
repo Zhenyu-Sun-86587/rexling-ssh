@@ -4,12 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.view.MotionEvent
+import android.widget.FrameLayout
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class TerminalInteractionTest {
@@ -43,6 +47,27 @@ class TerminalInteractionTest {
         }
         assertTrue(wheels<0);assertEquals(0,local);assertFalse(activated);assertFalse(typed)
     }
+    @Test fun selectionDragAtLiveBottomRoutesWheelEvenWithTerminalHistory() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            var wheels=0;var local=0
+            val view=TerminalView(instrumentation.targetContext).apply {
+                screen=TerminalScreen(20,10,null,null,-1,0,emptyList(),TerminalScroll(100,90,10),inputFlags=1)
+                onWheel={lines,_,_,_,_->wheels+=lines};onScroll={local+=it}
+            }
+            view.layout(0,0,400,400)
+            assertTrue(view.performLongClick())
+            fun event(action: Int,y: Float,time: Long) {
+                val e=MotionEvent.obtain(0,time,action,300f,y,0);view.onTouchEvent(e);e.recycle()
+            }
+            event(MotionEvent.ACTION_DOWN,100f,0)
+            event(MotionEvent.ACTION_MOVE,250f,100)
+            event(MotionEvent.ACTION_UP,250f,200)
+            assertTrue(wheels<0)
+            assertEquals(0,local)
+            assertNotNull(view.selectedText)
+        }
+    }
     @Test fun onlyATapRequestsActivation() {
         val instrumentation=InstrumentationRegistry.getInstrumentation();var activations=0;var panes=0
         instrumentation.runOnMainSync {
@@ -74,40 +99,46 @@ class TerminalInteractionTest {
             return TerminalScreen(20,5,null,null,-1,0,lines.flatten(),TerminalScroll(30,offset,5),lines)
         }
         var currentOffset=10L
+        val scrolled=CountDownLatch(1)
         lateinit var view: TerminalView
-        instrumentation.runOnMainSync {
-            view=TerminalView(instrumentation.targetContext).apply {
-                setTerminalPaddingDp(0,0,0)
-                screen=scrolledFrame(currentOffset)
-                onScroll={delta->
-                    currentOffset=(currentOffset+delta).coerceIn(0L,25L)
+        ActivityScenario.launch(MainActivity::class.java).use {scenario->
+            scenario.onActivity {activity->
+                view=TerminalView(activity).apply {
+                    setTerminalPaddingDp(0,0,0)
                     screen=scrolledFrame(currentOffset)
+                    onScroll={delta->
+                        currentOffset=(currentOffset+delta).coerceIn(0L,25L)
+                        screen=scrolledFrame(currentOffset)
+                        if(currentOffset>=13L) scrolled.countDown()
+                    }
                 }
+                // postOnAnimation requires a view attached to a window.
+                activity.setContentView(FrameLayout(activity).apply {
+                    addView(view,FrameLayout.LayoutParams(400,200))
+                })
             }
-            view.layout(0,0,400,200)
-            val down=MotionEvent.obtain(0,0,MotionEvent.ACTION_DOWN,10f,5f,0)
-            view.onTouchEvent(down);down.recycle()
-            assertTrue(view.performLongClick())
-            assertEquals("row-10",view.selectedText)
-            // Drag handle past the bottom edge to trigger auto-scroll down.
-            val moveBottom=MotionEvent.obtain(0,50,MotionEvent.ACTION_MOVE,120f,240f,0)
-            view.onTouchEvent(moveBottom);moveBottom.recycle()
-        }
-        val deadline=android.os.SystemClock.uptimeMillis()+1500
-        while(android.os.SystemClock.uptimeMillis()<deadline && currentOffset<13L) Thread.sleep(20)
-        instrumentation.runOnMainSync {
-            val up=MotionEvent.obtain(0,200,MotionEvent.ACTION_UP,120f,240f,0)
-            view.onTouchEvent(up);up.recycle()
-            assertTrue("Expected selection drag to scroll down into history (offset=$currentOffset)",currentOffset>10L)
-            val selected=view.selectedText.orEmpty()
-            assertTrue("Selected text should keep original offscreen row: $selected",selected.startsWith("row-10"))
-            assertTrue("Selected text should include scrolled-in row: $selected",selected.contains("row-$currentOffset"))
-            // Tapping outside handles clears selection.
-            val tapDown=MotionEvent.obtain(300,300,MotionEvent.ACTION_DOWN,300f,100f,0)
-            val tapUp=MotionEvent.obtain(300,330,MotionEvent.ACTION_UP,300f,100f,0)
-            view.onTouchEvent(tapDown);view.onTouchEvent(tapUp)
-            tapDown.recycle();tapUp.recycle()
-            assertNull(view.selectedText)
+            instrumentation.waitForIdleSync()
+            fun event(action: Int,x: Float,y: Float) {
+                val now=android.os.SystemClock.uptimeMillis()
+                val e=MotionEvent.obtain(now,now,action,x,y,0)
+                view.onTouchEvent(e);e.recycle()
+            }
+            scenario.onActivity {
+                event(MotionEvent.ACTION_DOWN,10f,5f)
+                assertTrue(view.performLongClick())
+                assertEquals("row-10",view.selectedText)
+                event(MotionEvent.ACTION_MOVE,120f,240f)
+            }
+            assertTrue("Expected selection drag to scroll into history",scrolled.await(2,TimeUnit.SECONDS))
+            scenario.onActivity {
+                event(MotionEvent.ACTION_UP,120f,240f)
+                val selected=view.selectedText.orEmpty()
+                assertTrue("Selected text should keep original offscreen row: $selected",selected.startsWith("row-10"))
+                assertTrue("Selected text should include scrolled-in row: $selected",selected.contains("row-$currentOffset"))
+                event(MotionEvent.ACTION_DOWN,390f,100f)
+                event(MotionEvent.ACTION_UP,390f,100f)
+                assertNull(view.selectedText)
+            }
         }
     }
     @Test fun packagedAdaptiveLauncherIconInflatesAndDraws() {

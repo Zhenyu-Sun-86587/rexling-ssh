@@ -89,7 +89,7 @@ class TerminalView(context: Context) : View(context) {
             val now=android.os.SystemClock.uptimeMillis()
             val dt=(now-selectionAutoScrollLastMs).coerceIn(1L,100L)
             selectionAutoScrollLastMs=now
-            val appScroll=current.frame.scroll.available==0L && current.frame.applicationScroll
+            val appScroll=usesSelectionWheel(current.frame)
             val rate=if(appScroll) 4f+depth.coerceIn(0f,3f)*4f else 6f+depth.coerceIn(0f,3f)*14f
             selectionAutoScrollAccumulator+=direction*rate*dt/1000f
             val maxStep=if(appScroll) 1 else maxOf(1,current.frame.rows/3)
@@ -442,7 +442,7 @@ class TerminalView(context: Context) : View(context) {
         val previous=recordedOffset
         val previousApplicationLines=recordedApplicationLines
         recordedOffset=frame.scroll.offset
-        recordedApplicationLines=frame.lines.takeIf {frame.applicationScroll && frame.scroll.below==0L && frame.images.isEmpty()}
+        recordedApplicationLines=frame.lines.takeIf {frame.scrollsInApplication && frame.images.isEmpty()}
         if(previous==null || recorded.size!=visibleRows || visibleRows<4) return
         val distance=frame.scroll.offset-previous
         if(distance==0L) {
@@ -586,7 +586,7 @@ class TerminalView(context: Context) : View(context) {
     }
     internal fun scrollByPixels(pixels: Float) {
         val frame=screen ?: return
-        if(frame.applicationScroll && frame.scroll.below==0L) {
+        if(frame.scrollsInApplication) {
             scrollMotion.reset()
             scrollPixels+=pixels
             val lines=(scrollPixels/cellHeight).toInt()
@@ -601,7 +601,7 @@ class TerminalView(context: Context) : View(context) {
         val frame=screen ?: return
         // Scrollback can reveal earlier text on its own. Application wheel events cannot expose
         // the clipped part of this terminal view, so give the local viewport first use of the drag.
-        val remaining=if(pixels>0 || frame.scroll.offset==0L || (frame.applicationScroll && frame.scroll.below==0L))
+        val remaining=if(pixels>0 || frame.scroll.offset==0L || frame.scrollsInApplication)
             keyboardPan?.consumeDrag(pixels) ?: pixels else pixels
         if(remaining!=pixels) draggedKeyboardViewport=true
         if(remaining!=0f) scrollByPixels(remaining)
@@ -684,7 +684,7 @@ class TerminalView(context: Context) : View(context) {
             val lines=(-event.getAxisValue(MotionEvent.AXIS_VSCROLL)*3).roundToInt()
             if(lines!=0) {
                 scrollMotion.reset()
-                if(screen?.applicationScroll==true && screen?.scroll?.below==0L && event.metaState and KeyEvent.META_SHIFT_ON==0)
+                if(screen?.scrollsInApplication==true && event.metaState and KeyEvent.META_SHIFT_ON==0)
                     sendWheel(lines,((event.x-insetHorizontal)/desiredCellWidth).toInt(),((event.y-insetTop)/desiredCellHeight).toInt())
                 else onScroll(lines)
                 return true
@@ -823,7 +823,7 @@ class TerminalView(context: Context) : View(context) {
     internal fun copySemanticSelection(output: Boolean): Boolean {
         val selected=selection ?: return false
         val row=selected.viewportRow(selected.first)
-        if(!selected.frame.hasSemanticPrompt || selectionInputTarget!=imageInputTarget() || row !in 0 until selected.frame.rows) return false
+        if(!selected.frame.hasSemanticPrompt || selectionInputTarget!=imageInputTarget() || row !in selected.selectableRows) return false
         if(onSemanticCopy?.invoke(selected.frame,selected.first.column,row,output)!=true) return false
         selectionMode?.finish();return true
     }
@@ -844,31 +844,32 @@ class TerminalView(context: Context) : View(context) {
             else -> 0 to 0f
         }
     }
+    private fun usesSelectionWheel(frame: TerminalScreen): Boolean =
+        selectionScrollTarget==null && frame.scrollsInApplication
+
     private fun canScrollSelection(direction: Int): Boolean {
         val frame=selection?.frame ?: return false
         val (visTop,visBottom)=selectionVisibleBounds()
         if(direction<0 && visTop>insetTop+1f && keyboardPan!=null) return true
         if(direction>0 && visBottom<height-insetBottom-1f && keyboardPan!=null) return true
-        if(frame.scroll.available==0L) return frame.applicationScroll
+        if(usesSelectionWheel(frame)) return true
         val currentOffset=selectionScrollTarget ?: frame.scroll.offset
         return if(direction<0) currentOffset>0L else currentOffset<frame.scroll.available
     }
-    private fun scrollSelection(lines: Int) {
+    private fun scrollSelection(lines: Int,pan: Boolean=true) {
         val current=selection ?: return
         if(lines==0) return
         val frame=current.frame
         val pixels=lines*cellHeight
-        val remainingPixels=if(lines>0 || frame.scroll.offset==0L || frame.scroll.available==0L)
+        val remainingPixels=if(pan && (lines>0 || frame.scroll.offset==0L || usesSelectionWheel(frame)))
             keyboardPan?.consumeDrag(pixels) ?: pixels else pixels
         if(remainingPixels!=pixels && selectionTouchMode==SelectionTouchMode.HANDLE) updateSelectionAt(selectionDragX,selectionDragY)
         val remainingLines=(remainingPixels/cellHeight).roundToInt()
         if(remainingLines==0) return
-        if(frame.scroll.available==0L) {
-            if(frame.applicationScroll) {
-                selectionWheelDirection=if(remainingLines<0) -1 else 1
-                selectionWheelUntil=android.os.SystemClock.uptimeMillis()+600L
-                sendWheel(remainingLines.coerceIn(-3,3),frame.columns/2,frame.rows/2)
-            }
+        if(usesSelectionWheel(frame)) {
+            selectionWheelDirection=if(remainingLines<0) -1 else 1
+            selectionWheelUntil=android.os.SystemClock.uptimeMillis()+600L
+            sendWheel(remainingLines.coerceIn(-3,3),frame.columns/2,frame.rows/2)
             return
         }
         val maxStep=maxOf(1,frame.rows-1)
@@ -883,14 +884,14 @@ class TerminalView(context: Context) : View(context) {
     }
     private fun scrollSelectionPixels(pixels: Float) {
         val frame=selection?.frame ?: return
-        val remaining=if(pixels>0 || frame.scroll.offset==0L || frame.scroll.available==0L)
+        val remaining=if(pixels>0 || frame.scroll.offset==0L || usesSelectionWheel(frame))
             keyboardPan?.consumeDrag(pixels) ?: pixels else pixels
-        if(remaining==0f || (frame.scroll.available==0L && !frame.applicationScroll)) return
+        if(remaining==0f || (frame.scroll.available==0L && !usesSelectionWheel(frame))) return
         selectionScrollPixels+=remaining
         val lines=(selectionScrollPixels/cellHeight).toInt()
         if(lines!=0) {
             selectionScrollPixels-=lines*cellHeight
-            scrollSelection(lines)
+            scrollSelection(lines,pan=false)
         }
     }
     private fun stopSelectionAutoScroll() {
@@ -945,7 +946,7 @@ class TerminalView(context: Context) : View(context) {
                     val visibleRows=minOf(current.frame.rows,max(1,ceil(contentHeight/cellHeight).toInt()))
                     fun distance(point: TerminalSelection.Point,end: Boolean): Float {
                         val row=current.viewportRow(point)
-                        if(row !in 0 until visibleRows) return Float.POSITIVE_INFINITY
+                        if(row !in 0 until visibleRows || row !in current.selectableRows) return Float.POSITIVE_INFINITY
                         val x=insetHorizontal+(if(end) current.endColumn(point) else point.column)*cellWidth
                         val y=insetTop+(row+1)*cellHeight
                         return kotlin.math.hypot(event.x-x,event.y-y)
@@ -1064,16 +1065,16 @@ class TerminalView(context: Context) : View(context) {
                 val selected=selection ?: return super.onGetContentRect(mode,view,outRect)
                 val firstRow=selected.viewportRow(selected.first)
                 val lastRow=selected.viewportRow(selected.last)
-                val visibleRows=selected.frame.rows
-                if(lastRow<0 || firstRow>=visibleRows) {
+                val rows=selected.selectableRows
+                if(lastRow<rows.first || firstRow>rows.last) {
                     val (visTop,_)=selectionVisibleBounds()
                     outRect.set(insetHorizontal.toInt(),visTop.toInt(),
                         (width-insetHorizontal).toInt().coerceAtLeast(insetHorizontal.toInt()+1),
                         (visTop+cellHeight).toInt().coerceAtMost(height))
                     return
                 }
-                val clampedFirst=firstRow.coerceIn(0,visibleRows-1)
-                val clampedLast=lastRow.coerceIn(0,visibleRows-1)
+                val clampedFirst=firstRow.coerceIn(rows.first,rows.last)
+                val clampedLast=lastRow.coerceIn(rows.first,rows.last)
                 val leftCol=if(firstRow==clampedFirst) selected.first.column else 0
                 val rightCol=if(lastRow==clampedLast) selected.endColumn(selected.last) else selected.frame.columns
                 outRect.set((insetHorizontal+leftCol*cellWidth).toInt(),(insetTop+clampedFirst*cellHeight).toInt(),
@@ -1087,8 +1088,8 @@ class TerminalView(context: Context) : View(context) {
         val selected=selection ?: return
         val offset=selected.baseLine
         val visibleRows=minOf(selected.frame.rows,max(1,ceil(contentHeight/cellHeight).toInt()))
-        val startRow=maxOf(0L,selected.first.line-offset).toInt()
-        val endRow=minOf(visibleRows-1L,selected.last.line-offset).toInt()
+        val startRow=maxOf(selected.selectableRows.first.toLong(),selected.first.line-offset).toInt()
+        val endRow=minOf(visibleRows-1L,selected.selectableRows.last.toLong(),selected.last.line-offset).toInt()
         backgroundPaint.color=(palette.accent and 0xffffff) or (0x55 shl 24)
         if(startRow<=endRow) {
             for(row in startRow..endRow) {
@@ -1102,7 +1103,7 @@ class TerminalView(context: Context) : View(context) {
         backgroundPaint.color=palette.accent
         for((point,end) in listOf(selected.first to false,selected.last to true)) {
             val row=selected.viewportRow(point)
-            if(row !in 0 until visibleRows) continue
+            if(row !in 0 until visibleRows || row !in selected.selectableRows) continue
             val x=insetHorizontal+(if(end) selected.endColumn(point) else point.column)*cellWidth
             val y=insetTop+(row+1)*cellHeight
             canvas.drawCircle(x,y,5*resources.displayMetrics.density,backgroundPaint)

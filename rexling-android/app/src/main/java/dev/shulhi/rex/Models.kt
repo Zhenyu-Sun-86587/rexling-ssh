@@ -23,6 +23,7 @@ data class TerminalScreen(val columns: Int, val rows: Int, val cursorX: Int?, va
     val mouseTracking: Boolean get()=inputFlags and 1!=0
     val alternateScreen: Boolean get()=inputFlags and 2!=0
     val applicationScroll: Boolean get()=inputFlags and 1!=0 || inputFlags and 6==6
+    val scrollsInApplication: Boolean get()=applicationScroll && scroll.below==0L
     fun plainText(): String = (0 until rows).joinToString("\n") { y ->
         cells.asSequence().filter { it.y == y && it.width > 0 }.joinToString("") { it.text.ifEmpty { " " } }.trimEnd()
     }.trimEnd()
