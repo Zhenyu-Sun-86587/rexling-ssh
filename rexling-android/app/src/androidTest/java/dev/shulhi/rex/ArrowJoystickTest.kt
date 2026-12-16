@@ -89,6 +89,21 @@ class ArrowJoystickTest {
         ui.runOnIdle {assertEquals(listOf("one:up","one:down"),sent)}
         key.performTouchInput {up()}
     }
+    @Test fun diagonalDriftDoesNotStartOrSwitchAnArrowUntilTheDirectionIsClear() {
+        fixture();ui.mainClock.autoAdvance=false
+        val key=ui.onNodeWithContentDescription("Arrow keys")
+        key.performTouchInput {down(center);moveTo(center+Offset(28.dp.toPx(),-27.dp.toPx()))}
+        ui.mainClock.advanceTimeByFrame()
+        ui.runOnIdle {assertTrue(sent.isEmpty())}
+        key.performTouchInput {moveTo(center+Offset(14.dp.toPx(),-32.dp.toPx()))}
+        ui.mainClock.advanceTimeByFrame()
+        key.performTouchInput {moveTo(center+Offset(32.dp.toPx(),-25.dp.toPx()))}
+        ui.mainClock.advanceTimeByFrame()
+        ui.runOnIdle {assertEquals(listOf("one:up"),sent)}
+        key.performTouchInput {moveTo(center+Offset(40.dp.toPx(),-14.dp.toPx()));up()}
+        ui.mainClock.advanceTimeByFrame()
+        ui.runOnIdle {assertEquals(listOf("one:up","one:right"),sent)}
+    }
     @Test fun changingDirectionCancelsThePreviousRepeatAndCancellationStopsEverything() {
         fixture();ui.mainClock.autoAdvance=false
         val key=ui.onNodeWithContentDescription("Arrow keys")

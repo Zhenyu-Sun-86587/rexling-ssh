@@ -65,11 +65,11 @@ class AppearanceSheetTest {
                 assertTrue(first.arrowJoystickEnabled)
                 first.changeArrowJoystick(false)
                 assertEquals(ControlShortcutGesture.HOLD,first.shortcutGesture)
-                assertFalse(first.toolbarSystemColors)
-                first.changeToolbarSystemColors(true)
+                assertTrue(first.toolbarSystemColors)
+                first.changeToolbarSystemColors(false)
                 first.changeShortcutGesture(ControlShortcutGesture.DOUBLE_TAP)
                 assertNull(first.saveNeovimShortcuts(":w\n[Git]\n"+(1..40).joinToString("\n") {"Action $it = <Space>lg"}))
-                assertEquals(NeovimShortcutLayout.CIRCULAR,first.neovimShortcutLayout)
+                assertEquals(NeovimShortcutLayout.CAROUSEL,first.neovimShortcutLayout)
                 first.changeNeovimShortcutLayout(NeovimShortcutLayout.GRID)
                 assertEquals(NeovimShortcutEffect.FAN_OUT,first.neovimShortcutEffect)
                 first.changeNeovimShortcutEffect(NeovimShortcutEffect.SPIN)
@@ -83,7 +83,7 @@ class AppearanceSheetTest {
                 assertEquals(mapOf(TabWidthClass.NARROW to 11.5f,TabWidthClass.MEDIUM to 13f,TabWidthClass.WIDE to 20f),second.fontSizes)
                 assertEquals(Appearance.DARK,second.appearance)
                 assertFalse(second.arrowJoystickEnabled)
-                assertTrue(second.toolbarSystemColors)
+                assertFalse(second.toolbarSystemColors)
                 assertEquals(ControlShortcutGesture.DOUBLE_TAP,second.shortcutGesture)
                 assertEquals(NeovimShortcuts.parse(":w\n[Git]\n"+(1..40).joinToString("\n") {"Action $it = <Space>lg"}),second.neovimShortcuts)
                 assertEquals(NeovimShortcutLayout.GRID,second.neovimShortcutLayout)
@@ -100,6 +100,38 @@ class AppearanceSheetTest {
                 second.chooseTheme("rexlink-default-dark");assertSame(TerminalPalette.Dark,second.theme(true).terminal)
             }
         } finally {main {store.clear()};app.deleteSharedPreferences(name)}
+    }
+    @Test fun freshInstallUsesTheDefaultAppearanceAndWorkspacePreferences() {
+        val name="rex-defaults-${System.nanoTime()}"
+        val store=ViewModelStore()
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val model=RexModel(app,name)
+                store.put("defaults",model)
+                assertEquals(Appearance.LIGHT,model.appearance)
+                assertEquals("charcoal-atelier",model.theme(true).id)
+                assertEquals(mapOf(TabWidthClass.NARROW to 11f,TabWidthClass.MEDIUM to 11f,TabWidthClass.WIDE to 10.5f),model.fontSizes)
+                assertEquals(TabBarLayout(),model.tabLayout(TabWidthClass.NARROW))
+                val sidebar=TabBarLayout(position=TabBarPosition.LEFT)
+                assertEquals(sidebar,model.tabLayout(TabWidthClass.MEDIUM))
+                assertEquals(sidebar,model.tabLayout(TabWidthClass.WIDE))
+                assertEquals(267,model.wideSidebarWidth)
+                assertEquals(mapOf(PaneOrientation.PORTRAIT to false,PaneOrientation.LANDSCAPE to true),model.paneLayouts)
+                assertEquals(CompactHeaderMode.ALWAYS,model.compactHeaderMode)
+                assertTrue(model.minimizeFloatingPanes)
+                assertTrue(model.toolbarWithKeyboardOnly)
+                assertTrue(model.toolbarSystemColors)
+                assertTrue(model.separateSendAndNewline)
+                assertTrue(model.experimentalCodexAttention)
+                assertEquals(5,model.backgroundConnectionMinutes)
+                assertEquals(NeovimShortcutLayout.CAROUSEL,model.neovimShortcutLayout)
+                assertEquals(listOf("LazyGit","Fuzzy"),model.neovimShortcuts.map {it.group}.filter {it.isNotBlank()}.distinct())
+                assertTrue(model.servers.isEmpty())
+            }
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {store.clear()}
+            app.deleteSharedPreferences(name)
+        }
     }
     @Test fun quickMenuSwitchUsesCurrentAppearanceAndSupportsBothDirections() {
         val dark=mutableStateOf(false)

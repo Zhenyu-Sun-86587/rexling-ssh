@@ -20,6 +20,7 @@ internal const val TerminalFontSizeStep=.5f
 internal const val HIDE_KEYBOARD_AFTER_SENDING = "keyboard_hide_after_sending"
 internal const val KEYBOARD_ENTER_SUBMITS = "keyboard_enter_submits"
 internal const val SEPARATE_SEND_AND_NEWLINE = "keyboard_separate_send_and_newline"
+internal const val DefaultSeparateSendAndNewline=true
 
 class RexModel @JvmOverloads constructor(application: Application, preferenceName: String="rex") : AndroidViewModel(application) {
     internal var activityVisible by mutableStateOf(false)
@@ -90,7 +91,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         if(profile==null) {onCopied();images.notice="The original Rex server is no longer available.";return false}
         return images.start(uri,target,onCopied)
     }
-    internal var experimentalCodexAttention by mutableStateOf(preferences.getBoolean(CodexAttentionPolicy.ENABLED,false))
+    internal var experimentalCodexAttention by mutableStateOf(CodexAttentionPolicy.enabled(preferences))
         private set
     internal fun changeCodexAttention(enabled: Boolean) {
         experimentalCodexAttention=enabled;preferences.edit {putBoolean(CodexAttentionPolicy.ENABLED,enabled)}
@@ -123,12 +124,12 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         client.openPane(target.session,target.block);showActivity(false)
     }
     internal val themes by lazy {ThemeCatalog.load(application)}
-    private var darkTheme by mutableStateOf(preferences.getString("dark_theme","rexlink-default-dark").orEmpty())
+    private var darkTheme by mutableStateOf(preferences.getString("dark_theme","charcoal-atelier").orEmpty())
     private var lightTheme by mutableStateOf(preferences.getString("light_theme","rexlink-default-light").orEmpty())
     internal var keepScreenAwake by mutableStateOf(runCatching {KeepScreenAwake.valueOf(preferences.getString("keep_screen_awake","SYSTEM")!!)}.getOrDefault(KeepScreenAwake.SYSTEM))
         private set
     internal fun changeKeepScreenAwake(value: KeepScreenAwake) {keepScreenAwake=value;preferences.edit {putString("keep_screen_awake",value.name)}}
-    internal var backgroundConnectionMinutes by mutableIntStateOf(preferences.getInt("background_connection_minutes",0).coerceIn(0,30))
+    internal var backgroundConnectionMinutes by mutableIntStateOf(preferences.getInt("background_connection_minutes",5).coerceIn(0,30))
         private set
     internal fun changeBackgroundConnectionMinutes(value: Int) {
         val minutes=value.coerceIn(0,30)
@@ -158,9 +159,14 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
 
     internal var fontSizes by mutableStateOf(TabWidthClass.entries.associateWith {profile->
         val key=fontSizeKey(profile)
-        val previous=preferences.getInt(key,preferences.getInt("font_size",10))
+        val default=if(profile==TabWidthClass.WIDE) 10.5f else 11f
+        val previous=when {
+            preferences.contains(key)->preferences.getInt(key,11).toFloat()
+            preferences.contains("font_size")->preferences.getInt("font_size",11).toFloat()
+            else->default
+        }
         // SharedPreferences stores integers and floats as different types.
-        preferences.getFloat("${key}_sp",previous.toFloat()).coerceIn(TerminalFontSizes)
+        preferences.getFloat("${key}_sp",previous).coerceIn(TerminalFontSizes)
     })
         private set
     private fun fontSizeKey(profile: TabWidthClass)="font_size_${profile.name.lowercase()}"
@@ -181,16 +187,16 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         if(theme.terminal.dark) darkTheme=id else lightTheme=id
         preferences.edit {putString(if(theme.terminal.dark) "dark_theme" else "light_theme",id)}
     }
-    var appearance by mutableStateOf(runCatching {Appearance.valueOf(preferences.getString("appearance","SYSTEM")!!)}.getOrDefault(Appearance.SYSTEM))
+    var appearance by mutableStateOf(runCatching {Appearance.valueOf(preferences.getString("appearance","LIGHT")!!)}.getOrDefault(Appearance.LIGHT))
         private set
-    internal var minimizeFloatingPanes by mutableStateOf(preferences.getBoolean("minimize_floating_panes",false))
+    internal var minimizeFloatingPanes by mutableStateOf(preferences.getBoolean("minimize_floating_panes",true))
         private set
     internal fun changeMinimizeFloatingPanes(value: Boolean) {
         minimizeFloatingPanes=value
         preferences.edit {putBoolean("minimize_floating_panes",value)}
     }
     internal var floatingDockPosition by mutableStateOf(androidx.compose.ui.geometry.Offset(
-        preferences.getFloat("floating_dock_x",1f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 1f,
+        preferences.getFloat("floating_dock_x",.9744f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: .9744f,
         preferences.getFloat("floating_dock_y",1f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 1f))
         private set
     internal fun moveFloatingDock(value: androidx.compose.ui.geometry.Offset) {
@@ -218,7 +224,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         val earlier=mapOf(TabWidthClass.MEDIUM to "tab_layout_folded",TabWidthClass.WIDE to "tab_layout_unfolded_landscape")
         TabWidthClass.entries.forEach {width->
             val fallback=TabBarLayout.decode(earlier[width]?.let {preferences.getString(it,null)},
-                if(width==TabWidthClass.WIDE) TabBarLayout(style=TabRailStyle.TITLES) else TabBarLayout())
+                if(width==TabWidthClass.NARROW) TabBarLayout() else TabBarLayout(position=TabBarPosition.LEFT))
             put(width,TabBarLayout.decode(preferences.getString(width.key,null),fallback))
         }
     }
@@ -227,7 +233,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         tabLayouts[width]=layout
         preferences.edit {putString(width.key,layout.encode())}
     }
-    internal var wideSidebarWidth by mutableStateOf(preferences.getInt("wide_sidebar_width",0)
+    internal var wideSidebarWidth by mutableStateOf(preferences.getInt("wide_sidebar_width",267)
         .takeIf {it in MinWideSidebarWidth..MaxWideSidebarWidth})
         private set
     internal fun changeWideSidebarWidth(width: Int) {
@@ -239,22 +245,26 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
 
     /** Full-screen large layouts inherit the previous choice until configured per orientation. */
     internal var paneLayouts by mutableStateOf(PaneOrientation.entries.associateWith {orientation->
-        preferences.getBoolean(orientation.preferenceKey,preferences.getBoolean("multi_pane_unfolded",false))
+        preferences.getBoolean(orientation.preferenceKey,preferences.getBoolean("multi_pane_unfolded",orientation==PaneOrientation.LANDSCAPE))
     })
         private set
     internal fun changePaneLayout(orientation: PaneOrientation,multiple: Boolean) {
         paneLayouts=paneLayouts+(orientation to multiple)
         preferences.edit {putBoolean(orientation.preferenceKey,multiple)}
     }
-    internal var toolbarWithKeyboardOnly by mutableStateOf(preferences.getBoolean("keyboard_toolbar_auto_hide",false))
+    internal var toolbarWithKeyboardOnly by mutableStateOf(preferences.getBoolean("keyboard_toolbar_auto_hide",true))
         private set
     internal fun changeToolbarWithKeyboardOnly(value: Boolean) {toolbarWithKeyboardOnly=value;preferences.edit {putBoolean("keyboard_toolbar_auto_hide",value)}}
-    internal var toolbarSystemColors by mutableStateOf(preferences.getBoolean("keyboard_toolbar_system_colors",false))
+    internal var toolbarSystemColors by mutableStateOf(preferences.getBoolean("keyboard_toolbar_system_colors",true))
         private set
     internal fun changeToolbarSystemColors(value: Boolean) {toolbarSystemColors=value;preferences.edit {putBoolean("keyboard_toolbar_system_colors",value)}}
     internal var compactHeaderMode by mutableStateOf(
         preferences.getString("compact_header_mode",null)?.let {saved->CompactHeaderMode.entries.firstOrNull {it.name==saved}}
-            ?: if(preferences.getBoolean("compact_header_with_keyboard",false)) CompactHeaderMode.WITH_KEYBOARD else CompactHeaderMode.NEVER)
+            ?: when {
+                !preferences.contains("compact_header_with_keyboard")->CompactHeaderMode.ALWAYS
+                preferences.getBoolean("compact_header_with_keyboard",false)->CompactHeaderMode.WITH_KEYBOARD
+                else->CompactHeaderMode.NEVER
+            })
         private set
     internal fun changeCompactHeaderMode(value: CompactHeaderMode) {
         compactHeaderMode=value
@@ -263,7 +273,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     internal var enterSubmits by mutableStateOf(preferences.getBoolean(KEYBOARD_ENTER_SUBMITS,false))
         private set
     internal fun changeEnterSubmits(value: Boolean) {enterSubmits=value;preferences.edit {putBoolean(KEYBOARD_ENTER_SUBMITS,value)}}
-    internal var separateSendAndNewline by mutableStateOf(preferences.getBoolean(SEPARATE_SEND_AND_NEWLINE, false))
+    internal var separateSendAndNewline by mutableStateOf(preferences.getBoolean(SEPARATE_SEND_AND_NEWLINE,DefaultSeparateSendAndNewline))
         private set
     internal fun changeSeparateSendAndNewline(value: Boolean) {
         separateSendAndNewline = value
@@ -278,7 +288,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     internal var shortcutGesture by mutableStateOf(runCatching {ControlShortcutGesture.valueOf(preferences.getString("ctrl_shortcut_gesture","HOLD")!!)}.getOrDefault(ControlShortcutGesture.HOLD))
         private set
     internal fun changeShortcutGesture(value: ControlShortcutGesture) {shortcutGesture=value;preferences.edit {putString("ctrl_shortcut_gesture",value.name)}}
-    internal var neovimShortcutLayout by mutableStateOf(runCatching {NeovimShortcutLayout.valueOf(preferences.getString("neovim_shortcut_layout","CIRCULAR")!!)}.getOrDefault(NeovimShortcutLayout.CIRCULAR))
+    internal var neovimShortcutLayout by mutableStateOf(runCatching {NeovimShortcutLayout.valueOf(preferences.getString("neovim_shortcut_layout","CAROUSEL")!!)}.getOrDefault(NeovimShortcutLayout.CAROUSEL))
         private set
     internal fun changeNeovimShortcutLayout(value: NeovimShortcutLayout) {neovimShortcutLayout=value;preferences.edit {putString("neovim_shortcut_layout",value.name)}}
     internal var neovimShortcutEffect by mutableStateOf(NeovimShortcutEffect.fromPreference(preferences.getString("neovim_shortcut_effect","FAN_OUT")))
@@ -293,12 +303,12 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         private set
     internal fun enableNeovimShortcuts(value: Boolean) {neovimShortcutsEnabled=value;preferences.edit {putBoolean("neovim_shortcuts_enabled",value)}}
     private var standardNeovimPosition by mutableStateOf(androidx.compose.ui.geometry.Offset(
-        preferences.getFloat("neovim_shortcut_x",0f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 0f,
-        preferences.getFloat("neovim_shortcut_y",1f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 1f))
+        preferences.getFloat("neovim_shortcut_x",.5465f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: .5465f,
+        preferences.getFloat("neovim_shortcut_y",.3445f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: .3445f))
         private set
     private var carouselNeovimPosition by mutableStateOf(androidx.compose.ui.geometry.Offset(
         preferences.getFloat("neovim_carousel_edge",1f).takeIf {it==0f} ?: 1f,
-        preferences.getFloat("neovim_carousel_y",1f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 1f))
+        preferences.getFloat("neovim_carousel_y",.4054f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: .4054f))
     internal val neovimShortcutPosition get()=if(neovimShortcutLayout==NeovimShortcutLayout.CAROUSEL) carouselNeovimPosition else standardNeovimPosition
     internal fun moveNeovimShortcut(value: androidx.compose.ui.geometry.Offset) {
         if(!value.x.isFinite() || !value.y.isFinite()) return

@@ -468,7 +468,7 @@ class KeyboardBarTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let {shot->File(context.cacheDir,"joystick-native-alignment-$visible.png").outputStream().use {shot.compress(Bitmap.CompressFormat.PNG,100,it)}}
             assertEquals(center.x,face.exactCenterX(),2f)
             assertEquals(center.y,face.exactCenterY(),2f)
-            assertEquals((if(visible) 88f else 52f)*density,face.width().toFloat(),2f)
+            assertEquals((if(visible) 100f else 52f)*density,face.width().toFloat(),2f)
             capture(if(visible) "joystick-full-centered" else "joystick-compact-centered",ui.onNodeWithContentDescription("Arrow joystick"))
             send(MotionEvent.ACTION_MOVE,left+5f,center.y)
             ui.runOnIdle {assertEquals("Tiny movement after an off-center press must stay neutral",before,sent.size)}

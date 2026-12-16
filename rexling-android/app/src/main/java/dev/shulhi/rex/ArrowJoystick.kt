@@ -48,7 +48,8 @@ private val arrowIcons=mapOf("left" to ChromeIcon.LEFT,"down" to ChromeIcon.DOWN
     val latest by rememberUpdatedState(onKey)
     val haptics=LocalHapticFeedback.current
     val configuration=LocalViewConfiguration.current
-    val deadZone=maxOf(with(LocalDensity.current) {(if(keyboardVisible) 14.dp else 10.dp).toPx()},configuration.touchSlop)
+    val neutralRadius=if(keyboardVisible) 15.dp else 12.dp
+    val deadZone=maxOf(with(LocalDensity.current) {(if(keyboardVisible) neutralRadius else 10.dp).toPx()},configuration.touchSlop)
     val popupProvider=rememberSpeechBubblePositioner()
     val provider=remember {object: PopupPositionProvider {
         override fun calculatePosition(anchorBounds: IntRect,windowSize: IntSize,layoutDirection: LayoutDirection,popupContentSize: IntSize)=
@@ -63,7 +64,7 @@ private val arrowIcons=mapOf("left" to ChromeIcon.LEFT,"down" to ChromeIcon.DOWN
                 onClick(label="Toggle arrow popup") {popupOpen=!popupOpen;true}
                 customActions=(if(enabled) arrowIcons.keys.toList() else emptyList()).map {key->CustomAccessibilityAction("${key.replaceFirstChar(Char::uppercaseChar)} arrow") {latest(key);true}}
             } else disabled()
-        }.pointerInput(enabled,available,inputKey,deadZone,useJoystick) {
+        }.pointerInput(enabled,available,inputKey,deadZone,useJoystick,keyboardVisible) {
             if(!available) return@pointerInput
             coroutineScope {
                 var lastTap: Long?=null
@@ -101,7 +102,7 @@ private val arrowIcons=mapOf("left" to ChromeIcon.LEFT,"down" to ChromeIcon.DOWN
                             popupOpen=false
                             val delta=change.position-center
                             displacement=delta
-                            val next=joystickDirection(delta,deadZone,direction)
+                            val next=joystickDirection(delta,deadZone,direction,keyboardVisible)
                             if(next!=direction) {
                                 repeating?.cancel();direction=next
                                 if(next!=null) {
@@ -121,7 +122,7 @@ private val arrowIcons=mapOf("left" to ChromeIcon.LEFT,"down" to ChromeIcon.DOWN
         ChromeSymbol(ChromeIcon.ARROWS,Modifier.size(20.dp),
             (if(active || popupOpen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha=if(readable) 1f else .38f))
         if(active && enabled && useJoystick && !popupOpen) Popup(popupPositionProvider=provider,properties=PopupProperties(focusable=false,dismissOnClickOutside=false,dismissOnBackPress=false,clippingEnabled=false)) {
-            ArrowJoystickFace(direction,displacement,if(keyboardVisible) 88.dp else 52.dp,if(keyboardVisible) 14.dp else 12.dp)
+            ArrowJoystickFace(direction,displacement,if(keyboardVisible) 100.dp else 52.dp,neutralRadius)
         }
         if(popupOpen && available) Popup(popupPositionProvider=popupProvider,onDismissRequest={popupOpen=false},
             properties=PopupProperties(focusable=false,dismissOnClickOutside=false,dismissOnBackPress=false)) {
@@ -142,13 +143,26 @@ private val arrowIcons=mapOf("left" to ChromeIcon.LEFT,"down" to ChromeIcon.DOWN
     }
 }
 
-private fun joystickDirection(delta: Offset,deadZone: Float,previous: String?): String? {
+private fun joystickDirection(delta: Offset,deadZone: Float,previous: String?,keyboardVisible: Boolean): String? {
     if(delta.getDistance()<deadZone) return null
     val x=abs(delta.x);val y=abs(delta.y)
-    // A little hysteresis avoids alternating directions near a diagonal.
-    if((previous=="left" || previous=="right") && x>=y*.85f) return if(delta.x<0) "left" else "right"
-    if((previous=="up" || previous=="down") && y>=x*.85f) return if(delta.y<0) "up" else "down"
-    return if(x>y) {if(delta.x<0) "left" else "right"} else {if(delta.y<0) "up" else "down"}
+    val horizontal=if(delta.x<0) "left" else "right"
+    val vertical=if(delta.y<0) "up" else "down"
+    if(!keyboardVisible) {
+        if((previous=="left" || previous=="right") && x>=y*.85f) return horizontal
+        if((previous=="up" || previous=="down") && y>=x*.85f) return vertical
+        return if(x>y) horizontal else vertical
+    }
+    // A diagonal starts neutral. Once an arrow is held, a clear turn is needed to switch.
+    val switchRatio=1.35f
+    if(previous==horizontal && y<=x*switchRatio) return horizontal
+    if(previous==vertical && x<=y*switchRatio) return vertical
+    val ratio=if(previous==null) 1.20f else switchRatio
+    return when {
+        x>=y*ratio -> horizontal
+        y>=x*ratio -> vertical
+        else -> null
+    }
 }
 
 @Composable private fun ArrowJoystickFace(direction: String?,displacement: Offset,diameter: Dp,neutralRadius: Dp) {

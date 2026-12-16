@@ -40,12 +40,15 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -886,7 +889,7 @@ private enum class WorkspaceDrawer {
                     {client.keyForTarget(it,keyTarget)},readable=state.connected,onControlShortcut={client.controlShortcut(it,keyTarget)},
                     inputKey=keyTarget,shortcutGesture=model.shortcutGesture,arrowJoystickEnabled=model.arrowJoystickEnabled,onPaste={onPaste()},
                     onPrompt=if(client.hasSemanticPrompts && !changingSession) client::scrollPrompt else null,
-                    toolbarKeys=model.toolbarKeys,controlItems=model.controlItems,showTopDivider=sideTabs,
+                    toolbarKeys=model.toolbarKeys,controlItems=model.controlItems,showTopDivider=sideTabs && !keyboardVisible,
                     enterAction=enterAction,onEnter={client.toolbarEnter(it,keyTarget)},
                     onKeyboard=onKeyboard.takeUnless {sideTabs})
             }
@@ -955,9 +958,30 @@ private enum class WorkspaceDrawer {
         )
     }
     val background=lerp(appColors.surface,systemColors.surfaceContainer,blend)
+    val keyboardOpen=blend>0f
+    val gboard=remember(context,keyboardOpen) {
+        keyboardOpen && Settings.Secure.getString(context.contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/')=="com.google.android.inputmethod.latin"
+    }
+    // Gboard shades the top few pixels of the app behind its window. Offset that dimming only
+    // along the shared edge when the toolbar is set to match the keyboard.
+    val edge=if(gboard) Modifier.drawWithCache {
+        val height=minOf(size.height,6.dp.toPx())
+        val start=size.height-height
+        fun lifted(shadow: Float): Color {
+            val transmission=1f-shadow*blend
+            return background.copy(red=(background.red/transmission).coerceAtMost(1f),
+                green=(background.green/transmission).coerceAtMost(1f),blue=(background.blue/transmission).coerceAtMost(1f))
+        }
+        val brush=Brush.verticalGradient(
+            0f to background,.35f to lifted(.006f),.70f to lifted(.024f),1f to lifted(.048f),
+            startY=start,endY=size.height,
+        )
+        onDrawBehind {if(height>0f) drawRect(brush,topLeft=Offset(0f,start),size=Size(size.width,height))}
+    } else Modifier
     if(coverNavigation) AppGestureBarContrast(if(blend==0f) !appDark else background.luminance()>.18f)
     MaterialTheme(colorScheme=toolbarColors) {
-        Box(Modifier.background(background).then(navigationPadding)) {content()}
+        Box(Modifier.background(background).then(edge).then(navigationPadding)) {content()}
     }
 }
 

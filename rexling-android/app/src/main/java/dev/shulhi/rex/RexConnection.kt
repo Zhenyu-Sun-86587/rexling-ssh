@@ -191,7 +191,7 @@ internal class RexConnection(application: Application, private val scope: Corout
         val current = state.value
         // Recheck the foreground program before sending a key from the rendered toolbar.
         val expected = ToolbarEnterAction.resolve(
-            !controlModifier && !altModifier && !shiftModifier && preferences.getBoolean(SEPARATE_SEND_AND_NEWLINE, false),
+            !controlModifier && !altModifier && !shiftModifier && preferences.getBoolean(SEPARATE_SEND_AND_NEWLINE,DefaultSeparateSendAndNewline),
             preferences.getBoolean(KEYBOARD_ENTER_SUBMITS, false),
             current.programs[current.selectedBlock],
         )
@@ -333,7 +333,7 @@ internal class RexConnection(application: Application, private val scope: Corout
     internal fun refreshActivityPolicy() {policyInput=null;rawActivityState?.let {publishActivityState(state.value.copy(activity=it.activity,workingBlocks=it.workingBlocks))}}
     private fun publishActivityState(raw: AppState) {
         rawActivityState=raw
-        val enabled=preferences.getBoolean(CodexAttentionPolicy.ENABLED,false)
+        val enabled=CodexAttentionPolicy.enabled(preferences)
         if(policyInput!==raw.activity || policyEnabled!=enabled || policyForeground!=foreground) {
             policyInput=raw.activity;policyEnabled=enabled;policyForeground=foreground
             policyOutput=CodexAttentionPolicy.apply(preferences,savedEndpoint,raw.activity,foreground)

@@ -20,7 +20,11 @@ internal sealed interface NeovimShortcutEntry {
 }
 
 internal object NeovimShortcuts {
-    val defaults=listOf(":w",":q",":wq",":wa",":qa",":nohlsearch").map {NeovimShortcut(it,it)}
+    val defaults=listOf(":w",":q",":wq",":wa",":qa",":nohlsearch").map {NeovimShortcut(it,it)}+listOf(
+        NeovimShortcut("Open",":nf","LazyGit"),
+        NeovimShortcut(":nt",":nt","LazyGit"),
+        NeovimShortcut(":fg",":fg","Fuzzy"),
+    )
     fun editorText(items: List<NeovimShortcut>): String = buildList {
         var group=""
         items.forEach {item->
