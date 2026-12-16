@@ -30,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -134,8 +135,16 @@ class MultiPaneMoveTest {
                 val y=with(ui.density) {2*2.dp.roundToPx()}+paneBorder/2
                 return pixels[pixels.width/4,y]
             }
+            val unfocused=paneOutline()
+            ui.mainClock.autoAdvance=false
             ui.runOnIdle {focusedPane.value="left"}
+            ui.mainClock.advanceTimeBy(48)
+            val fading=paneOutline()
+            assertNotEquals(unfocused,fading)
+            assertNotEquals(accent,fading)
+            ui.mainClock.advanceTimeBy(150)
             assertEquals(accent,paneOutline())
+            ui.mainClock.autoAdvance=true
             ui.runOnIdle {singlePane.value=true}
             assertTrue(paneOutline()!=accent)
             ui.onNodeWithContentDescription("Pane actions").performClick()

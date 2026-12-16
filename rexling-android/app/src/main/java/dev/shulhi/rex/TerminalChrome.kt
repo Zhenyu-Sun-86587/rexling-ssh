@@ -88,7 +88,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRON, CHEVRONS_DOWN, SESSIONS, SWITCH_SESSIONS, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
+internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRON, CHEVRONS_DOWN, SESSIONS, SWITCH_SESSIONS, LAST_WORKSPACE, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
 
 @Composable internal fun ChromeSymbol(icon: ChromeIcon, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     Canvas(modifier.size(19.dp)) {
@@ -128,6 +128,12 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
             ChromeIcon.SWITCH_SESSIONS -> {
                 line(4f,8f,20f,8f);line(16f,4f,20f,8f);line(16f,12f,20f,8f)
                 line(20f,16f,4f,16f);line(8f,12f,4f,16f);line(8f,20f,4f,16f)
+            }
+            ChromeIcon.LAST_WORKSPACE -> {
+                line(4f,7f,17f,7f);line(13f,3.5f,17f,7f);line(13f,10.5f,17f,7f)
+                line(20f,3f,20f,11f)
+                line(20f,17f,7f,17f);line(11f,13.5f,7f,17f);line(11f,20.5f,7f,17f)
+                line(4f,13f,4f,21f)
             }
             ChromeIcon.LINK -> {
                 drawLine(color,Offset(8f*u,16f*u),Offset(16f*u,8f*u),width,StrokeCap.Round)
@@ -547,15 +553,18 @@ private val workingPhase by lazy {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun TerminalTabs(windows: List<WindowItem>,selectedId: String,enabled: Boolean,
-    onSelect: (String)->Unit,panePrograms: (WindowItem)->List<ProgramIdentity>,selectedPane: (WindowItem)->Int,paneTitle: (WindowItem,Int)->String={_,_->""},paneWorking: (WindowItem)->Boolean={false},onClose: (WindowItem)->Unit={},onMove: (String,String?)->Boolean={_,_->false},reorderKey: String="",animateWorking: Boolean=true,contentReady: Boolean=true,paneProgress: (WindowItem)->TerminalProgress?={null},tabAttention: (WindowItem)->Int={0},onNewTab: (() -> Unit)?=null,actions: @Composable ()->Unit) {
-    val newTab=if(currentTabWidth().first!=TabWidthClass.NARROW) onNewTab else null
+    onSelect: (String)->Unit,panePrograms: (WindowItem)->List<ProgramIdentity>,selectedPane: (WindowItem)->Int,paneTitle: (WindowItem,Int)->String={_,_->""},paneWorking: (WindowItem)->Boolean={false},onClose: (WindowItem)->Unit={},onMove: (String,String?)->Boolean={_,_->false},reorderKey: String="",animateWorking: Boolean=true,contentReady: Boolean=true,paneProgress: (WindowItem)->TerminalProgress?={null},tabAttention: (WindowItem)->Int={0},onNewTab: (() -> Unit)?=null,onSwitchWorkspace: (()->Unit)?=null,actions: @Composable ()->Unit) {
+    val widthClass=currentTabWidth().first
+    val newTab=if(widthClass!=TabWidthClass.NARROW) onNewTab else null
+    val lastWorkspace=onSwitchWorkspace.takeIf {widthClass==TabWidthClass.WIDE}
     val markerHeight=3.dp
     val markerBottom=5.dp
     val markerSpace=markerHeight+markerBottom
-    val newTabButton: @Composable ()->Unit = {
-        newTab?.let {onClick->
-            Box(Modifier.fillMaxHeight().padding(bottom=markerHeight),contentAlignment=Alignment.Center) {
-                ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=onClick)
+    val leadingButtons: @Composable ()->Unit = {
+        if(newTab!=null || lastWorkspace!=null) {
+            Row(Modifier.fillMaxHeight().padding(bottom=markerHeight),verticalAlignment=Alignment.CenterVertically) {
+                newTab?.let {ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=it)}
+                lastWorkspace?.let {ChromeButton(ChromeIcon.LAST_WORKSPACE,"Switch to previous tab or session",enabled=enabled,onClick=it)}
             }
         }
     }
@@ -570,7 +579,7 @@ private val workingPhase by lazy {
     if(!contentReady && !revealed) {
         // Reserve the dock's normal bounds so first-load metadata cannot resize the terminal.
         Row(strip,verticalAlignment=Alignment.CenterVertically) {
-            newTabButton()
+            leadingButtons()
             Spacer(Modifier.weight(1f).fillMaxHeight())
             actions()
         }
@@ -587,6 +596,10 @@ private val workingPhase by lazy {
     val edge=with(LocalDensity.current) {36.dp.toPx()}
     val speed=with(LocalDensity.current) {420.dp.toPx()}
     val index=windows.indexOfFirst {it.id==selectedId}
+    val markerWarp=rememberTabMarkerWarp(selectedId,reorderKey,vertical=false)
+    val selectedProgress=windows.getOrNull(index)?.let(paneProgress)
+    val selectedColor=terminalProgressColor(selectedProgress)
+    val direction=LocalLayoutDirection.current
     val measurer=rememberTextMeasurer()
     val textDensity=LocalDensity.current
     val labels=windows.mapIndexed {i,w->
@@ -621,7 +634,7 @@ private val workingPhase by lazy {
         }
     }
     Row(strip,verticalAlignment=Alignment.CenterVertically) {
-        newTabButton()
+        leadingButtons()
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val density=LocalDensity.current.density
             val widths=remember(maxWidth,contentWidths,index,density) {tabWidths(maxWidth.value,contentWidths,index,density)}
@@ -629,6 +642,7 @@ private val workingPhase by lazy {
                 if(index>=0 && drag.id==null) list.animateScrollToItem(index)
             }
             LazyRow(Modifier.fillMaxSize().clipToBounds().semantics {contentDescription="Tabs"}
+                .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent))
                 .pointerInput(enabled,reorderKey,ids,sign) {
                     if(enabled) detectTabDrag(
                         start={point->
@@ -674,21 +688,20 @@ private val workingPhase by lazy {
                     val program=programs.getOrNull(pane) ?: ProgramIdentity.Loading
                     val title=program.tabTitle(w.label,w.blocks.getOrNull(pane)?.label.orEmpty(),i+1,paneTitle(w,pane))
                     val iconInset=(36.dp-programStackPaintedWidth(programs.size))/2
+                    // A label makes the slot's invisible leading padding asymmetric.
+                    val markerLeading=5.dp+if(showTitle) iconInset else 0.dp
+                    DisposableEffect(markerWarp,w.id) {onDispose {markerWarp.forget(w.id)}}
                     Box(Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null,placementSpec=if(drag.id==w.id) null else androidx.compose.animation.core.spring())
                         .zIndex(if(drag.id==w.id) 1f else 0f)
                         .graphicsLayer {translationX=drag.translation(w.id,list)*sign}) {
                     Column(Modifier.height(45.dp).width(width)
+                        .then(markerWarp.item(w.id,textDensity,direction,markerLeading))
                         .drawWithContent {
                             drawContent()
-                            if(active) {
-                                val end=5.dp.toPx()
-                                // A label makes the slot's invisible leading padding asymmetric.
-                                val start=end+if(showTitle) iconInset.toPx() else 0f
-                                val bar=Size((size.width-start-end).coerceAtLeast(0f),markerHeight.toPx())
-                                val origin=Offset(if(layoutDirection==LayoutDirection.Ltr) start else end,
-                                    size.height-bar.height-markerBottom.toPx())
+                            if(active && markerWarp.stationary(selectedId)) {
+                                val bounds=tabMarkerBounds(size,layoutDirection,vertical=false,leading=markerLeading)
                                 val brightness=if(breathe) workingBarBrightness(workPhase.value) else 1f
-                                drawTabMarker(indicatorColor,origin,bar,progress?.percent,brightness)
+                                drawTabMarker(indicatorColor,bounds.topLeft,bounds.size,progress?.percent,brightness)
                             }
                         }
                         .clipToBounds()

@@ -47,7 +47,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
@@ -205,7 +204,7 @@ private const val sidebarTransitionMillis=180
     windowWidthDp: Int=0,sessions: TabRailSessions?=null,headerOverlap: ()->Int={0},
     swipeBackdrop: PaneSwipeBackdrop?=null,hazeState: HazeState?=null,drawerWidth: Dp?=null,
     drawerHeader: (@Composable ()->Unit)?=null,wideWidth: Int?=null,onWideWidth: ((Int)->Unit)?=null,
-    actions: @Composable ()->Unit) = CompositionLocalProvider(LocalDensity provides sidebarDensity(windowWidthDp)) {
+    onSwitchWorkspace: (()->Unit)?=null,actions: @Composable ()->Unit) = CompositionLocalProvider(LocalDensity provides sidebarDensity(windowWidthDp)) {
     val titles=style==TabRailStyle.TITLES
     val wideSessions=sessions.takeIf {titles && TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE}
     val portrait=currentPaneOrientation()==PaneOrientation.PORTRAIT
@@ -243,13 +242,19 @@ private const val sidebarTransitionMillis=180
     var menuId by remember(reorderKey) {mutableStateOf<String?>(null)}
     val ids=windows.map {it.id}
     val index=ids.indexOf(selectedId)
-    val newTabItems=if(tabsAtTop || onNewTab==null) 0 else 1
-    val newTabClearance=if(newTabItems==0) 0 else with(androidx.compose.ui.platform.LocalDensity.current) {
+    val markerWarp=rememberTabMarkerWarp(selectedId,reorderKey,vertical=true)
+    val density=LocalDensity.current
+    val direction=LocalLayoutDirection.current
+    val selectedProgress=windows.getOrNull(index)?.let(paneProgress)
+    val selectedColor=terminalProgressColor(selectedProgress)
+    val leadingNewTab=onNewTab.takeUnless {tabsAtTop}
+    val leadingItems=if(leadingNewTab==null) 0 else 1
+    val leadingClearance=if(leadingNewTab==null) 0 else with(density) {
         36.dp.roundToPx()+tabSpacing.roundToPx()
     }
     LaunchedEffect(ids) {menuId=null}
-    LaunchedEffect(selectedId,reorderKey,index,newTabItems,newTabClearance,showSessions) {
-        if(index>=0 && !showSessions) list.animateScrollToItem(index+newTabItems,scrollOffset=-newTabClearance)
+    LaunchedEffect(selectedId,reorderKey,index,leadingItems,leadingClearance,showSessions) {
+        if(index>=0 && !showSessions) list.animateScrollToItem(index+leadingItems,scrollOffset=-leadingClearance)
     }
     val pageSwitcher: @Composable ()->Unit={
         val edge=if(portrait) Alignment.Bottom else Alignment.Top
@@ -302,15 +307,15 @@ private const val sidebarTransitionMillis=180
                 showSessions=false
                 wideSessions.onSelect(key)
             }
-        } else LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics {contentDescription="Tabs"},state=list,
+        } else LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics {contentDescription="Tabs"}
+            .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent)),state=list,
             contentPadding=PaddingValues(vertical=2.dp),
             verticalArrangement=tabArrangement) {
-            // Lay out the button with the tabs so their placement can animate as the rail resizes.
-            if(!tabsAtTop && onNewTab!=null) stickyHeader(key=0) {
+            // Lay out the add button with the tabs so their placement can animate together.
+            if(leadingNewTab!=null) stickyHeader(key=0) {
                 val placement=if(tabsFollowSwitcher) Modifier else Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
-                Box(Modifier.fillMaxWidth().then(placement).background(scheme.surface),
-                    contentAlignment=Alignment.Center) {
-                    ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=onNewTab)
+                Box(Modifier.fillMaxWidth().then(placement).background(scheme.surface),contentAlignment=Alignment.Center) {
+                    ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=leadingNewTab)
                 }
             }
             itemsIndexed(windows,key={_,w->w.id}) {i,w->
@@ -332,18 +337,17 @@ private const val sidebarTransitionMillis=180
                 val breathe=active && animateWorking && if(progress!=null) progress.busy && progress.percent==null else busy
                 val workPhase=rememberWorkingPhase(breathe)
                 val placement=if(tabsFollowSwitcher) Modifier else Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
+                DisposableEffect(markerWarp,w.id) {onDispose {markerWarp.forget(w.id)}}
                 Box(placement) {
                     Row(Modifier.fillMaxWidth().height(if(titles) 44.dp else 48.dp)
                         .background(if(active) scheme.surfaceVariant else Color.Transparent)
+                        .then(markerWarp.item(w.id,density,direction))
                         .drawWithContent {
                             drawContent()
-                            if(active) {
-                                val bar=Size(3.dp.toPx(),22.dp.toPx())
-                                val inset=5.dp.toPx()
-                                val x=if(layoutDirection==LayoutDirection.Ltr) inset else size.width-inset-bar.width
-                                val origin=Offset(x,(size.height-bar.height)/2)
+                            if(active && markerWarp.stationary(selectedId)) {
+                                val bounds=tabMarkerBounds(size,layoutDirection,vertical=true)
                                 val brightness=if(breathe) workingBarBrightness(workPhase.value) else 1f
-                                drawTabMarker(indicator,origin,bar,progress?.percent,brightness,vertical=true)
+                                drawTabMarker(indicator,bounds.topLeft,bounds.size,progress?.percent,brightness,vertical=true)
                             }
                         }
                         .semantics(mergeDescendants=true) {contentDescription="Tab $title, ${program.label}"+(progress?.let {", ${it.description}"} ?: if(busy) ", working" else "")}
@@ -388,6 +392,7 @@ private const val sidebarTransitionMillis=180
             }
         }
         if(portrait) pageSwitcher()
+        onSwitchWorkspace?.let {ChromeButton(ChromeIcon.LAST_WORKSPACE,"Switch to previous tab or session",enabled=enabled,onClick=it)}
         HorizontalDivider(Modifier.padding(horizontal=9.dp,vertical=4.dp),thickness=.5.dp,color=divider)
         val towardTerminal=if(atLeftEdge) -90f else 90f
         val toggleWidth=36.dp

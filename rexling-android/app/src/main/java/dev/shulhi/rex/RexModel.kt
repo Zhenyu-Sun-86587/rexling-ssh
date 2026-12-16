@@ -336,6 +336,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     internal var paneCatalogSources by mutableStateOf<List<PaneCatalogSource>>(emptyList())
         private set
     private var paneCatalogVisible=false
+    internal val recentWorkspace=RecentWorkspace()
     internal var lastSessionKey by mutableStateOf(preferences.getString("last_global_session","").orEmpty())
         private set
     var closingSessionKey by mutableStateOf("")

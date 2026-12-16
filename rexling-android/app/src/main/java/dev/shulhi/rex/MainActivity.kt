@@ -193,6 +193,25 @@ private enum class WorkspaceDrawer {
     val window=remember(serverWindow,restoringPreview) {serverWindow?.previewFloatingRestore(restoringPreview)}
     val activeWindowId=window?.id.orEmpty()
     val ready=state.connected && !navigation.pending && !state.creating
+    val currentWorkspace=WorkspaceVisit(model.activeServerId,displayedSession,activeWindowId)
+    SideEffect {
+        if(ready && displayedSession.isNotBlank() && window?.blocks?.any {it.id==state.selectedBlock}==true)
+            model.recentWorkspace.visit(currentWorkspace)
+    }
+    val confirmedSessionKey=sessionKey(model.activeServerId,state.selectedSession)
+    val previousWorkspace=model.recentWorkspace.previous?.takeIf {previous->
+        if(previous.sessionKey==confirmedSessionKey)
+            state.windows.any {it.id==previous.tab && it.visiblePanes().isNotEmpty()}
+        else model.sessionTargets.any {it.key==previous.sessionKey}
+    }
+    val switchWorkspace: (()->Unit)?=previousWorkspace?.let {previous->
+        {
+            if(ready) {
+                if(previous.sessionKey==currentSessionKey) client.selectWindow(previous.tab)
+                else model.selectSessionTarget(previous.sessionKey)
+            }
+        }
+    }
     var dismissedUndo by remember(client) {mutableLongStateOf(0)}
     val keyTarget=client.keyTarget()
     val terminalHaze=remember {HazeState()}
@@ -409,6 +428,11 @@ private enum class WorkspaceDrawer {
         activeFloating?.let {minimizeFloating(it.id)}
     }
     val liveBlock=state.selectedBlock.ifBlank {if(state.phase=="preview") "preview" else ""}
+    val incomingTabFrameReady={
+        chosen in client.paneFrames || (ready && chosen==liveBlock && display.value.hasScreen)
+    }
+    val tabFade=rememberTerminalTabFade(currentSessionKey,activeWindowId,incomingTabFrameReady)
+    val terminalFadeModifier=Modifier.terminalTabFade(Color(palette.background),tabFade,incomingTabFrameReady)
     fun forwardLink(link: ForwardLink) {
         if(!ready || chosen!=liveBlock || displayedSession.isBlank()) {
             PortForwards.linkNotice=ForwardLinkNotice("offline","Port forwarding",
@@ -487,7 +511,7 @@ private enum class WorkspaceDrawer {
         safety.only(WindowInsetsSides.Horizontal).union(immersiveTop)
     } else safety.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)
     val headerStatusInsets=workspaceInsets.only(WindowInsetsSides.Top)
-        .takeIf {keyboardHeader && tabWidth.first!=TabWidthClass.WIDE && !model.immersiveStatusBar}
+        .takeIf {keyboardHeader && (tabWidth.first!=TabWidthClass.WIDE || !multiplePanes) && !model.immersiveStatusBar}
     val contentInsets=if(headerStatusInsets!=null) workspaceInsets.only(WindowInsetsSides.Horizontal) else workspaceInsets
     val tabActions: @Composable (Boolean,Boolean)->Unit={vertical,sidebar->
         TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
@@ -516,6 +540,7 @@ private enum class WorkspaceDrawer {
                 } else model.changeTabLayout(tabWidth.first,tabLayout.copy(style=style))
             },extendUnderNav=extendUnderNav && drawerWidth==null,
             onNewTab={sidebarOpen=false;client.createTab()},windowWidthDp=tabWidth.second,
+            onSwitchWorkspace=switchWorkspace?.let {switch->{if(ready) {sidebarOpen=false;switch()}}},
             sessions=TabRailSessions(model.sessionTargets,currentSessionKey,model::selectSessionTarget),
             headerOverlap=currentHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
             drawerWidth=drawerWidth,drawerHeader={
@@ -625,11 +650,11 @@ private enum class WorkspaceDrawer {
                             floatingPanes=floatingOverlay,allowFloat=allowFloatingOverlay && tiles.size>1,
                             onMinimizeFloating=::minimizeFloating,onDockFloating={dockFloatingPane=it},
                             onClosePane={id->blocks.firstOrNull {it.id==id}?.let {closeTarget=closePaneTarget(it)}},
-                            floatingMotion=floatingMotion,
+                            floatingMotion=floatingMotion,tabOutlineOpacity={tabFade.value},
                         )
                         else LiveTerminal(client,carouselBlocks,chosen,liveBlock,state.programs,controlled,fontSize,
                             client::type,client::scroll,client::wheel,client::takeControl,client::scrollToBottom,client::resize,::openPane,{pushDrawer(WorkspaceDrawer.PANES)},onView,
-                            Modifier.fillMaxSize(),floatingDock=floating.isNotEmpty(),paneLayout=window?.layout.orEmpty(),titles=state.titles,directories=state.directories,
+                            Modifier.fillMaxSize().then(terminalFadeModifier),floatingDock=floating.isNotEmpty(),paneLayout=window?.layout.orEmpty(),titles=state.titles,directories=state.directories,
                             hazeState=terminalHaze,captureBackdrop=captureTerminal,onImage=imageCommit,onPaste=::pasteClipboard,imeEnterSubmits=model.enterSubmits,
                             keyboardChrome={if(model.toolbarWithKeyboardOnly) toolbarHeight[0] else 0},
                             headerHeightSaved=currentHeaderSavings,headerOverlap=currentHeaderOverlap,
@@ -686,6 +711,7 @@ private enum class WorkspaceDrawer {
                             tabLayout.side,extendUnderNav,changingSession,!workspaceBackdrop,activityBadges.tabs,
                             controlled,ready,keyboardVisible,keyTarget,toolbarHeight,
                             onCloseTab={closeTarget=closeTabTarget(it)},onPaste=::pasteClipboard,onKeyboard=::toggleKeyboard,
+                            onSwitchWorkspace=switchWorkspace,
                             actions={tabActions(false,false)})
                     }
                 }
@@ -876,7 +902,8 @@ private enum class WorkspaceDrawer {
     model: RexModel,client: RexConnection,state: AppState,windows: List<WindowItem>,activeWindowId: String,session: String,
     sideTabs: Boolean,extendUnderNav: Boolean,changingSession: Boolean,animateWorking: Boolean,tabAttention: Map<String,Int>,
     controlled: Boolean,ready: Boolean,keyboardVisible: Boolean,keyTarget: String,toolbarHeight: IntArray,
-    onCloseTab: (WindowItem)->Unit,onPaste: ()->Boolean,onKeyboard: ()->Unit,actions: @Composable ()->Unit,
+    onCloseTab: (WindowItem)->Unit,onPaste: ()->Boolean,onKeyboard: ()->Unit,
+    onSwitchWorkspace: (()->Unit)?,actions: @Composable ()->Unit,
 ) {
     val navigation=WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     val toolbarCoversNavigation=!model.toolbarWithKeyboardOnly && !extendUnderNav
@@ -898,7 +925,7 @@ private enum class WorkspaceDrawer {
             },contentReady=client.hasScreen && !state.creating && !changingSession && windows.isNotEmpty() && windows.all {window->
                 val block=window.blocks.getOrNull(client.tabPaneIndex(window))
                 block!=null && state.programs[block.id]?.pending==false
-            },onNewTab=client::createTab,actions=actions)
+            },onNewTab=client::createTab,onSwitchWorkspace=onSwitchWorkspace,actions=actions)
         Box(Modifier.fillMaxWidth().then(if(model.toolbarWithKeyboardOnly)
             Modifier.keyboardRevealed(WindowInsets.ime,WindowInsets.navigationBars) {toolbarHeight[0]=it} else Modifier)) {
             KeyboardToolbarTheme(model.toolbarSystemColors,coverNavigation=toolbarCoversNavigation) {

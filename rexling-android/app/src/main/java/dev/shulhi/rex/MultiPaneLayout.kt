@@ -3,6 +3,8 @@ package dev.shulhi.rex
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -53,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.app.MultiWindowModeChangedInfo
 import androidx.core.util.Consumer
+import kotlin.math.ceil
 
 internal enum class PaneOrientation(val title: String,val preferenceKey: String) {
     PORTRAIT("Portrait","multi_pane_unfolded_portrait"),
@@ -118,6 +122,7 @@ internal fun MultiPaneLayout(
         client.dropPane(session,window,source,target,position,placements.map {it.id})
     },
     floatingMotion: FloatingPaneMotion?=null,
+    tabOutlineOpacity: ()->Float={1f},
 ) {
     val palette=LocalTerminalPalette.current
     val scheme=MaterialTheme.colorScheme
@@ -242,6 +247,7 @@ internal fun MultiPaneLayout(
             val active=!retiring && pane.id==focused
             val dropPosition=move?.drop?.takeIf {it.target==pane.id}?.position
             val moveSource=move?.source==pane.id
+            val focusOutline=animateFloatAsState(if(active) 1f else 0f,tween(110),label="Pane focus outline")
             val trim=inset*2
             Box(Modifier.offset(x+inset,y+inset).size((width-inset*2).coerceAtLeast(0.dp),(height-trim).coerceAtLeast(0.dp))
                 .then(if(floating && !retiring) Modifier.floatingPaneViewport(pane.id,floatingMotion,shape) else Modifier)
@@ -252,6 +258,15 @@ internal fun MultiPaneLayout(
                 .clip(shape).background(Color(palette.background))
                 .drawWithContent {
                     drawContent()
+                    val border=ceil(1.5.dp.toPx())
+                    if(size.width>border && size.height>border) {
+                        val opacity=if(!showFocusOutline) 0f else if(moveSource) 1f
+                            else focusOutline.value*tabOutlineOpacity()
+                        val half=border/2
+                        drawRoundRect(lerp(scheme.outline.copy(alpha=.25f),scheme.primary,opacity),
+                            topLeft=Offset(half,half),size=Size(size.width-border,size.height-border),
+                            cornerRadius=CornerRadius((10.dp.toPx()-half).coerceAtLeast(0f)),style=Stroke(border))
+                    }
                     if(dropPosition!=null) {
                         val preview=dropPosition.preview(size)
                         val edge=1.5.dp.toPx()
@@ -264,11 +279,7 @@ internal fun MultiPaneLayout(
                         }
                     }
                 }
-                // Keep the border and padding fixed while moving so the PTY grid stays the same.
-                .border(1.5.dp,when {
-                    showFocusOutline && (moveSource || active) -> scheme.primary
-                    else -> scheme.outline.copy(alpha=.25f)
-                },shape)
+                // Keep the padding fixed while the outline animates so the PTY grid stays the same.
                 .padding(1.5.dp)) {
                 val live=active && pane.id==liveBlock
                 val paneFrame by remember(client,pane.id) {
