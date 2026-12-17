@@ -96,18 +96,18 @@ class NetworkUiTest {
         var dark by mutableStateOf(false)
         var editor by mutableStateOf(false)
         compose.setContent {RexTheme(dark,ThemeCatalog.defaults[if(dark) 0 else 1]) {
-            EmptyServerContent {editor=true}
+            EmptyServerContent(onAdd={editor=true},onScan={})
             if(editor) ServerEditor(null,{editor=false}) {_,_,_->null}
         }}
-        compose.onNodeWithText("Add server").performClick()
+        compose.onNodeWithText("Add Remote Host").performClick()
         compose.onNodeWithText("Connection network").assertDoesNotExist()
         compose.onNodeWithText("Name").performTextInput("Shipyard")
-        compose.onNodeWithText("Server URL").performTextInput("https://shipyard")
+        compose.onNodeWithText("Host address").performTextInput("https://shipyard")
         compose.onNodeWithText("Phone network / VPN").performScrollTo().performClick()
         compose.onNodeWithText("Built-in Tailscale").performClick()
         compose.onNodeWithText("Set up / sign in").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Control server (optional)").assertIsDisplayed()
-        compose.onNodeWithText("Save & connect").assertDoesNotExist()
+        compose.onNodeWithText("Connect").assertDoesNotExist()
         for(isDark in listOf(false,true)) {
             compose.runOnIdle {dark=isDark}
             val sheet=compose.onNodeWithTag("Frosted overlay").captureToImage().toPixelMap()
@@ -144,11 +144,11 @@ class NetworkUiTest {
     }
     @Test fun emptyServerStateOpensAddServerInsteadOfQuickTailscaleSetup() {
         var added=0
-        compose.setContent {MaterialTheme {EmptyServerContent {added++}}}
+        compose.setContent {MaterialTheme {EmptyServerContent(onAdd={added++},onScan={})}}
         compose.onNodeWithText("Welcome to Rexling").assertIsDisplayed()
         compose.onNodeWithText("Rex server URL").assertDoesNotExist()
         compose.onNodeWithText("Connect over Tailscale").assertDoesNotExist()
-        compose.onNodeWithText("Add server").performClick()
+        compose.onNodeWithText("Add Remote Host").performClick()
         compose.runOnIdle {assertEquals(1,added)}
     }
     @Test fun connectedDevicesAndRoutesShareTheTailnetStatusCard() {

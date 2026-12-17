@@ -27,7 +27,7 @@ class ServerUrlCheckTest {
         val message="Verify the SSH fingerprint when connecting"
         ui.waitUntil(8_000) {ui.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()}
         ui.onNodeWithText(message).assertIsDisplayed()
-        ui.onNodeWithText("Can’t reach server",substring=true).assertDoesNotExist()
+        ui.onNodeWithText("Can’t reach host",substring=true).assertDoesNotExist()
         ui.onNodeWithText("Reachable",substring=true).assertDoesNotExist()
     }
 
@@ -38,11 +38,11 @@ class ServerUrlCheckTest {
         var requests=0
         var saves=0
         ui.setContent {MaterialTheme {ServerEditor(profile,{},requestLocalNetwork={_,denied->requests++;denied()}) {_,_,_->saves++;null}}}
-        val message="Local network access is needed to check this server"
+        val message="Local network access is needed to check this host"
         ui.waitUntil(8_000) {ui.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()}
         ui.onNodeWithText("Allow local network access").assertIsDisplayed()
         ui.onNodeWithText("Save",substring=false).performClick()
-        val denied="Allow local network access to connect to this server."
+        val denied="Allow local network access to connect to this host."
         ui.waitUntil(8_000) {ui.onAllNodesWithText(denied).fetchSemanticsNodes().isNotEmpty()}
         ui.runOnIdle {assertEquals(1,requests);assertEquals(0,saves)}
     }
@@ -67,7 +67,7 @@ class ServerUrlCheckTest {
             ui.setContent {MaterialTheme {ServerEditor(null,{}) {_,_,_->saves++;null}}}
             ui.onNodeWithText("HTTPS address or ssh://user@host").assertIsDisplayed()
             val url="http://127.0.0.1:${rex.port}"
-            ui.onNodeWithText("Server URL").performTextInput(url)
+            ui.onNodeWithText("Host address").performTextInput(url)
             ui.waitUntil(8_000) {requestedVersion.get()!=null}
             ui.onNodeWithText("Checking…").assertIsDisplayed()
             val (ws,id)=requestedVersion.get()
@@ -77,8 +77,8 @@ class ServerUrlCheckTest {
             ui.onNodeWithText(reachable).assertIsDisplayed()
             ui.onNodeWithText(url).performTextReplacement("http://127.0.0.1:1")
             ui.onNodeWithText(reachable).assertDoesNotExist()
-            ui.waitUntil(8_000) {ui.onAllNodesWithText("Can’t reach server",substring=true).fetchSemanticsNodes().isNotEmpty()}
-            ui.onNodeWithText("Can’t reach server",substring=true).assertIsDisplayed()
+            ui.waitUntil(8_000) {ui.onAllNodesWithText("Can’t reach host",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            ui.onNodeWithText("Can’t reach host",substring=true).assertIsDisplayed()
             ui.runOnIdle {assertEquals(0,saves)}
             hello.get()?.close(1000,null)
         }

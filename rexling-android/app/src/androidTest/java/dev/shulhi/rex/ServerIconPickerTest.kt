@@ -54,13 +54,13 @@ class ServerIconPickerTest {
         ui.onNodeWithText("Reachable · Rex 0.1.0-preview.25").assertIsDisplayed()
         ui.onNodeWithText(server.endpoint).performTextReplacement("https://other.example")
         ui.onNodeWithText("Reachable · Rex 0.1.0-preview.25").assertDoesNotExist()
-        ui.onNodeWithText("Remove server").performScrollTo().performClick()
-        ui.onNodeWithText("Remove server?").assertIsDisplayed()
+        ui.onNodeWithText("Remove host").performScrollTo().performClick()
+        ui.onNodeWithText("Remove host?").assertIsDisplayed()
         ui.runOnIdle {assertEquals(0,removes)}
         ui.onNodeWithText("Cancel").performClick()
-        ui.onNodeWithText("Remove server").performScrollTo().performClick()
+        ui.onNodeWithText("Remove host").performScrollTo().performClick()
         ui.onNodeWithText("Remove").performClick()
         ui.runOnIdle {assertEquals(1,removes)}
-        ui.onNodeWithText("Edit server").assertDoesNotExist()
+        ui.onNodeWithText("Edit Remote Host").assertDoesNotExist()
     }
 }

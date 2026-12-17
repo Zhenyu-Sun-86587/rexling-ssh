@@ -19,7 +19,7 @@ internal enum class ServerNetworkRoute(val key: String,val label: String) {
 
 data class ServerProfile(val id: String,val label: String,val endpoint: String,val icon: ServerIcon=ServerIcon.GLOBE) {
     companion object {
-        val Empty=ServerProfile("__empty__","No server","")
+        val Empty=ServerProfile("__empty__","No remote host","")
         fun create(label: String,endpoint: String,id: String=UUID.randomUUID().toString(),icon: ServerIcon=ServerIcon.GLOBE): ServerProfile {
             val normalized=normalizeEndpoint(endpoint)
             val name=label.trim().ifEmpty {URI(normalized).host.substringBefore('.')}
@@ -38,6 +38,14 @@ data class ServerProfile(val id: String,val label: String,val endpoint: String,v
             return URI(scheme,if(scheme=="ssh") uri.userInfo else null,uri.host.lowercase(Locale.ROOT),port,if(scheme=="ssh") uri.path.takeUnless {it=="/"} else null,null,null).toASCIIString()
         }
     }
+}
+
+internal fun scannedServerAddress(payload: String): String? {
+    val text=payload.trim()
+    if(text.length>2048) return null
+    val scheme=text.substringBefore(':')
+    if(!scheme.equals("https",ignoreCase=true) && !scheme.equals("http",ignoreCase=true)) return null
+    return runCatching {ServerProfile.normalizeEndpoint(text)}.getOrNull()
 }
 
 object SavedServers {

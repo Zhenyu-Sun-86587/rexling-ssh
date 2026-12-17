@@ -2,9 +2,17 @@
 
 The default uses your phone’s network, including an existing Tailscale VPN. Existing saved HTTPS servers keep working.
 
+## Scan a Rex server QR code
+
+On the server, run `rex server tailscale pair` to show its Tailscale address as a QR code. In Rexling, tap **Pair via QR Code** on the welcome screen or in **Remote Hosts → Add Remote Host**. Rexling tries to connect as soon as it reads the address.
+
+For a tailnet address, Rexling uses its built-in Tailscale node when it is already signed in. Otherwise it uses the phone’s network or VPN. To configure built-in Tailscale before connecting or to retry with another network, use the form under **or**.
+
+Rexling scans address QR codes. Rex’s one-time `rex://pair` links require a separate pairing transport.
+
 ## SSH
 
-In Servers, add `ssh://user@host`, optionally with a port (`ssh://user@host:2222`). The host needs Rex installed and an SSH server that permits Unix socket forwarding. Rexling discovers and starts that user’s Rex server. Linux and macOS hosts are supported; Windows named-pipe hosts are not yet supported over SSH.
+In Remote Hosts, add `ssh://user@host`, optionally with a port (`ssh://user@host:2222`). The host needs Rex installed and an SSH server that permits Unix socket forwarding. Rexling discovers and starts that user’s Rex server. Linux and macOS hosts are supported; Windows named-pipe hosts are not yet supported over SSH.
 
 Import an OpenSSH or PEM private key in the server editor. Encrypted keys prompt for a passphrase during import. The imported key is stored encrypted using Android Keystore; its passphrase is not retained. This authenticates the SSH connection and does not provide SSH agent forwarding. Password authentication is not supported.
 

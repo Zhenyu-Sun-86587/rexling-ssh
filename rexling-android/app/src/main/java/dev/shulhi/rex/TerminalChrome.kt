@@ -88,7 +88,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRON, CHEVRONS_DOWN, SESSIONS, SWITCH_SESSIONS, LAST_WORKSPACE, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
+internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRON, CHEVRONS_DOWN, SESSIONS, SWITCH_SESSIONS, LAST_WORKSPACE, SCAN_QR, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
 
 @Composable internal fun ChromeSymbol(icon: ChromeIcon, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     Canvas(modifier.size(19.dp)) {
@@ -134,6 +134,14 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
                 line(20f,3f,20f,11f)
                 line(20f,17f,7f,17f);line(11f,13.5f,7f,17f);line(11f,20.5f,7f,17f)
                 line(4f,13f,4f,21f)
+            }
+            ChromeIcon.SCAN_QR -> {
+                line(3f,8f,3f,3f);line(3f,3f,8f,3f)
+                line(16f,3f,21f,3f);line(21f,3f,21f,8f)
+                line(21f,16f,21f,21f);line(21f,21f,16f,21f)
+                line(8f,21f,3f,21f);line(3f,21f,3f,16f)
+                box(7f,7f,3f,3f);box(14f,7f,3f,3f);box(7f,14f,3f,3f)
+                line(14f,14f,14f,17f);line(17f,17f,17f,17f+.1f)
             }
             ChromeIcon.LINK -> {
                 drawLine(color,Offset(8f*u,16f*u),Offset(16f*u,8f*u),width,StrokeCap.Round)

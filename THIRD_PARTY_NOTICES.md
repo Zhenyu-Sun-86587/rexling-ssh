@@ -14,6 +14,7 @@ replace licenses or grant trademark rights for the following upstream material.
 | Expanded program catalog and SVG compiler additions | Adapted from [lemon-supply-chain/rexling](https://github.com/lemon-supply-chain/rexling) at `ed05beb791122a005695ecbd5fbd51d9c12f2dfe`; Apache 2.0 project code, with upstream icon provenance/checksums retained in the catalog metadata |
 | Rex theme color projection | Original provenance and source hash retained in `rexling-android/app/src/main/assets/themes/SOURCE.json`; Apache 2.0 is not asserted over upstream Rex material |
 | OkHttp / Okio test fixtures (not shipped in the release app) | Apache 2.0; pinned OkHttp 4.12.0 and its resolved Okio dependency in the Gradle manifests and Maven metadata |
+| QR scanning | Apache 2.0; JourneyApps ZXing Android Embedded 4.3.0 and ZXing; https://github.com/journeyapps/zxing-android-embedded |
 | Haze backdrop blur | Apache 2.0; Chris Banes and contributors, pinned to 1.5.4; https://github.com/chrisbanes/haze |
 | PNG decoder (`png` Rust crate) | MIT OR Apache 2.0; pinned in `rexling-core/Cargo.lock`; retained `assets/licenses/PNG_LICENSE-MIT.txt` and `PNG_LICENSE-APACHE.txt` |
 | Embedded Tailscale and SSH transport | Tailscale 1.104.1 (BSD-3-Clause), Go SSH crypto and transitive dependencies; pinned in `rexling-network/go.mod` and `go.sum`, full retained licenses in Android `assets/licenses/NETWORK_LICENSES.txt` |

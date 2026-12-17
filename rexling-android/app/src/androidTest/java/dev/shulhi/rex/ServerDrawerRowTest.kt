@@ -25,17 +25,17 @@ class ServerDrawerRowTest {
                     onDisconnect={calls+="disconnect"},onRemove={calls+="remove"})
             }
         }
-        val row=ui.onNodeWithContentDescription("Server Shipyard")
+        val row=ui.onNodeWithContentDescription("Host Shipyard")
         for(action in listOf("Disconnect","Remove")) {
             row.swipeForSwitcherActions()
-            ui.onNodeWithContentDescription("$action server").performTouchInput {click()}
-            ui.onNodeWithText("$action server?").assertIsDisplayed()
+            ui.onNodeWithContentDescription("$action host").performTouchInput {click()}
+            ui.onNodeWithText("$action host?").assertIsDisplayed()
             ui.onNodeWithText("Cancel").performClick()
             ui.runOnIdle {
                 assertEquals(if(action=="Disconnect") emptyList<String>() else listOf("disconnect"),calls)
             }
             row.swipeForSwitcherActions()
-            ui.onNodeWithContentDescription("$action server").performTouchInput {click()}
+            ui.onNodeWithContentDescription("$action host").performTouchInput {click()}
             ui.onNodeWithText(action).performClick()
         }
         ui.runOnIdle {assertEquals(listOf("disconnect","remove"),calls)}
@@ -60,10 +60,10 @@ class ServerDrawerRowTest {
                 }
             }
         }
-        val shipyard=ui.onNodeWithContentDescription("Server Shipyard").assertIsSelected()
-        val buildBox=ui.onNodeWithContentDescription("Server Build box")
-        val edit=ui.onNodeWithContentDescription("Edit server")
-        val disconnect=ui.onNodeWithContentDescription("Disconnect server")
+        val shipyard=ui.onNodeWithContentDescription("Host Shipyard").assertIsSelected()
+        val buildBox=ui.onNodeWithContentDescription("Host Build box")
+        val edit=ui.onNodeWithContentDescription("Edit Remote Host")
+        val disconnect=ui.onNodeWithContentDescription("Disconnect host")
         edit.assertDoesNotExist()
         shipyard.swipeForSwitcherActions()
         disconnect.assertIsDisplayed()

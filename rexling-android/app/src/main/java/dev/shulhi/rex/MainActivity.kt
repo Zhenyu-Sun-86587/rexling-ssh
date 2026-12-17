@@ -167,7 +167,7 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
 
 private enum class WorkspaceDrawer {
     ACTIONS, PREFERENCES, APPEARANCE, FONT, ALERTS, ABOUT, NETWORK, SSH_KEYS,
-    NEOVIM, KEYBOARD, CONTROL, FORWARDS, SERVERS, ADD_SERVER, SESSIONS, TABS, PANES, NEW_SESSION
+    NEOVIM, KEYBOARD, CONTROL, FORWARDS, SERVERS, ADD_SERVER, SCAN_SERVER, SESSIONS, TABS, PANES, NEW_SESSION
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -581,7 +581,7 @@ private enum class WorkspaceDrawer {
                 Column(Modifier.fillMaxSize()) {
                     if(model.servers.isEmpty() || (!connectionRequested && state.phase=="disconnected" && !client.hasScreen)) {
                         Surface(Modifier.padding(12.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface) {
-                            if(model.servers.isEmpty()) EmptyServerContent(onAdd={pushDrawer(WorkspaceDrawer.ADD_SERVER)}) else Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            if(model.servers.isEmpty()) EmptyServerContent(onAdd={pushDrawer(WorkspaceDrawer.ADD_SERVER)},onScan={pushDrawer(WorkspaceDrawer.SCAN_SERVER)}) else Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Text(stringResource(R.string.app_name),fontWeight=FontWeight.Bold,fontSize=20.sp)
                                 Text(stringResource(R.string.app_subtitle),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("Connect over Tailscale",fontWeight=FontWeight.SemiBold)
@@ -591,7 +591,7 @@ private enum class WorkspaceDrawer {
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     Button(onClick={connectionError=model.connect(endpoint) {requestLocalNetwork({}, {})}},
                                         enabled=endpoint.isNotBlank()){Text("Connect")}
-                                    TextButton(onClick={pushDrawer(WorkspaceDrawer.SERVERS)}) {Text("Servers")}
+                                    TextButton(onClick={pushDrawer(WorkspaceDrawer.SERVERS)}) {Text("Remote Hosts")}
                                     TextButton(onClick={model.previewServer(model.activeServerId)}){Text("Try preview")}
                                 }
                             }
@@ -797,7 +797,7 @@ private enum class WorkspaceDrawer {
                     actions=listOf(
                         TerminalDrawerAction("New session",ChromeIcon.ADD,enabled=ready,opensDrawer=true) {pushDrawer(WorkspaceDrawer.NEW_SESSION)},
                         TerminalDrawerAction("Port forwarding",ChromeIcon.PORT_FORWARD,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)},
-                        TerminalDrawerAction("Servers · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)},
+                        TerminalDrawerAction("Remote Hosts · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)},
                         TerminalDrawerAction("Refresh sessions",ChromeIcon.REFRESH,enabled=state.connected) {client.refresh()},
                     ),
                     showProgramResume=showProgramResume,
@@ -844,7 +844,8 @@ private enum class WorkspaceDrawer {
                 withUploadNetwork({PortForwards.start(context,target.profile,target.session,host,port,local)})
             }
             if(drawer==WorkspaceDrawer.SERVERS) ServersSheet(model,requestLocalNetwork,hazeState=workspaceHaze){popDrawer()}
-            if(drawer==WorkspaceDrawer.ADD_SERVER) ServerEditor(null,onClose=::popDrawer,requestLocalNetwork=requestLocalNetwork,
+            if(drawer==WorkspaceDrawer.ADD_SERVER || drawer==WorkspaceDrawer.SCAN_SERVER)
+                ServerEditor(null,onClose=::popDrawer,requestLocalNetwork=requestLocalNetwork,scanOnOpen=drawer==WorkspaceDrawer.SCAN_SERVER,
                 onSave={label,url,icon->model.saveServer(null,label,url,icon)})
             // One drawer for sessions, tabs and panes; each entry point opens it on its own page.
             if(drawer in setOf(WorkspaceDrawer.SESSIONS,WorkspaceDrawer.TABS,WorkspaceDrawer.PANES)) {

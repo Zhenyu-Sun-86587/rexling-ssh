@@ -1,5 +1,7 @@
 package dev.shulhi.rex
 
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -14,10 +16,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -30,33 +35,52 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.net.URI
 
-@Composable internal fun EmptyServerContent(onAdd: ()->Unit) {
+@Composable internal fun EmptyServerContent(onAdd: ()->Unit,onScan: ()->Unit) {
+    val canScan=hasQrCamera()
     Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Text("Welcome to Rexling",style=SettingsType.title)
-        Text("Add a Rex server to get started. Choose your phone’s network or built-in Tailscale during setup.",style=SettingsType.body,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick=onAdd) {ChromeSymbol(ChromeIcon.ADD,Modifier.size(18.dp),color=LocalContentColor.current);Spacer(Modifier.width(6.dp));Text("Add server")}
+        Text(if(canScan) "Scan the QR code from Rex’s Tailscale settings, or enter a remote host address."
+            else "Enter your Rex host address to get started.",style=SettingsType.body,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(canScan) {
+            Button(onClick=onScan,modifier=Modifier.align(Alignment.CenterHorizontally)) {ScanServerLabel()}
+            TextButton(onClick=onAdd) {Text("Add Remote Host")}
+        } else Button(onClick=onAdd) {Text("Add Remote Host")}
     }
+}
+
+@Composable private fun hasQrCamera(): Boolean {
+    val context=LocalContext.current
+    return remember(context) {context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)}
+}
+
+@Composable private fun ScanServerLabel() {
+    ChromeSymbol(ChromeIcon.SCAN_QR,Modifier.size(18.dp),color=LocalContentColor.current)
+    Spacer(Modifier.width(8.dp))
+    Text("Pair via QR Code")
 }
 
 @Composable internal fun ServersSheet(model: RexModel,requestLocalNetwork: LocalNetworkRequest,
     hazeState: dev.chrisbanes.haze.HazeState?=null,onDismiss: ()->Unit) {
-    var editing by remember {mutableStateOf<ServerProfile?>(null)}
-    var editor by remember {mutableStateOf(false)}
+    var editingId by rememberSaveable {mutableStateOf<String?>(null)}
+    var editor by rememberSaveable {mutableStateOf(false)}
     var revealedServer by remember {mutableStateOf<String?>(null)}
     val scroll=rememberLazyListState()
     val subtitle="${model.connectedCount} of ${model.servers.size} connected"+
         if(model.servers.size>1) " · switching keeps others open" else ""
     val activity=model.activitySources.associateBy {it.server.id}
-    if(!editor) SettingsDrawer("Servers","Close servers",onDismiss,hazeState,subtitle=subtitle,headerActions={
-        ChromeButton(ChromeIcon.ADD,"Add server") {revealedServer=null;editing=null;editor=true}
+    if(!editor) SettingsDrawer("Remote Hosts","Close remote hosts",onDismiss,hazeState,subtitle=subtitle,headerActions={
+        ChromeButton(ChromeIcon.ADD,"Add Remote Host") {revealedServer=null;editingId=null;editor=true}
     }) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp),state=scroll,
             contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             if(model.servers.isEmpty()) item {
-                Text("Add a Rex server to get started.",Modifier.padding(vertical=12.dp),style=SettingsType.paneDetail,
+                Text("Add a remote host to get started.",Modifier.padding(vertical=12.dp),style=SettingsType.paneDetail,
                     color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(model.servers,key={it.id}) {server->
@@ -70,7 +94,7 @@ import kotlinx.coroutines.launch
                         if(open) revealedServer=server.id else if(revealedServer==server.id) revealedServer=null
                     },
                     onSelect={onDismiss();model.connectServer(server.id,onPermissionRequired={requestLocalNetwork({}, {})})},
-                    onEdit={editing=server;editor=true},
+                    onEdit={editingId=server.id;editor=true},
                     onDisconnect={model.disconnectServer(server.id)},
                     onRemove={model.forgetServer(server.id)},
                 )
@@ -78,7 +102,7 @@ import kotlinx.coroutines.launch
         }
     }
     if(editor) {
-        val server=editing
+        val server=model.servers.firstOrNull {it.id==editingId}
         ServerEditor(server,onClose={editor=false},status=model.serverStatuses[server?.id] ?: ServerStatus(),
             onRemove=server?.let {profile->{model.forgetServer(profile.id)}},requestLocalNetwork=requestLocalNetwork,
             onSave={label,endpoint,icon->model.saveServer(server?.id,label,endpoint,icon)})
@@ -92,11 +116,11 @@ import kotlinx.coroutines.launch
 ) {
     var confirmation by remember(server.id) {mutableStateOf<ServerConfirmation?>(null)}
     val actions=buildList {
-        add(SwitcherRowAction("Edit server",ChromeIcon.EDIT,run=onEdit))
-        if(status.maintained) add(SwitcherRowAction("Disconnect server",ChromeIcon.UNPLUG) {
+        add(SwitcherRowAction("Edit Remote Host",ChromeIcon.EDIT,run=onEdit))
+        if(status.maintained) add(SwitcherRowAction("Disconnect host",ChromeIcon.UNPLUG) {
             confirmation=ServerConfirmation.DISCONNECT
         })
-        add(SwitcherRowAction("Remove server",ChromeIcon.CLOSE,destructive=true) {
+        add(SwitcherRowAction("Remove host",ChromeIcon.CLOSE,destructive=true) {
             confirmation=ServerConfirmation.REMOVE
         })
     }
@@ -128,7 +152,7 @@ import kotlinx.coroutines.launch
             .background(rowBackground)
             .selectable(selected,role=Role.RadioButton,onClick={if(revealed) onReveal(false) else onSelect()})
             .semantics {
-                contentDescription="Server ${server.label}"
+                contentDescription="Host ${server.label}"
                 stateDescription=accessibilityStatus
                 customActions=actions.map {action->
                     CustomAccessibilityAction(action.label) {onReveal(false);action.run();true}
@@ -180,18 +204,18 @@ import kotlinx.coroutines.launch
 @Composable internal fun ServerEditor(
     server: ServerProfile?,onClose: ()->Unit,status: ServerStatus=ServerStatus(),
     onRemove: (() -> Unit)?=null,requestLocalNetwork: LocalNetworkRequest={_,denied->denied()},
-    onSave: (String,String,ServerIcon)->String?,
+    scanOnOpen: Boolean=false,onSave: (String,String,ServerIcon)->String?,
 ) {
     val networkStatus by NetworkSettings.status.collectAsState()
     val tailnetConnected=networkStatus.optJSONObject("tailscale")?.optString("BackendState")=="Running"
     val savedRoute=remember(server?.endpoint) {NetworkSettings.route(server?.endpoint.orEmpty())}
     val savedKey=remember(server?.endpoint) {NetworkSettings.selectedKey(server?.endpoint.orEmpty())}
-    var name by remember(server?.id) {mutableStateOf(server?.label.orEmpty())}
-    var endpoint by remember(server?.id) {mutableStateOf(server?.endpoint.orEmpty())}
-    var icon by remember(server?.id) {mutableStateOf(server?.icon ?: ServerIcon.GLOBE)}
+    var name by rememberSaveable(server?.id) {mutableStateOf(server?.label.orEmpty())}
+    var endpoint by rememberSaveable(server?.id) {mutableStateOf(server?.endpoint.orEmpty())}
+    var icon by rememberSaveable(server?.id) {mutableStateOf(server?.icon ?: ServerIcon.GLOBE)}
     var error by remember {mutableStateOf<String?>(null)}
-    var route by remember(server?.id) {mutableStateOf(savedRoute)}
-    var selectedKey by remember(server?.id) {mutableStateOf(savedKey)}
+    var route by rememberSaveable(server?.id) {mutableStateOf(savedRoute)}
+    var selectedKey by rememberSaveable(server?.id) {mutableStateOf(savedKey)}
     var routesOpen by remember {mutableStateOf(false)}
     var networkOpen by remember {mutableStateOf(false)}
     var confirmRemove by remember {mutableStateOf(false)}
@@ -200,6 +224,7 @@ import kotlinx.coroutines.launch
     val scope=rememberCoroutineScope()
     val scroll=rememberScrollState()
     val colors=MaterialTheme.colorScheme
+    val successTint=hostSuccessTint()
     val shape=RoundedCornerShape(10.dp)
     val normalized=remember(endpoint) {runCatching {ServerProfile.normalizeEndpoint(endpoint)}.getOrNull()}
     val ssh=normalized?.startsWith("ssh://")==true
@@ -229,13 +254,14 @@ import kotlinx.coroutines.launch
         val profile=runCatching {ServerProfile.create(name,endpoint,icon=icon)}.getOrElse {error=it.message;return}
         val requestedRoute=route
         val requestedKey=selectedKey
+        val usesSsh=profile.endpoint.startsWith("ssh://")
         busy=true
         error=null
         scope.launch {
             if(checkPermission && NetworkSettings.requiresLocalNetworkPermission(profile.endpoint,requestedRoute)) {
                 requestLocalNetwork(
                     {busy=false;save(checkPermission=false)},
-                    {busy=false;error="Allow local network access to connect to this server."})
+                    {busy=false;error="Allow local network access to connect to this host."})
                 return@launch
             }
             val previousRoute=NetworkSettings.route(profile.endpoint)
@@ -243,21 +269,51 @@ import kotlinx.coroutines.launch
             var committed=false
             try {
                 error=NetworkSettings.saveRoute(profile.endpoint,requestedRoute) ?:
-                    (if(ssh) NetworkSettings.assignKey(profile.endpoint,requestedKey) else null) ?:
+                    (if(usesSsh) NetworkSettings.assignKey(profile.endpoint,requestedKey) else null) ?:
                     onSave(profile.label,profile.endpoint,profile.icon)
                 committed=error==null
             } catch(cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch(failure: Exception) {
-                error=failure.message ?: "Could not save server"
+                error=failure.message ?: "Could not save remote host"
             } finally {
                 if(!committed) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     if(previousRoute!=requestedRoute) NetworkSettings.saveRoute(profile.endpoint,previousRoute)
-                    if(ssh && previousKey!=requestedKey) NetworkSettings.assignKey(profile.endpoint,previousKey)
+                    if(usesSsh && previousKey!=requestedKey) NetworkSettings.assignKey(profile.endpoint,previousKey)
                 }
                 busy=false
             }
             if(committed) onClose()
+        }
+    }
+
+    val canScan=server==null && hasQrCamera()
+    val focus=LocalFocusManager.current
+    val scanner=rememberLauncherForActivityResult(ScanContract()) {result->
+        val payload=result.contents ?: return@rememberLauncherForActivityResult
+        val address=scannedServerAddress(payload)
+        if(address==null) {
+            error="Use the address QR code from Rex’s Tailscale settings."
+        } else {
+            val host=URI(address).host
+            if(name.isBlank()) name=host.substringBefore('.').take(64)
+            endpoint=address
+            route=if(tailnetConnected && host.endsWith(".ts.net")) ServerNetworkRoute.BUILTIN
+                else NetworkSettings.route(address)
+            save()
+        }
+    }
+    fun scan() {
+        focus.clearFocus()
+        error=null
+        scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt("Scan the Rex Tailscale QR code").setBeepEnabled(false).setOrientationLocked(false))
+    }
+    var openedScanner by rememberSaveable {mutableStateOf(false)}
+    LaunchedEffect(scanOnOpen,canScan) {
+        if(scanOnOpen && canScan && !openedScanner) {
+            openedScanner=true
+            scan()
         }
     }
 
@@ -266,24 +322,30 @@ import kotlinx.coroutines.launch
         return
     }
 
-    SettingsDrawer(if(server==null) "Add server" else "Edit server","Close server editor",onClose,
-        onBack=onClose.takeIf {server!=null},backDescription="Back to servers",surfaceColor=colors.surface,
-        showClose=server==null,dismissEnabled=!busy,headerActions={
-            Button({save()},enabled=endpoint.isNotBlank() && !busy,modifier=Modifier.padding(end=8.dp),
-                contentPadding=PaddingValues(horizontal=16.dp,vertical=6.dp)) {
-                Text(if(busy) "Saving…" else if(server==null) "Save & connect" else "Save",style=SettingsType.row)
-            }
-        }) {
+    SettingsDrawer(if(server==null) "Add Remote Host" else "Edit Remote Host","Close remote host editor",onClose,
+        onBack=onClose.takeIf {server!=null},backDescription="Back to remote hosts",surfaceColor=colors.surface,
+        showClose=server==null,dismissEnabled=!busy) {
         HorizontalDivider(color=colors.outlineVariant.copy(alpha=.55f))
         Column(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp).verticalScroll(scroll)
-            .padding(horizontal=16.dp).padding(top=12.dp,bottom=if(server==null) 28.dp else 12.dp),
+            .padding(horizontal=16.dp).padding(top=12.dp,bottom=12.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if(canScan) {
+                OutlinedButton(onClick={scan()},enabled=!busy,modifier=Modifier.align(Alignment.CenterHorizontally)) {
+                    ScanServerLabel()
+                }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    HorizontalDivider(Modifier.weight(1f))
+                    Text("or",style=SettingsType.detail,color=colors.onSurfaceVariant)
+                    HorizontalDivider(Modifier.weight(1f))
+                }
+            }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
                 ServerIconPicker(icon,compact=true,enabled=!busy) {icon=it}
                 OutlinedTextField(name,{name=it;error=null},Modifier.weight(1f),label={Text("Name")},singleLine=true,
                     enabled=!busy,textStyle=SettingsType.body,shape=shape)
             }
-            OutlinedTextField(endpoint,{endpoint=it;error=null},Modifier.fillMaxWidth(),label={Text("Server URL")},singleLine=true,
+            OutlinedTextField(endpoint,{endpoint=it;error=null},Modifier.fillMaxWidth(),label={Text("Host address")},singleLine=true,
                 enabled=!busy,isError=urlState is ServerUrlCheck.Error || urlState==ServerUrlCheck.SshHostKeyChanged,
                 textStyle=SettingsType.body.copy(fontFamily=MonoUi),shape=shape,
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),
@@ -312,7 +374,12 @@ import kotlinx.coroutines.launch
                     }
                     if(route==ServerNetworkRoute.BUILTIN) TextButton(onClick={networkOpen=true},enabled=!busy,
                         modifier=Modifier.padding(start=6.dp)) {
-                        Text(if(tailnetConnected) "Connected" else "Set up / sign in",style=SettingsType.detail)
+                        if(tailnetConnected) {
+                            val tint=if(busy) LocalContentColor.current else successTint
+                            HostSuccessCheck(tint)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Connected",style=SettingsType.detail,color=tint)
+                        } else Text("Set up / sign in",style=SettingsType.detail)
                     }
                 }
                 if(ssh) SshKeyEditor(selectedKey,enabled=!busy) {selectedKey=it}
@@ -323,9 +390,15 @@ import kotlinx.coroutines.launch
                 TextButton(onClick={confirmRemove=true},enabled=!busy,colors=ButtonDefaults.textButtonColors(contentColor=colors.error)) {
                     ChromeSymbol(ChromeIcon.DELETE,Modifier.size(18.dp),LocalContentColor.current)
                     Spacer(Modifier.width(8.dp))
-                    Text("Remove server",style=SettingsType.row)
+                    Text("Remove host",style=SettingsType.row)
                 }
             }
+        }
+        Button(onClick={save()},enabled=normalized!=null && !busy,
+            modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp,bottom=20.dp)) {
+            Text(if(server==null) {
+                if(busy) "Connecting…" else "Connect"
+            } else if(busy) "Saving…" else "Save",style=SettingsType.row)
         }
     }
     if(confirmRemove && onRemove!=null && server!=null) {
@@ -334,9 +407,18 @@ import kotlinx.coroutines.launch
     }
 }
 
+@Composable private fun hostSuccessTint() =
+    if(LocalTerminalPalette.current.dark) Color(0xff73cd87) else Color(0xff217638)
+
+@Composable private fun HostSuccessCheck(tint: Color) {
+    Box(Modifier.size(16.dp).border(1.dp,tint,CircleShape),contentAlignment=Alignment.Center) {
+        ChromeSymbol(ChromeIcon.CHECK,Modifier.size(10.dp),tint)
+    }
+}
+
 @Composable private fun ServerUrlStatus(status: ServerUrlCheck) {
     val colors=MaterialTheme.colorScheme
-    val green=if(LocalTerminalPalette.current.dark) Color(0xff73cd87) else Color(0xff217638)
+    val green=hostSuccessTint()
     when(status) {
         ServerUrlCheck.Editing -> Text("HTTPS address or ssh://user@host",style=SettingsType.detail)
         else -> Row(Modifier.padding(top=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -346,9 +428,7 @@ import kotlinx.coroutines.launch
                     Text("Checking…",style=SettingsType.detail,color=colors.onSurfaceVariant)
                 }
                 is ServerUrlCheck.Reachable -> {
-                    Box(Modifier.size(16.dp).border(1.dp,green,CircleShape),contentAlignment=Alignment.Center) {
-                        ChromeSymbol(ChromeIcon.CHECK,Modifier.size(10.dp),green)
-                    }
+                    HostSuccessCheck(green)
                     Text(buildAnnotatedString {
                         withStyle(SpanStyle(color=green)) {append("Reachable")}
                         if(status.version.isNotBlank()) withStyle(SpanStyle(color=colors.onSurfaceVariant)) {
@@ -359,12 +439,12 @@ import kotlinx.coroutines.launch
                 ServerUrlCheck.VerifySshHost -> Text("Verify the SSH fingerprint when connecting",style=SettingsType.detail)
                 ServerUrlCheck.SshHostKeyChanged -> Text("SSH host key changed · Review the fingerprint when connecting",
                     style=SettingsType.detail,color=colors.error)
-                ServerUrlCheck.LocalNetworkPermission -> Text("Local network access is needed to check this server",style=SettingsType.detail)
+                ServerUrlCheck.LocalNetworkPermission -> Text("Local network access is needed to check this host",style=SettingsType.detail)
                 is ServerUrlCheck.Error -> {
                     Box(Modifier.size(14.dp).border(1.dp,colors.error,CircleShape),contentAlignment=Alignment.Center) {
                         Text("!",style=SettingsType.paneDetail,color=colors.error)
                     }
-                    Text("Can’t reach server · ${status.reason}",style=SettingsType.detail,color=colors.error)
+                    Text("Can’t reach host · ${status.reason}",style=SettingsType.detail,color=colors.error)
                 }
                 ServerUrlCheck.Editing -> Unit
             }
@@ -377,7 +457,7 @@ private enum class ServerConfirmation(val label: String) { DISCONNECT("Disconnec
 @Composable private fun ServerConfirmationDialog(
     server: ServerProfile,action: ServerConfirmation,onCancel: ()->Unit,onConfirm: ()->Unit,
 ) {
-    AlertDialog(onDismissRequest=onCancel,title={Text("${action.label} server?")},
+    AlertDialog(onDismissRequest=onCancel,title={Text("${action.label} host?")},
         text={Text(when(action) {
             ServerConfirmation.DISCONNECT -> "Disconnect from “${server.label}” on this phone?"
             ServerConfirmation.REMOVE -> "Remove “${server.label}” from this phone?"

@@ -564,7 +564,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     }
     fun saveServer(id: String?,label: String,endpoint: String,icon: ServerIcon?=null,onPermissionRequired: ()->Unit={}): String? = runCatching {
         val profile=ServerProfile.create(label,endpoint,id ?: java.util.UUID.randomUUID().toString(),icon ?: servers.firstOrNull {it.id==id}?.icon ?: ServerIcon.GLOBE)
-        require(servers.none {it.id!=profile.id && it.endpoint==profile.endpoint}) {"That server is already saved"}
+        require(servers.none {it.id!=profile.id && it.endpoint==profile.endpoint}) {"That remote host is already saved"}
         val old=servers.firstOrNull {it.id==profile.id}
         if(old!=null && old.endpoint!=profile.endpoint) {
             PortForwards.forgetServer(getApplication(),old.id)
