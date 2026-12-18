@@ -356,22 +356,21 @@ internal fun MultiPaneLayout(
                 )
                 if(retiring) return@Box
                 if(!active) {
-                    if(pane.id in waiting || (paneFrame==null && pane.id!=liveBlock)) Text(
-                        if(paneFrame==null) "Opening terminal…" else "Reconnecting…",
-                        Modifier.align(Alignment.Center).background(scheme.surface).padding(6.dp),
-                        color=scheme.onSurfaceVariant,fontSize=11.sp,
-                    )
-                    else if((paneFrame?.scroll?.below ?: 0)>0) {
+                    if(pane.id in waiting || (paneFrame==null && pane.id!=liveBlock)) {
+                        val label=Modifier.align(Alignment.Center).background(scheme.surface).padding(6.dp)
+                        if(paneFrame==null) OpeningTerminalLabel(scheme.onSurfaceVariant,label,mirrored=true)
+                        else Text("Reconnecting…",label,color=scheme.onSurfaceVariant,fontSize=11.sp)
+                    } else if((paneFrame?.scroll?.below ?: 0)>0) {
                         ScrollToLatestButton(hazeState,Modifier.align(Alignment.BottomEnd).padding(10.dp),
                             onClick={client.scrollMirror(session,window,pane.id,0,bottom=true)})
                     }
                 } else {
                     val display by client.displayLayout.collectAsState()
                     if(live && display.below) {
-                        ScrollToLatestButton(hazeState,Modifier.align(Alignment.BottomEnd).padding(10.dp),onClick=client::scrollToBottom)
+                        ScrollToLatestButton(hazeState,Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                            launchDestination=true,onClick=client::scrollToBottom)
                     } else if(paneFrame==null && (!live || !display.hasScreen)) {
-                        Text("Opening terminal…",Modifier.align(Alignment.Center),
-                            fontFamily=MonoUi,fontSize=12.sp,color=scheme.onSurfaceVariant)
+                        OpeningTerminalLabel(scheme.onSurfaceVariant,Modifier.align(Alignment.Center))
                     }
                 }
                 val isZoomed=pane.id==zoomed

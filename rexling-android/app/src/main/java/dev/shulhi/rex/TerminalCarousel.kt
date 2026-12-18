@@ -223,13 +223,15 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                                     if(center) onView(view)
                                 })
                             else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
-                                Text(if(center) "Opening terminal…" else block.label,fontFamily=MonoUi,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                val color=MaterialTheme.colorScheme.onSurfaceVariant
+                                if(center) OpeningTerminalLabel(color)
+                                else Text(block.label,fontFamily=MonoUi,fontSize=12.sp,color=color)
                             }
                         }
                         if((center || outgoing!=null) && (frame?.scroll?.below ?: 0)>0) {
                             ScrollToLatestButton(haze,Modifier.align(Alignment.BottomEnd)
                                 .padding(end=12.dp,bottom=(if(blocks.size>1) if(hasMinimap) 128.dp else 88.dp else 10.dp)+bottomControlsInset+bottomOverlayInset),
-                                onClick=onBottom)
+                                launchDestination=center && outgoing==null && block.id==liveBlock,onClick=onBottom)
                         }
                     }
                 }

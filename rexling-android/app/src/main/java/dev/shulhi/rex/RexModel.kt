@@ -11,9 +11,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+
+private const val ConnectionFeedbackTimeoutMs = 12_000L
 
 internal val TerminalFontSizes=8f..20f
 internal const val TerminalFontSizeStep=.5f
@@ -359,10 +363,54 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     private var foreground=true
     private var networkJob: Job?=null
     private val networkChecks=mutableMapOf<String,Job>()
+    private val connectionFeedbackTimers=mutableMapOf<String,Job>()
+    private var timedOutConnections by mutableStateOf(emptySet<String>())
+    private var manualRetries by mutableStateOf(emptySet<String>())
+    private var builtInTailnet by mutableStateOf(builtInTailnetState(NetworkSettings.status.value))
     private var localNetworkBlocked by mutableStateOf(emptySet<String>())
     internal fun needsLocalNetwork(id: String)=id in localNetworkBlocked
+    internal fun hostConnectionFeedback(
+        id: String, status: ServerStatus = serverStatuses[id] ?: ServerStatus(),
+    ): ConnectionFeedback? {
+        val phase = when {
+            needsLocalNetwork(id) -> "local_network_permission"
+            id in desired && status.phase in listOf("disconnected", "paused") ->
+                if (connections[id]?.hasScreen == true) "reconnecting" else "connecting"
+            else -> status.phase
+        }
+        val tailnet = builtInTailnet.takeIf { usesBuiltInTailnet(id) }
+        return connectionFeedback(phase, networkAvailable, status.error, id in timedOutConnections, tailnet, id in manualRetries)
+    }
+
+    private fun usesBuiltInTailnet(id: String): Boolean =
+        servers.firstOrNull { it.id == id }?.let { NetworkSettings.route(it.endpoint) == ServerNetworkRoute.BUILTIN } == true
+
+    private fun resetConnectionFeedback(id: String) {
+        connectionFeedbackTimers.remove(id)?.cancel()
+        timedOutConnections -= id
+        manualRetries -= id
+    }
+
+    private fun updateConnectionFeedbackTimer(id: String, phase: String) {
+        if (!foreground || id !in desired || networkAvailable == false || needsLocalNetwork(id) ||
+            phase !in listOf("disconnected", "paused", "connecting", "reconnecting")
+        ) {
+            resetConnectionFeedback(id)
+        } else if (id !in connectionFeedbackTimers && id !in timedOutConnections) {
+            connectionFeedbackTimers[id] = viewModelScope.launch {
+                delay(ConnectionFeedbackTimeoutMs)
+                connectionFeedbackTimers.remove(id)
+                timedOutConnections += id
+                manualRetries -= id
+            }
+        }
+    }
+
     private val networkMonitor=NetworkMonitor(application) {change->viewModelScope.launch {
         val wasOffline=networkAvailable==false;networkAvailable=change.available
+        if(wasOffline || !change.available) desired.forEach {id->
+            updateConnectionFeedbackTimer(id,serverStatuses[id]?.phase ?: "disconnected")
+        }
         if(!change.available || change.retry || wasOffline) {
             networkJob?.cancel();networkJob=viewModelScope.launch {
                 if(change.available) delay(300)
@@ -379,7 +427,22 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     internal val activeConnectionRequested: Boolean get()=activeServerId in desired
     val connectedCount: Int get()=serverStatuses.values.count {it.connected}
 
-    init {viewModelScope.launch {NetworkSettings.revision.drop(1).collect {desired.forEach {retryServer(it)}}};preferences.registerOnSharedPreferenceChangeListener(alertsListener);desired.toList().forEach {id->connectServer(id,select=false)}}
+    init {
+        viewModelScope.launch {
+            NetworkSettings.status.map(::builtInTailnetState).distinctUntilChanged().collect { current ->
+                val ready = current == BuiltInTailnetState.READY && builtInTailnet != current
+                builtInTailnet = current
+                if (ready) desired.filter(::usesBuiltInTailnet).forEach { id ->
+                    val phase = serverStatuses[id]?.phase ?: "disconnected"
+                    resetConnectionFeedback(id)
+                    updateConnectionFeedbackTimer(id, phase)
+                }
+            }
+        }
+        viewModelScope.launch {NetworkSettings.revision.drop(1).collect {desired.forEach {retryServer(it)}}}
+        preferences.registerOnSharedPreferenceChangeListener(alertsListener)
+        desired.toList().forEach {id->connectServer(id,select=false)}
+    }
 
     private fun connection(profile: ServerProfile): RexConnection = connections.getOrPut(profile.id) {
         RexConnection(getApplication(),viewModelScope,profile.endpoint,preferences).also {client->
@@ -389,9 +452,12 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
             if(!foreground) client.pause()
             observers[profile.id]=viewModelScope.launch {
                 client.chromeState.collect {state->
-                    val wasConnected=serverStatuses[profile.id]?.connected==true
+                    val previous=serverStatuses[profile.id]
+                    val wasConnected=previous?.connected==true
                     val next=ServerStatus(state.phase,state.error,state.serverVersion)
-                    if(serverStatuses[profile.id]!=next) serverStatuses=serverStatuses+(profile.id to next)
+                    if(previous!=next) serverStatuses=serverStatuses+(profile.id to next)
+                    if(state.error.isNotBlank() && state.error!=previous?.error) manualRetries -= profile.id
+                    updateConnectionFeedbackTimer(profile.id,state.phase)
 
                     updateSessionTargets()
                     if(paneCatalogVisible) {
@@ -513,6 +579,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     }
 
     private fun startServer(profile: ServerProfile,client: RexConnection,resume: Boolean=false,retry: Boolean=false,
+        manualRetry: Boolean=false,
         onPermissionRequired: ()->Unit={}) {
         if(!foreground) return
         val id=profile.id
@@ -520,11 +587,15 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         networkChecks[id]=viewModelScope.launch {
             if(NetworkSettings.requiresLocalNetworkPermission(profile.endpoint,NetworkSettings.route(profile.endpoint))) {
                 localNetworkBlocked=localNetworkBlocked+id
+                resetConnectionFeedback(id)
                 if(client.state.value.phase in listOf("connected","connecting","reconnecting","paused")) client.pause()
                 onPermissionRequired()
             } else {
                 val wasBlocked=needsLocalNetwork(id)
                 localNetworkBlocked=localNetworkBlocked-id
+                if(retry) resetConnectionFeedback(id)
+                if(manualRetry) manualRetries += id
+                updateConnectionFeedbackTimer(id,if(manualRetry) "reconnecting" else client.state.value.phase)
                 when {
                     client.state.value.phase in listOf("disconnected","error","preview") -> {
                         if(resume || wasBlocked) client.resume()
@@ -537,10 +608,10 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         }
     }
 
-    internal fun retryServer(id: String) {
+    internal fun retryServer(id: String, manual: Boolean = false) {
         if(id !in desired) return
         val profile=servers.firstOrNull {it.id==id} ?: return
-        startServer(profile,connection(profile),retry=true)
+        startServer(profile,connection(profile),retry=true,manualRetry=manual)
     }
 
     internal fun localNetworkPermissionGranted() {
@@ -571,6 +642,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
             images.forget(old.id)
             connections.remove(old.id)?.let {it.releaseControl();it.disconnect();it.close()}
             observers.remove(old.id)?.cancel();serverStatuses=serverStatuses-old.id
+            resetConnectionFeedback(old.id)
         }
         servers=if(old==null) servers+profile else servers.map {if(it.id==profile.id) profile else it}
         persist()
@@ -581,6 +653,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     }.exceptionOrNull()?.message
 
     fun disconnectServer(id: String) {
+        resetConnectionFeedback(id)
         networkChecks.remove(id)?.cancel()
         localNetworkBlocked=localNetworkBlocked-id
         desired=desired-id;persist()
@@ -610,6 +683,8 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     fun changeAppearance(value: Appearance) {appearance=value;preferences.edit {putString("appearance",value.name)}}
     fun pause() {
         foreground=false;updateActivity();networkJob?.cancel();networkChecks.values.forEach {it.cancel()};networkChecks.clear();networkMonitor.stop()
+        connectionFeedbackTimers.keys.toList().forEach(::resetConnectionFeedback)
+        timedOutConnections=emptySet()
         connections.values.forEach {it.pause(backgroundConnectionMinutes)}
     }
     fun resume() {

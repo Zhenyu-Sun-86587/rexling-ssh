@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.Manifest
 import android.os.Build
 import android.provider.Settings
@@ -73,12 +74,87 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
     private val model: RexModel by viewModels()
+    private var launchTerminal: WeakReference<TerminalView>? = null
+    private var launchCursorVisible by mutableStateOf(false)
+    private var launchLoadingPosition: LaunchLoadingPosition? = null
+    private var launchLatestTarget: (() -> LaunchCursor?)? = null
+    private val recordLaunchLatestTarget: (() -> LaunchCursor?) -> Unit = { launchLatestTarget = it }
+    private val recordLaunchLoadingPosition: (LaunchLoadingPosition) -> Unit = { launchLoadingPosition = it }
+    private var stopLaunchReveal: (() -> Unit)? = null
+    private var stopConnectionWarp: (() -> Unit)? = null
+
+    private fun setLaunchTerminal(view: TerminalView?) {
+        if (launchTerminal?.get() !== view) launchTerminal = view?.let { WeakReference(it) }
+    }
+
+    private fun latestLoadingCursor(): LaunchCursor? {
+        val terminal = launchTerminal?.get()
+        return if (terminal?.isAttachedToWindow == true && (terminal.screen?.scroll?.below ?: 0L) > 0L) {
+            launchLatestTarget?.invoke()
+        } else null
+    }
+
+    private fun terminalLoading(): Boolean {
+        val state = model.activeClient.state.value
+        val feedback = model.hostConnectionFeedback(model.activeServerId, ServerStatus(state.phase, state.error))
+        return model.activeConnectionRequested && (feedback == null || feedback.kind.working) && when (state.phase) {
+                "disconnected", "paused", "connecting", "reconnecting" -> true
+                else -> state.connected && (state.sessions.isNotEmpty() || state.selectedBlock.isNotBlank()) &&
+                    launchTerminal?.get()?.let { it.isAttachedToWindow && it.screen != null } != true
+            }
+    }
+
+    private fun setLoadingCursorVisible(visible: Boolean) {
+        launchCursorVisible = visible
+        if (!visible) {
+            launchLatestTarget = null
+            launchLoadingPosition = null
+        }
+    }
+
+    private fun warpConnectionCursor(client: RexConnection) {
+        if (launchCursorVisible || model.activeClient !== client) return
+        val position = launchLoadingPosition?.takeUnless { it.openingTerminal } ?: return
+        fun liveTerminal(): TerminalView? =
+            launchTerminal?.get()?.takeIf { model.activeClient === client && client.hasLiveDisplay(it) }
+        stopConnectionWarp = startConnectionCursorWarp(
+            position,
+            terminalCursor = { liveTerminal()?.launchCursor() },
+            latestCursor = { if (liveTerminal() != null) latestLoadingCursor() else null },
+            terminalPending = {
+                model.activeClient === client && (terminalLoading() ||
+                    client.state.value.connected && client.state.value.selectedBlock.isNotBlank() && liveTerminal() == null)
+            },
+            loadingPosition = { launchLoadingPosition },
+            onVisibleChange = {
+                setLoadingCursorVisible(it)
+                if (!it) stopConnectionWarp = null
+            },
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) installLaunchReveal()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopLaunchReveal = installLaunchReveal(
+            accentColor = {
+                val dark = when (model.appearance) {
+                    Appearance.SYSTEM -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                        Configuration.UI_MODE_NIGHT_YES
+                    Appearance.DARK -> true
+                    Appearance.LIGHT -> false
+                }
+                model.theme(dark).terminal.accent
+            },
+            terminalCursor = { launchTerminal?.get()?.launchCursor() },
+            latestCursor = ::latestLoadingCursor,
+            terminalPending = ::terminalLoading,
+            loadingPosition = { launchLoadingPosition },
+            onVisibleChange = ::setLoadingCursorVisible,
+        )
         consumeAlert(intent)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
@@ -86,8 +162,13 @@ class MainActivity : ComponentActivity() {
             val immersive=model.immersiveStatusBar
             LaunchedEffect(immersive) {window.applyImmersiveStatusBar(immersive)}
             SideEffect {WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=!dark}
-            CompositionLocalProvider(LocalImmersiveStatusBar provides immersive) {
-                WithAppZoom(model.appZoomLevels) {RexTheme(dark,model.theme(dark)) {RexApp(model)}}
+            CompositionLocalProvider(
+                LocalImmersiveStatusBar provides immersive,
+                LocalLaunchCursorVisible provides launchCursorVisible,
+                LocalLaunchLoadingPosition provides recordLaunchLoadingPosition,
+                LocalLaunchLatestTarget provides if (launchCursorVisible) recordLaunchLatestTarget else null,
+            ) {
+                WithAppZoom(model.appZoomLevels) {RexTheme(dark,model.theme(dark)) {RexApp(model,::setLaunchTerminal,::warpConnectionCursor)}}
             }
         }
     }
@@ -98,7 +179,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {super.onNewIntent(intent);consumeAlert(intent)}
     override fun onWindowFocusChanged(hasFocus: Boolean) {super.onWindowFocusChanged(hasFocus);model.windowFocusChanged(hasFocus)}
     override fun onStart(){super.onStart();BackgroundAlerts.foreground.value=true;model.resume()}
-    override fun onStop(){if(!isChangingConfigurations) BackgroundAlerts.foreground.value=false;model.pause();super.onStop()}
+    override fun onStop(){stopLaunchReveal?.invoke();stopConnectionWarp?.invoke();if(!isChangingConfigurations) BackgroundAlerts.foreground.value=false;model.pause();super.onStop()}
 }
 
 internal const val DefaultAppZoom=100
@@ -124,7 +205,7 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun RexApp(model: RexModel) {
+@Composable private fun RexApp(model: RexModel,onLaunchTerminal: (TerminalView?)->Unit,onConnectionReady: (RexConnection)->Unit) {
     val client=model.activeClient
     val context=LocalContext.current
     var pendingPermission by remember {mutableStateOf<Pair<()->Unit,()->Unit>?>(null)}
@@ -155,7 +236,7 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalKeepScreenAwake provides model.keepScreenAwake) {
             Box(Modifier.fillMaxSize().then(if(captureNotice) Modifier.hazeSource(noticeHaze) else Modifier)) {
-                key(model.activeServerId) {RexWorkspace(model,client,requestLocalNetwork)}
+                key(model.activeServerId) {RexWorkspace(model,client,requestLocalNetwork,onLaunchTerminal,onConnectionReady)}
             }
         }
         ForwardLinkUi(Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(end=12.dp,bottom=116.dp),hazeState=noticeHaze)
@@ -171,19 +252,19 @@ private enum class WorkspaceDrawer {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun RexWorkspace(model: RexModel,client: RexConnection,requestLocalNetwork: LocalNetworkRequest) {
+@Composable private fun RexWorkspace(model: RexModel,client: RexConnection,requestLocalNetwork: LocalNetworkRequest,
+    onLaunchTerminal: (TerminalView?)->Unit,onConnectionReady: (RexConnection)->Unit) {
     val state by client.chromeState.collectAsState()
     val connectionRequested=model.activeConnectionRequested
     val localNetworkBlocked=model.needsLocalNetwork(model.activeServerId)
-    val connectionPhase=if(localNetworkBlocked) "local_network_permission" else if(connectionRequested && state.phase in listOf("disconnected","paused")) {
-        if(client.hasScreen) "reconnecting" else "connecting"
-    } else state.phase
+    val connectionNotice=model.hostConnectionFeedback(model.activeServerId,ServerStatus(state.phase,state.error))
+        .takeIf {model.servers.isNotEmpty()}
     val navigation=client.navigationRequest
     val displayedSession=navigation.session ?: state.selectedSession
     val currentSessionKey=sessionKey(model.activeServerId,displayedSession)
     val sessionLabel=state.sessions.firstOrNull {it.id==displayedSession}?.label
     val sessionStrip=SessionCatalog.strip(model.sessionTargets,SessionTarget(model.activeServer,
-        SessionItem(displayedSession,sessionLabel ?: if(state.connected) "No session" else state.phase)))
+        SessionItem(displayedSession,sessionLabel ?: if(state.connected) "No session" else connectionNotice?.kind?.title ?: state.phase)))
     val displayedBlock=navigation.block ?: state.selectedBlock
     val changingSession=navigation.session!=null && navigation.session!=state.selectedSession
     val windows=if(changingSession) emptyList() else client.orderedWindows(state)
@@ -245,10 +326,16 @@ private enum class WorkspaceDrawer {
     fun withUploadNetwork(action: ()->Unit,onDenied: ()->Unit={}) {
         requestLocalNetwork(action) {onDenied();model.images.notice="Allow local network access to connect to Rex."}
     }
-    val showConnectionNotice=model.servers.isNotEmpty() && connectionTitle(connectionPhase,model.networkAvailable)!=null
+    val showConnectionNotice=connectionNotice!=null
+    val connectionCursorShowing=connectionNotice?.kind?.working==true
+    var connectionCursorWasShowing by remember {mutableStateOf(false)}
+    LaunchedEffect(connectionCursorShowing,state.connected) {
+        if(connectionCursorWasShowing && !connectionCursorShowing && state.connected) onConnectionReady(client)
+        connectionCursorWasShowing=connectionCursorShowing
+    }
     fun retryConnection() {
         if(localNetworkBlocked) requestLocalNetwork({},{})
-        else model.retryServer(model.activeServerId)
+        else model.retryServer(model.activeServerId,manual=true)
     }
     val imageCommit: (android.net.Uri,()->Unit)->Boolean={uri,release->
         val target=model.imageTarget()
@@ -430,6 +517,8 @@ private enum class WorkspaceDrawer {
         activeFloating?.let {minimizeFloating(it.id)}
     }
     val liveBlock=state.selectedBlock.ifBlank {if(state.phase=="preview") "preview" else ""}
+    val canRevealCursor=!showConnectionNotice && (ready || state.phase=="preview") && chosen.isNotBlank() && chosen==liveBlock
+    SideEffect {if(!canRevealCursor) onLaunchTerminal(null)}
     val incomingTabFrameReady={
         val cached=chosen in client.paneFrames
         val live=ready && chosen==liveBlock && display.value.hasScreen
@@ -600,7 +689,7 @@ private enum class WorkspaceDrawer {
                     if(blocks.isEmpty() && state.connected && !state.creating && state.sessions.isEmpty()) {
                         EmptySessionContent(model.activeServer.label,ready,{pushDrawer(WorkspaceDrawer.NEW_SESSION)},Modifier.weight(1f).fillMaxWidth())
                     }
-                    if(state.error.isNotBlank() && state.phase !in listOf("connecting","reconnecting")) Text(state.error,Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(10.dp),
+                    if(state.error.isNotBlank() && !showConnectionNotice) Text(state.error,Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(10.dp),
                         color=MaterialTheme.colorScheme.onErrorContainer,fontSize=11.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
                     if(blocks.isNotEmpty()) Row(Modifier.weight(1f).fillMaxWidth()
                         .then(if(swipeBackdrop==null) Modifier else Modifier.clipToBounds())) {
@@ -620,6 +709,7 @@ private enum class WorkspaceDrawer {
                                 })) {
                         val onView: (TerminalView)->Unit={view->
                             terminalView=view
+                            if(canRevealCursor) onLaunchTerminal(view)
                             view.onPaneControlsTap=if(singlePane==null) null else tap@{x,y->
                                 val coordinates=paneCoordinates[0]?.takeIf {it.isAttached} ?: return@tap false
                                 view.getLocationInWindow(viewLocation)
@@ -684,9 +774,9 @@ private enum class WorkspaceDrawer {
                                 onClose={showSinglePaneActions=false;closeTarget=closePaneTarget(singlePane)},
                             )
                         }
-                        if(showConnectionNotice) ConnectionNotice(connectionPhase,model.networkAvailable,::retryConnection,
+                        if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,
                             Modifier.align(Alignment.TopCenter).offset {IntOffset(0,currentHeaderOverlap())}.padding(8.dp),
-                            serverName=model.activeServer.label,hazeState=terminalHaze)
+                            hazeState=terminalHaze)
                         val belowPaneControls=if(showSinglePaneActions) Modifier.offset {IntOffset(0,currentHeaderOverlap()+46.dp.roundToPx())} else Modifier
                         ReadyNotice(state.connectionEpoch,controlled,ready,Modifier.align(Alignment.TopCenter).then(belowPaneControls).padding(8.dp),
                             hazeState=terminalHaze,onVisibleChange={readyBackdrop=it})
@@ -711,8 +801,7 @@ private enum class WorkspaceDrawer {
                         }
                         if(tabLayout.position==TabBarPosition.RIGHT) tabRail(null)
                     } else Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp),contentAlignment=Alignment.Center) {
-                        if(showConnectionNotice) ConnectionNotice(connectionPhase,model.networkAvailable,::retryConnection,
-                            serverName=model.activeServer.label)
+                        if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,host=model.activeServer)
                         else if(state.connected || !connectionRequested) Text(if(state.connected) "Choose a session, or start a new one." else "Your terminals, anywhere.",
                             fontFamily=MonoUi,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -740,7 +829,7 @@ private enum class WorkspaceDrawer {
                     ) {Text(if(close.tab) "Tab closed" else "Pane closed")}
                 }
                 // Loading feedback must not resize the terminal grid during navigation.
-                if(state.creating || navigation.pending)
+                if((state.creating || navigation.pending) && !LocalLaunchCursorVisible.current)
                     LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp))
 
             }
@@ -768,7 +857,7 @@ private enum class WorkspaceDrawer {
                 TerminalActionsDrawer(
                     title=if(chosenBlock==null) "Terminal actions" else paneTitle,
                     subtitle=listOfNotNull(sessionLabel,model.activeServer.label.takeIf {model.servers.isNotEmpty()}).joinToString(" · "),
-                    status=if(state.connected) if(controlled) "In control" else "Viewing terminal" else state.phase,
+                    status=if(state.connected) if(controlled) "In control" else "Viewing terminal" else connectionNotice?.kind?.title ?: state.phase,
                     dimensions=client.screenDimensions,
                     controlled=controlled,
                     ownership=if(canTakeControl) ({

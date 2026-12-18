@@ -9,6 +9,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.text.InputType
 import android.view.ActionMode
 import android.view.Menu
@@ -32,6 +34,7 @@ import kotlin.math.max
 internal enum class TerminalLinkAction { OPEN, FORWARD, COPY_ADDRESS, SHARE }
 
 class TerminalView(context: Context) : View(context) {
+    private val cursorThickness: Float get() = max(1f, resources.displayMetrics.density * 1.5f)
     private var cursorLit=true
     private fun cursorCanBlink(): Boolean = screen?.let {it.cursorBlinking && it.cursorX!=null && it.cursorY!=null && it.scroll.below==0L}==true && interactive && isAttachedToWindow && isShown && hasWindowFocus()
     private val cursorTick=object: Runnable {
@@ -389,7 +392,7 @@ class TerminalView(context: Context) : View(context) {
             val cursorWidth=max(1,cell?.width ?: 1)*cellWidth
             backgroundPaint.color=palette.accent
             if(cursorLit) {
-                val thickness=max(1f,resources.displayMetrics.density*1.5f)
+                val thickness=cursorThickness
                 when(frame.cursorStyle) {
                     0->canvas.drawRect(x,y,x+thickness,y+cellHeight,backgroundPaint)
                     2->canvas.drawRect(x,y+cellHeight-thickness,x+cursorWidth,y+cellHeight,backgroundPaint)
@@ -610,6 +613,34 @@ class TerminalView(context: Context) : View(context) {
         if(remaining!=pixels) draggedKeyboardViewport=true
         if(remaining!=0f) scrollByPixels(remaining)
     }
+    internal fun launchCursor(): LaunchCursor? {
+        if (!interactive || !isAttachedToWindow || !isShown || selection != null) return null
+        val frame = screen ?: return null
+        // A TUI can hide its cursor while still reporting the insertion cell.
+        val column = frame.cursorX ?: frame.cursorAnchorX ?: return null
+        val row = frame.cursorY ?: frame.cursorAnchorY ?: return null
+        if (frame.scroll.below != 0L) return null
+
+        val cell = frame.lines.getOrNull(row)?.firstOrNull { it.x == column && it.width > 0 }
+        val left = insetHorizontal + column * cellWidth
+        val top = insetTop + row * cellHeight - slideFor(frame)
+        val bounds = RectF(left, top, left + max(1, cell?.width ?: 1) * cellWidth, top + cellHeight)
+        when (frame.cursorStyle) {
+            0 -> bounds.right = bounds.left + cursorThickness
+            2 -> bounds.top = bounds.bottom - cursorThickness
+        }
+        val visible = Rect()
+        if (!getLocalVisibleRect(visible) ||
+            !bounds.intersect(insetHorizontal, insetTop, width - insetHorizontal, height - insetBottom) ||
+            !bounds.intersect(visible.left.toFloat(), visible.top.toFloat(), visible.right.toFloat(), visible.bottom.toFloat())
+        ) return null
+
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        bounds.offset(location[0].toFloat(), location[1].toFloat())
+        return LaunchCursor(bounds, palette.accent)
+    }
+
     internal val scrollTranslation: Float get()=screen?.let {slideFor(it)} ?: 0f
     private fun slideFor(frame: TerminalScreen): Float {
         // Image placements outside the viewport are not yet available. Keep their

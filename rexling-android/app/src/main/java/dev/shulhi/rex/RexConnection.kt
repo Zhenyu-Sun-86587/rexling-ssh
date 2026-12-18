@@ -131,6 +131,8 @@ internal class RexConnection(application: Application, private val scope: Corout
     // the Android view. This snapshot is only for mounting/previews.
     fun screenForLayout(layout: TerminalDisplayLayout): TerminalScreen? =
         mutableTerminal.value.takeIf {layout.hasScreen && layout.target==displayedTarget}
+    internal fun hasLiveDisplay(view: TerminalView): Boolean =
+        boundView?.get() === view && boundTarget == displayedTarget && displayedTarget == frameTarget(state.value)
     fun bindTerminalView(block: String,view: TerminalView): Boolean {
         val current=state.value
         val live=current.selectedBlock.ifBlank {if(current.phase=="preview") "preview" else ""}

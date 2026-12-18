@@ -85,6 +85,8 @@ internal fun serverCheckFailure(error: String): String {
         "rex is not running" in message -> "Rex is not running on the SSH host"
         "unable to authenticate" in message -> "SSH authentication failed"
         "connection refused" in message -> "Connection refused"
+        "connection reset" in message -> "The connection was reset"
+        "no route to host" in message || "network is unreachable" in message -> "Host unreachable"
         "timeout" in message || "timed out" in message || "deadline exceeded" in message -> "Timeout"
         "certificate" in message -> "TLS certificate check failed"
         "no such host" in message || "name resolution" in message -> "Host not found"

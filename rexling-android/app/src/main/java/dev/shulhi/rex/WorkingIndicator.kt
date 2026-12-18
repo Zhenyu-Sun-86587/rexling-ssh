@@ -31,6 +31,8 @@ import androidx.compose.ui.util.lerp
 import kotlin.math.PI
 import kotlin.math.cos
 
+internal const val MarkerWarpMs = 230
+
 internal fun workingBarBrightness(phase: Float): Float = (.725-.275*cos(phase*2*PI)).toFloat()
 
 /** Vertical markers fill upward; horizontal markers fill across the tab. */
@@ -85,7 +87,7 @@ internal class TabMarkerWarp(initial: String,private val vertical: Boolean) {
             progress.snapTo(0f)
             from=start
             movingTo=selected
-            progress.animateTo(1f,tween(230,easing=LinearEasing))
+            progress.animateTo(1f,tween(MarkerWarpMs,easing=LinearEasing))
         }
         settled=selected
         from=null
@@ -111,7 +113,7 @@ internal class TabMarkerWarp(initial: String,private val vertical: Boolean) {
         } else {
             val start=if(movingTo==selected) from else null
             val marker=when {
-                start!=null && target!=null -> warpTabMarker(start,target,progress.value,vertical)
+                start!=null && target!=null -> warpMarker(start,target,progress.value,vertical)
                 else -> lastDrawn ?: target
             }
             if(marker!=null) {
@@ -122,7 +124,7 @@ internal class TabMarkerWarp(initial: String,private val vertical: Boolean) {
     }
 }
 
-internal fun warpTabMarker(start: Rect,end: Rect,progress: Float,vertical: Boolean): Rect {
+internal fun warpMarker(start: Rect,end: Rect,progress: Float,vertical: Boolean): Rect {
     val lead=FastOutSlowInEasing.transform((progress/.76f).coerceIn(0f,1f))
     val trail=FastOutSlowInEasing.transform(((progress-.20f)/.80f).coerceIn(0f,1f))
     val movingForward=if(vertical) end.center.y>=start.center.y else end.center.x>=start.center.x

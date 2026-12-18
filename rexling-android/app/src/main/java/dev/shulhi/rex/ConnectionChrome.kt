@@ -1,5 +1,8 @@
 package dev.shulhi.rex
 
+import android.animation.ValueAnimator
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,48 +10,174 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-internal fun connectionTitle(phase: String,network: Boolean?): String? = when {
-    phase=="local_network_permission" -> "Local network access"
-    phase !in listOf("connecting","reconnecting","error") -> null
-    network==false -> "Waiting for network"
-    phase=="connecting" -> "Connecting…"
-    phase=="reconnecting" -> "Reconnecting…"
-    else -> "Connection interrupted"
+internal enum class ConnectionNoticeKind(val title: String) {
+    CONNECTING("Connecting…"),
+    RECONNECTING("Reconnecting…"),
+    FAILED("Connection failed"),
+    TAILSCALE_STARTING("Waiting for Tailscale…"),
+    TAILSCALE_FAILED("Tailscale unavailable"),
+    OFFLINE("Waiting for network"),
+    PERMISSION("Local network access");
+
+    val working get() = this == CONNECTING || this == RECONNECTING || this == TAILSCALE_STARTING
+    val failed get() = this == FAILED || this == TAILSCALE_FAILED
 }
 
-@Composable internal fun ConnectionNotice(phase: String,network: Boolean?,onRetry: ()->Unit,modifier: Modifier=Modifier,
-    serverName: String="",hazeState: dev.chrisbanes.haze.HazeState?=null) {
-    val title=connectionTitle(phase,network) ?: return
-    val permissionRequired=phase=="local_network_permission"
-    val connecting=network!=false && (phase=="connecting" || phase=="reconnecting")
-    val detail=if(permissionRequired) "Allow access to connect to this server."
-        else listOfNotNull(serverName.takeIf {it.isNotBlank()},"Input paused".takeIf {phase=="reconnecting"}).joinToString(" · ")
+internal data class ConnectionFeedback(val kind: ConnectionNoticeKind, val detail: String? = null)
+
+internal fun connectionFeedback(
+    phase: String, network: Boolean?, error: String = "", timedOut: Boolean = false,
+    tailnet: BuiltInTailnetState? = null, retrying: Boolean = false,
+): ConnectionFeedback? {
+    if (phase == "local_network_permission") {
+        return ConnectionFeedback(ConnectionNoticeKind.PERMISSION, "Allow local network access to connect.")
+    }
+    if (phase !in listOf("connecting", "reconnecting", "error")) return null
+    if (network == false) {
+        return ConnectionFeedback(ConnectionNoticeKind.OFFLINE, "Your phone is offline.")
+    }
+    if (retrying) {
+        val kind = if (tailnet != null && tailnet != BuiltInTailnetState.READY) {
+            ConnectionNoticeKind.TAILSCALE_STARTING
+        } else ConnectionNoticeKind.RECONNECTING
+        return ConnectionFeedback(kind)
+    }
+    val tailnetDetail = when (tailnet) {
+        BuiltInTailnetState.STARTING -> if (timedOut) "Built-in Tailscale didn’t become ready." else {
+            return ConnectionFeedback(ConnectionNoticeKind.TAILSCALE_STARTING)
+        }
+        BuiltInTailnetState.CONTROL_UNREACHABLE -> "Tailscale control server unreachable."
+        BuiltInTailnetState.SIGN_IN_REQUIRED -> "Sign in from Network settings."
+        BuiltInTailnetState.STOPPED -> "Built-in Tailscale is off."
+        else -> null
+    }
+    if (tailnetDetail != null) return ConnectionFeedback(ConnectionNoticeKind.TAILSCALE_FAILED, tailnetDetail)
+
+    // A startup error belongs to the old tailnet stage once Tailscale is ready.
+    val hostError = if (tailnet == BuiltInTailnetState.READY &&
+        ("waiting for built-in Tailscale to start" in error || "backend in state NoState" in error)
+    ) "" else error
+    if (phase == "error" || hostError.isNotBlank() || timedOut) {
+        val detail = when {
+            hostError.isNotBlank() -> serverCheckFailure(hostError).takeUnless { it == "Connection failed" }
+                ?: "The host did not complete the connection."
+            timedOut -> "The host took too long to respond."
+            else -> null
+        }
+        return ConnectionFeedback(ConnectionNoticeKind.FAILED, detail)
+    }
+    return ConnectionFeedback(if (phase == "connecting") ConnectionNoticeKind.CONNECTING else ConnectionNoticeKind.RECONNECTING)
+}
+
+@Composable internal fun ConnectionNotice(feedback: ConnectionFeedback,onRetry: ()->Unit,
+    modifier: Modifier=Modifier,hazeState: dev.chrisbanes.haze.HazeState?=null,host: ServerProfile?=null) {
+    val kind=feedback.kind
+    val permissionRequired=kind==ConnectionNoticeKind.PERMISSION
+    val detail=feedback.detail ?: "Input paused".takeIf {kind==ConnectionNoticeKind.RECONNECTING}
     val scheme=MaterialTheme.colorScheme
-    val ink=scheme.onPrimaryContainer
+    val failed=kind.failed
+    val ink=if(failed) scheme.onErrorContainer else scheme.onPrimaryContainer
     TransferNoticeSurface(modifier.semantics {liveRegion=LiveRegionMode.Polite},hazeState,
-        container=scheme.primaryContainer,ink=ink,title=null) {
-        Row(Modifier.padding(start=12.dp,end=4.dp,top=4.dp,bottom=4.dp),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(connecting) CircularProgressIndicator(Modifier.size(16.dp),color=ink,strokeWidth=1.75.dp)
-            else ChromeSymbol(ChromeIcon.SERVER,Modifier.size(16.dp),ink)
-            Column(Modifier.weight(1f,fill=false)) {
-                Text(title,style=UploadPillText)
-                if(detail.isNotEmpty()) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f),
-                    maxLines=2,overflow=TextOverflow.Ellipsis)
+        container=if(failed) scheme.errorContainer else scheme.primaryContainer,ink=ink,title=null) {
+        val width=if(host==null) Modifier.width(IntrinsicSize.Max) else Modifier.width(260.dp)
+        Column(
+            width.padding(horizontal=16.dp,vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(8.dp),
+            horizontalAlignment=if(host==null) Alignment.Start else Alignment.CenterHorizontally,
+        ) {
+            if(host==null) {
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(kind.working) ConnectionLoadingCursor(ink)
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                        Text(kind.title,style=UploadPillText)
+                        if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f))
+                    }
+                }
+            } else {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(kind.working) ConnectionLoadingCursor(ink)
+                    Text(kind.title,style=UploadPillText,textAlign=TextAlign.Center)
+                }
+                if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f),
+                    textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
+                val hostInk=ink.copy(alpha=.68f)
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    ServerGlyph(host.icon,Modifier.size(13.dp),hostInk)
+                    Text(host.label,style=SettingsType.paneDetail,color=hostInk,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
             }
-            TextButton(onClick=onRetry,enabled=permissionRequired || network!=false,
-                colors=ButtonDefaults.textButtonColors(contentColor=ink),
-                contentPadding=PaddingValues(horizontal=8.dp)) {
-                Text(if(permissionRequired) "Allow access" else "Retry",style=SettingsType.section)
+            if(failed || permissionRequired) {
+                OutlinedButton(
+                    onClick=onRetry,modifier=Modifier.fillMaxWidth(),
+                    border=BorderStroke(1.dp,ink.copy(alpha=.55f)),
+                    colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),
+                ) {
+                    Text(if(permissionRequired) "Allow access" else "Retry",style=SettingsType.section)
+                }
             }
         }
+    }
+}
+
+@Composable private fun ConnectionLoadingCursor(ink: Color) {
+    LaunchLoadingSlot(ink) {
+        if (!LocalLaunchCursorVisible.current) {
+            BlinkingLoadingCursor(ink, Modifier.align(Alignment.Center))
+        }
+    }
+}
+
+@Composable private fun BlinkingLoadingCursor(color: Color, modifier: Modifier) {
+    var lit by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        while (true) {
+            delay(LoadingCursorBlinkMs)
+            lit = !lit
+        }
+    }
+    Canvas(modifier.size(width = 8.dp, height = 16.dp)) {
+        if (lit) drawRoundRect(color, cornerRadius = CornerRadius(1.dp.toPx()))
+    }
+}
+
+@Composable private fun LaunchLoadingSlot(
+    color: Color,
+    openingTerminal: Boolean = false,
+    content: @Composable BoxScope.() -> Unit = {},
+) {
+    val reportPosition = LocalLaunchLoadingPosition.current
+    Box(Modifier.size(16.dp).onGloballyPositioned { coordinates ->
+        if (coordinates.isAttached && reportPosition != null) {
+            val center = coordinates.localToScreen(Offset(coordinates.size.width / 2f, coordinates.size.height / 2f))
+            if (center.x.isFinite() && center.y.isFinite()) reportPosition(LaunchLoadingPosition(center, openingTerminal, color.toArgb()))
+        }
+    }, content = content)
+}
+
+@Composable internal fun OpeningTerminalLabel(
+    color: Color, modifier: Modifier = Modifier, mirrored: Boolean = false,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!mirrored && LocalLaunchCursorVisible.current) LaunchLoadingSlot(MaterialTheme.colorScheme.primary, openingTerminal = true)
+        else Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+            BlinkingLoadingCursor(MaterialTheme.colorScheme.primary, Modifier)
+        }
+        Text("Opening terminal…", fontFamily = if (mirrored) null else MonoUi,
+            fontSize = if (mirrored) 11.sp else 12.sp, color = color)
     }
 }
 

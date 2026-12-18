@@ -18,6 +18,33 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal enum class BuiltInTailnetState {
+    STARTING, READY, CONTROL_UNREACHABLE, SIGN_IN_REQUIRED, STOPPED
+}
+
+internal fun builtInTailnetState(backend: String, health: List<String>, hasSignInUrl: Boolean): BuiltInTailnetState = when {
+    backend == "Running" -> BuiltInTailnetState.READY
+    health.any { warning ->
+        val detail = warning.lowercase()
+        ("last login error" in detail || "control server" in detail) &&
+            ("deadline exceeded" in detail || "timed out" in detail || "timeout" in detail ||
+                "connection refused" in detail || "network is unreachable" in detail)
+    } -> BuiltInTailnetState.CONTROL_UNREACHABLE
+    backend == "NeedsMachineAuth" || backend == "NeedsLogin" && hasSignInUrl -> BuiltInTailnetState.SIGN_IN_REQUIRED
+    backend == "Stopped" -> BuiltInTailnetState.STOPPED
+    else -> BuiltInTailnetState.STARTING
+}
+
+internal fun builtInTailnetState(status: JSONObject): BuiltInTailnetState {
+    val tailnet = status.optJSONObject("tailscale")
+    val health = tailnet?.optJSONArray("Health")
+    return builtInTailnetState(
+        tailnet?.optString("BackendState").orEmpty(),
+        List(health?.length() ?: 0) { health?.optString(it).orEmpty() },
+        tailnet?.optString("AuthURL").orEmpty().isNotBlank(),
+    )
+}
+
 class RexApplication: Application() {
     override fun onCreate() {super.onCreate(); PortForwards.initialize(this); NetworkSettings.initialize(this)}
 }

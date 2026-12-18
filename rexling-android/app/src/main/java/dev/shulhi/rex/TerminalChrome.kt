@@ -1,6 +1,7 @@
 package dev.shulhi.rex
 
 import android.os.SystemClock
+import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -41,6 +42,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
@@ -268,9 +271,24 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
     }
 }
 
-@Composable internal fun ScrollToLatestButton(hazeState: HazeState,modifier: Modifier=Modifier,onClick: ()->Unit) {
+@Composable internal fun ScrollToLatestButton(
+    hazeState: HazeState,modifier: Modifier=Modifier,launchDestination: Boolean=false,onClick: ()->Unit,
+) {
     val scheme=MaterialTheme.colorScheme
-    Box(modifier.size(48.dp).clickable(role=Role.Button,onClick=onClick)
+    val reportTarget=LocalLaunchLatestTarget.current.takeIf {launchDestination}
+    val targetModifier=if(reportTarget==null) Modifier else Modifier.onGloballyPositioned {coordinates->
+        reportTarget {
+            if(!coordinates.isAttached) null else {
+                val center=coordinates.localToScreen(Offset(coordinates.size.width/2f,coordinates.size.height/2f))
+                val halfWidth=coordinates.size.width/16f
+                val halfHeight=coordinates.size.height/8f
+                if(!center.x.isFinite() || !center.y.isFinite()) null else
+                    LaunchCursor(RectF(center.x-halfWidth,center.y-halfHeight,center.x+halfWidth,center.y+halfHeight),
+                        scheme.primary.toArgb())
+            }
+        }
+    }
+    Box(modifier.size(48.dp).then(targetModifier).clickable(role=Role.Button,onClick=onClick)
         .semantics {contentDescription="Scroll to latest"},contentAlignment=Alignment.Center) {
         TransferNoticeSurface(Modifier.size(36.dp).shadow(4.dp,CircleShape,clip=false)
             .background(scheme.surface,CircleShape).border(.5.dp,scheme.outlineVariant,CircleShape),

@@ -86,8 +86,9 @@ import java.net.URI
             items(model.servers,key={it.id}) {server->
                 val source=activity[server.id]?.takeIf {it.connected}
                 ServerDrawerRow(
-                    server,if(model.needsLocalNetwork(server.id)) ServerStatus("error","Allow local network access to connect")
-                        else model.serverStatuses[server.id] ?: ServerStatus(),server.id==model.activeServerId,
+                    server,model.serverStatuses[server.id] ?: ServerStatus(),server.id==model.activeServerId,
+                    feedback=model.hostConnectionFeedback(server.id),
+                    onRetry={model.retryServer(server.id,manual=true)},
                     unread=source?.items?.any {it.notifiable && it.key !in source.seen}==true,
                     working=source?.items?.any {it.state==ActivityState.WORKING}==true,
                     revealed=revealedServer==server.id,onReveal={open->
@@ -113,6 +114,7 @@ import java.net.URI
     server: ServerProfile,status: ServerStatus,selected: Boolean,unread: Boolean,working: Boolean,
     revealed: Boolean,onReveal: (Boolean)->Unit,
     onSelect: ()->Unit,onEdit: ()->Unit,onDisconnect: ()->Unit,onRemove: ()->Unit,
+    feedback: ConnectionFeedback?=connectionFeedback(status.phase,null,status.error),onRetry: (() -> Unit)?=null,
 ) {
     var confirmation by remember(server.id) {mutableStateOf<ServerConfirmation?>(null)}
     val actions=buildList {
@@ -125,15 +127,12 @@ import java.net.URI
         })
     }
     val colors=MaterialTheme.colorScheme
-    val connecting=status.phase in listOf("connecting","reconnecting")
-    val failed=status.phase=="error"
+    val connecting=feedback?.kind?.working==true
+    val failed=feedback?.kind?.failed==true || feedback?.kind==ConnectionNoticeKind.PERMISSION
     val inactive=!status.connected && !connecting && !failed
-    val connection=when(status.phase) {
+    val connection=feedback?.kind?.title ?: when(status.phase) {
         "connected" -> "Connected"
-        "connecting" -> "Connecting…"
-        "reconnecting" -> "Reconnecting…"
         "paused" -> "Paused"
-        "error" -> "Connection failed"
         else -> "Disconnected"
     }
     val accessibilityStatus=listOfNotNull(connection,"Viewing".takeIf {selected},"Working".takeIf {working},
@@ -179,8 +178,17 @@ import java.net.URI
                 }
                 Text(server.endpoint,style=SettingsType.paneDetail,fontFamily=MonoUi,color=colors.onSurfaceVariant,
                     maxLines=1,overflow=TextOverflow.Ellipsis)
-                if(failed && status.error.isNotBlank()) {
-                    Text(status.error,style=SettingsType.paneDetail,color=colors.error,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(feedback!=null && feedback.kind.failed && onRetry!=null) {
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(feedback.detail.orEmpty(),Modifier.weight(1f),style=SettingsType.paneDetail,
+                            color=colors.error,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        OutlinedButton(onClick=onRetry,contentPadding=PaddingValues(horizontal=12.dp)) {
+                            Text("Retry",style=SettingsType.paneDetail)
+                        }
+                    }
+                } else feedback?.detail?.let {detail->
+                    Text(detail,style=SettingsType.paneDetail,color=if(failed) colors.error else colors.onSurfaceVariant,
+                        maxLines=2,overflow=TextOverflow.Ellipsis)
                 }
             }
         }
