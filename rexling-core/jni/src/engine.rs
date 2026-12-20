@@ -394,6 +394,7 @@ struct Actor {
     replica: Option<Replica>,
     control_token: Option<String>,
     data_resume: Option<Resume>,
+    last_data_resume_attempt: Option<(u64, tokio::time::Instant)>,
     phase: String,
     identity: String,
     server_version: String,
@@ -476,6 +477,7 @@ impl Actor {
             replica: None,
             control_token: None,
             data_resume: None,
+            last_data_resume_attempt: None,
             phase: "disconnected".into(),
             identity: String::new(),
             server_version: String::new(),
@@ -703,7 +705,7 @@ impl Actor {
                                 self.update_apcs();
                             }
                         }
-                        Err(e)=>self.recover(e),
+                        Err(e)=>self.recover_terminal_stream(e).await,
                     }
                 },
                 event = self.mirror.next(), if self.visible && active && self.control.is_some() => {
@@ -879,6 +881,7 @@ impl Actor {
         self.retry = None;
         self.control_token = None;
         self.data_resume = None;
+        self.last_data_resume_attempt = None;
         if let Some(mut d) = self.data.take() {
             let _ = tokio::time::timeout(Duration::from_secs(2), d.close()).await;
         }
@@ -914,11 +917,39 @@ impl Actor {
         }
         self.controlled = false;
     }
+    async fn recover_terminal_stream(&mut self, error: anyhow::Error) {
+        const FAST_RESUME_TIMEOUT: Duration = Duration::from_millis(1500);
+        const FAST_RESUME_COOLDOWN: Duration = Duration::from_secs(10);
+        let error = error.context("Terminal stream interrupted");
+        if self.phase == "connected" && !self.paused && self.network_online
+            && self.control.is_some() && self.replica.is_some()
+            && let (Some(endpoint), Some(data)) = (self.endpoint.as_ref(), self.data.as_ref())
+            && data.resume_ms > 0
+        {
+            let now = tokio::time::Instant::now();
+            let nonce = data.nonce;
+            if !self.last_data_resume_attempt.is_some_and(|(last_nonce, last)| {
+                last_nonce == nonce && now.duration_since(last) < FAST_RESUME_COOLDOWN
+            }) {
+                self.last_data_resume_attempt = Some((nonce, now));
+                let resume = self.data.take().expect("active terminal stream").disconnect();
+                match tokio::time::timeout(FAST_RESUME_TIMEOUT, resume.clone().connect(endpoint)).await {
+                    Ok(Ok(data)) => {
+                        self.data = Some(data);
+                        return;
+                    }
+                    _ => self.data_resume = Some(resume),
+                }
+            }
+        }
+        self.recover(anyhow::anyhow!("{error:#}"));
+    }
+
     fn recover(&mut self, error: anyhow::Error) {
         let input_pending=!self.input_acks.is_empty();
         self.lose_connections();
         if input_pending {self.notice="Request outcome is uncertain; input was not resent".into();}
-        self.error = error.to_string();
+        self.error = format!("{error:#}");
         if self.endpoint.is_some() && !self.paused {
             self.phase = "reconnecting".into();
             self.retry = self.network_online.then(||tokio::time::Instant::now() + Duration::from_secs(self.backoff));
@@ -4256,6 +4287,61 @@ while True:
         }
         let mut uncertain="Request outcome is uncertain; input was not resent".to_owned();
         clear_ownership_error(&mut uncertain);assert!(!uncertain.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires an explicitly supplied owned Rex server"]
+    fn live_isolated_stream_loss_resumes_without_reconnecting_control() {
+        let server = std::env::var("REX_TEST_SERVER").expect("set REX_TEST_SERVER");
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let endpoint = Endpoint::new(&server, Duration::from_secs(5)).unwrap();
+            let mut writer = Control::connect(endpoint.clone(), None, Trace::default()).await.unwrap();
+            let created = writer.call("session.create", json!({
+                "label":format!("rex-android-stream-test-{}",std::process::id()),
+                "initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell",
+                    "options":{"shell":"none","command":["/bin/sh","-c","printf STREAM_READY; sleep 30"]}}}}]
+            })).await.unwrap();
+            let session = created["session_id"].as_str().unwrap();
+            let block = created["initial_windows"][0]["block_ids"][0].as_str().unwrap();
+            let mut actor = navigation_actor();
+            actor.endpoint = Some(endpoint.clone());
+            actor.selected_session = session.into();
+            actor.selected_block = block.into();
+            let result = std::panic::AssertUnwindSafe(async {
+                actor.connected(Control::connect_workspace(endpoint, None).await.unwrap()).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !actor.replica.as_ref().unwrap().snapshot_complete() {
+                        let bytes = actor.data.as_mut().unwrap().read().await.unwrap();
+                        actor.replica.as_mut().unwrap().feed(&bytes).unwrap();
+                    }
+                }).await.unwrap();
+                actor.take_selected().await.unwrap();
+                let client = actor.control.as_ref().unwrap().client_id().unwrap().to_owned();
+                let epoch = actor.connection_epoch;
+                let data = actor.data.as_ref().unwrap().summary();
+                let replica = actor.replica.as_ref().unwrap() as *const Replica;
+
+                actor.recover_terminal_stream(anyhow::anyhow!("isolated socket loss")).await;
+                assert_eq!(actor.phase, "connected");
+                assert_eq!(actor.connection_epoch, epoch);
+                assert_eq!(actor.control.as_ref().unwrap().client_id(), Some(client.as_str()));
+                assert!(actor.controlled);
+                assert_eq!(actor.data.as_ref().unwrap().summary(), data);
+                assert!(std::ptr::eq(actor.replica.as_ref().unwrap(), replica));
+
+                actor.recover_terminal_stream(anyhow::anyhow!("repeated socket loss")).await;
+                assert_eq!(actor.phase, "reconnecting");
+                assert!(actor.control.is_none());
+                assert!(actor.retry.is_some());
+                assert!(actor.data_resume.is_some());
+            });
+            use futures_util::FutureExt;
+            let result = result.catch_unwind().await;
+            writer.attach(session).await.unwrap();
+            writer.call("session.destroy", json!({"session_id":session})).await.unwrap();
+            result.unwrap();
+        });
     }
 
     #[test] fn route_handoffs_preserve_live_connections_until_io_fails() {
