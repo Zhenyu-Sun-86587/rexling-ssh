@@ -18,6 +18,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 private const val ConnectionFeedbackTimeoutMs = 12_000L
+// The native bridge gives embedded Tailscale 30 seconds before the Rex host dial.
+private const val TailnetStartupFeedbackTimeoutMs = 32_000L
 
 internal val TerminalFontSizes=8f..20f
 internal const val TerminalFontSizeStep=.5f
@@ -406,8 +408,10 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         ) {
             resetConnectionFeedback(id)
         } else if (id !in connectionFeedbackTimers && id !in timedOutConnections) {
+            val timeout = if (usesBuiltInTailnet(id) && builtInTailnet != BuiltInTailnetState.READY)
+                TailnetStartupFeedbackTimeoutMs else ConnectionFeedbackTimeoutMs
             connectionFeedbackTimers[id] = viewModelScope.launch {
-                delay(ConnectionFeedbackTimeoutMs)
+                delay(timeout)
                 connectionFeedbackTimers.remove(id)
                 timedOutConnections += id
                 manualRetries -= id

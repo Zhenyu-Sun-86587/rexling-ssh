@@ -802,6 +802,7 @@ impl Actor {
                             let token=self.control_token.clone();
                             let monitoring=self.monitoring;
                             self.connect_task=Some(Box::pin(async move {
+                                endpoint.wait_for_network().await?;
                                 if monitoring {Control::connect(endpoint,token.as_deref(),Trace::default()).await}
                                 else {Control::connect_workspace(endpoint,token.as_deref()).await}
                             }));

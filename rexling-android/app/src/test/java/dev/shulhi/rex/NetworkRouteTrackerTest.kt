@@ -44,6 +44,8 @@ class NetworkRouteTrackerTest {
             connectionFeedback("connecting",true,error="tsnet: backend in state NoState",tailnet=starting)?.kind)
         assertEquals(ConnectionNoticeKind.TAILSCALE_FAILED,
             connectionFeedback("connecting",true,timedOut=true,tailnet=starting)?.kind)
+        assertEquals(ConnectionNoticeKind.TAILSCALE_FAILED,
+            connectionFeedback("reconnecting",true,error="waiting for built-in Tailscale to start: context deadline exceeded",tailnet=starting)?.kind)
         val failed=builtInTailnetState("NoState",listOf("The last login error was: context deadline exceeded"),false)
         assertEquals("Tailscale control server unreachable.",
             connectionFeedback("reconnecting",true,tailnet=failed)?.detail)

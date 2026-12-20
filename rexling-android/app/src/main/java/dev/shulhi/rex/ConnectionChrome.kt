@@ -60,8 +60,9 @@ internal fun connectionFeedback(
         } else ConnectionNoticeKind.RECONNECTING
         return ConnectionFeedback(kind)
     }
+    val startupFailed = "waiting for built-in Tailscale to start" in error
     val tailnetDetail = when (tailnet) {
-        BuiltInTailnetState.STARTING -> if (timedOut) "Built-in Tailscale didn’t become ready." else {
+        BuiltInTailnetState.STARTING -> if (timedOut || startupFailed) "Built-in Tailscale didn’t become ready." else {
             return ConnectionFeedback(ConnectionNoticeKind.TAILSCALE_STARTING)
         }
         BuiltInTailnetState.CONTROL_UNREACHABLE -> "Tailscale control server unreachable."
@@ -73,7 +74,7 @@ internal fun connectionFeedback(
 
     // A startup error belongs to the old tailnet stage once Tailscale is ready.
     val hostError = if (tailnet == BuiltInTailnetState.READY &&
-        ("waiting for built-in Tailscale to start" in error || "backend in state NoState" in error)
+        (startupFailed || "backend in state NoState" in error)
     ) "" else error
     if (phase == "error" || hostError.isNotBlank() || timedOut) {
         val detail = when {

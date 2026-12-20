@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"tailscale.com/ipn"
 	"testing"
 	"time"
 )
@@ -354,5 +355,50 @@ func TestTailHostnameDefaultsAndTrims(t *testing.T) {
 	}
 	if got := tailHostname(configuration{Hostname: "  shulhi-s22 "}); got != "shulhi-s22" {
 		t.Fatalf("custom hostname = %q", got)
+	}
+}
+
+func TestTailnetStartupWaitsForRunning(t *testing.T) {
+	states := []ipn.State{ipn.NoState, ipn.NeedsLogin, ipn.Starting, ipn.Running}
+	next := func() (ipn.Notify, error) {
+		if len(states) == 0 {
+			t.Fatal("read past Running notification")
+		}
+		state := states[0]
+		states = states[1:]
+		return ipn.Notify{State: &state}, nil
+	}
+	if err := waitForTailnetStartup(next); err != nil || len(states) != 0 {
+		t.Fatalf("startup wait returned %v with %d unread states", err, len(states))
+	}
+}
+
+func TestTailnetStartupHonorsDeadline(t *testing.T) {
+	err := waitForTailnetStartup(func() (ipn.Notify, error) {
+		return ipn.Notify{}, context.DeadlineExceeded
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("startup wait returned %v", err)
+	}
+}
+
+func TestTailnetStartupUsesSelectedRoute(t *testing.T) {
+	state.Lock()
+	previous := state.config
+	state.config = configuration{
+		Suspended: true,
+		Routes:    map[string]string{"https://tailnet": "builtin", "https://phone": "phone"},
+	}
+	state.Unlock()
+	t.Cleanup(func() {
+		state.Lock()
+		state.config = previous
+		state.Unlock()
+	})
+	if err := waitForConfiguredTailnet("https://phone/"); err != nil {
+		t.Fatalf("phone network waited for the suspended tailnet: %v", err)
+	}
+	if err := waitForConfiguredTailnet("https://tailnet/"); err == nil {
+		t.Fatal("built-in route accepted a suspended tailnet")
 	}
 }

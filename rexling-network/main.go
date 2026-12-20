@@ -27,6 +27,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
+	"tailscale.com/ipn"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 )
@@ -217,15 +218,75 @@ func networkDial(ctx context.Context, endpoint string, address string) (net.Conn
 	return dialNetwork(ctx, builtIn, address)
 }
 
+const tailnetStartupTimeout = 30 * time.Second
+
+// Start the embedded node before starting the deadline for the Rex host dial.
+func waitForConfiguredTailnet(endpoint string) error {
+	state.Lock()
+	builtIn := state.config.builtInFor(endpoint)
+	state.Unlock()
+	if !builtIn {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), tailnetStartupTimeout)
+	defer cancel()
+	server, err := tailServer()
+	if err != nil {
+		return fmt.Errorf("waiting for built-in Tailscale to start: %w", err)
+	}
+	return waitForTailnet(ctx, server)
+}
+
 func dialNetwork(ctx context.Context, builtIn bool, address string) (net.Conn, error) {
 	if builtIn {
 		server, err := tailServer()
 		if err != nil {
 			return nil, err
 		}
+		connection, err := server.Dial(ctx, "tcp", address)
+		if err == nil || err.Error() != "tsnet: backend in state NoState" {
+			return connection, err
+		}
+		// A route can change after the readiness check. Keep this retry within the dial's deadline.
+		if err := waitForTailnet(ctx, server); err != nil {
+			return nil, err
+		}
 		return server.Dial(ctx, "tcp", address)
 	}
 	return (&net.Dialer{KeepAlive: 20 * time.Second}).DialContext(ctx, "tcp", address)
+}
+
+func waitForTailnet(ctx context.Context, server *tsnet.Server) error {
+	local, err := server.LocalClient()
+	if err != nil {
+		return fmt.Errorf("waiting for built-in Tailscale to start: %w", err)
+	}
+	watcher, err := local.WatchIPNBus(ctx, ipn.NotifyInitialState)
+	if err != nil {
+		return fmt.Errorf("waiting for built-in Tailscale to start: %w", err)
+	}
+	defer watcher.Close()
+	return waitForTailnetStartup(watcher.Next)
+}
+
+func waitForTailnetStartup(next func() (ipn.Notify, error)) error {
+	for {
+		notification, err := next()
+		if err != nil {
+			return fmt.Errorf("waiting for built-in Tailscale to start: %w", err)
+		}
+		if notification.State == nil {
+			continue
+		}
+		switch *notification.State {
+		case ipn.Running:
+			return nil
+		case ipn.NoState, ipn.Starting, ipn.NeedsLogin:
+			// A persisted login can briefly pass through NeedsLogin on cold start.
+		default:
+			return fmt.Errorf("built-in Tailscale backend in state %v", *notification.State)
+		}
+	}
 }
 
 // Cancelling unfinished enrollment must not reset SSH clients or other routes.
@@ -573,6 +634,7 @@ func importSSHKey(text, passphrase string) (map[string]any, error) {
 func rexnet_command(raw *C.char) *C.char {
 	var request struct {
 		Type       string          `json:"type"`
+		Endpoint   string          `json:"endpoint"`
 		Config     configuration   `json:"config"`
 		Interfaces []interfaceInfo `json:"interfaces"`
 		Key        string          `json:"key"`
@@ -588,8 +650,19 @@ func rexnet_command(raw *C.char) *C.char {
 			state.Lock()
 			state.interfaces = request.Interfaces
 			state.Unlock()
+			tail.Lock()
+			if tail.server != nil {
+				// Android's Tailscale monitor relies on the app for prompt route-change events.
+				// The default route can change even when the interface list stays the same.
+				if monitor, ok := tail.server.Sys().NetMon.GetOK(); ok {
+					monitor.InjectEvent()
+				}
+			}
+			tail.Unlock()
 		case "status":
 			result = status()
+		case "wait_ready":
+			err = waitForConfiguredTailnet(request.Endpoint)
 		case "login":
 			var server *tsnet.Server
 			server, err = tailServer()
