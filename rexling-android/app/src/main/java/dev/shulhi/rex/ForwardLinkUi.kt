@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -135,7 +136,8 @@ import kotlinx.coroutines.delay
             PortForwards.conflict?.id==message.id->"Choose a phone port"
             else->"Starting forward…"
         }
-        TransferNoticeSurface(modifier,hazeState,title="Port forwarding") {
+        TransferNoticeSurface(modifier,hazeState,title="Port forwarding",
+            shape=if(message.error.isNotBlank()) NoticeCardShape else CircleShape) {
             Column {
                 Row(Modifier.padding(start=8.dp,end=2.dp).heightIn(min=32.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {

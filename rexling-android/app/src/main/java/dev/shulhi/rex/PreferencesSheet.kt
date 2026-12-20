@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
     paneLayouts: Map<PaneOrientation,Boolean> = emptyMap(),paneOrientation: PaneOrientation=currentPaneOrientation(),
     onPaneLayout: (PaneOrientation,Boolean)->Unit={_,_->},
     minimizeFloatingPanes: Boolean=false,onMinimizeFloatingPanes: (Boolean)->Unit={},onNetwork: ()->Unit={},
+    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS,onPaneIndicatorStyle: (PaneIndicatorStyle)->Unit={},
     keepScreenAwake: KeepScreenAwake=KeepScreenAwake.SYSTEM,onKeepScreenAwake: (KeepScreenAwake)->Unit={},onToolbar: ()->Unit={},onControlItems: ()->Unit={},onSshKeys: ()->Unit={},hazeState: dev.chrisbanes.haze.HazeState?=null,
     compactHeaderMode: CompactHeaderMode=CompactHeaderMode.NEVER,onCompactHeaderMode: (CompactHeaderMode)->Unit={},
     immersiveStatusBar: Boolean=false,onImmersiveStatusBar: (Boolean)->Unit={},
@@ -97,6 +98,12 @@ import androidx.compose.ui.unit.sp
             }
             TabLayoutPreferences(tabLayouts,tabWidth,onTabLayout)
             PaneLayoutPreferences(paneLayouts,paneOrientation,onPaneLayout,minimizeFloatingPanes,onMinimizeFloatingPanes)
+            SettingsSection("Pane indicator",compact=true) {
+                Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp)) {
+                    PreferenceSegments(PaneIndicatorStyle.entries,paneIndicatorStyle,{it.title},
+                        showCheck=true,onSelect=onPaneIndicatorStyle)
+                }
+            }
             SettingsSection("Keyboard",compact=true) {
                 SettingsRow("Keyboard toolbar","Choose and arrange up to seven buttons",SettingsGlyph.COMMAND,onToolbar)
                 SettingsDivider()

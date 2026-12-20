@@ -2,10 +2,13 @@ package dev.shulhi.rex
 
 import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -48,12 +52,15 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
     onInput: (String)->Unit,onScroll: (Int)->Unit,onWheel: (Int,Int,Int,Int,Int)->Unit,onActivate: (Boolean)->Unit,onBottom: ()->Unit,onDimensions: (Int,Int)->Unit,onSelect: (String)->Unit,onPanes: ()->Unit,
     onView: (TerminalView)->Unit,modifier: Modifier=Modifier,bindLiveView: ((String,TerminalView)->Boolean)?=null,
     onMouseClick: (Int,Int,Int,Int)->Unit={_,_,_,_->},mouseTarget: ()->String={""},onImage: (android.net.Uri,()->Unit)->Boolean={_,release->release();false},onPaste: ()->Boolean={false},imageTarget: ()->String=mouseTarget,bottomControlsInset: androidx.compose.ui.unit.Dp=0.dp,paneLayout: List<PanePlacement> = emptyList(),titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),hazeState: HazeState?=null,captureBackdrop: Boolean=false,imeEnterSubmits: Boolean=false,keyboardChrome: ()->Int={0},squareCorners: Boolean=false,extendsUnderNavigation: Boolean=false,
-    navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null) {
+    navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null,
+    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS) {
     val switchLayout=remember(paneLayout,blocks) {paneLayout.filter {p->blocks.any {it.id==p.id}}.sortedBy {it.layer}}
     val hasMinimap=blocks.all {b->switchLayout.any {it.id==b.id}}
     val localHaze=remember {HazeState()}
     val haze=hazeState ?: localHaze
     val imeInsets=WindowInsets.ime
+    @OptIn(ExperimentalLayoutApi::class) val keyboardOpen=WindowInsets.isImeVisible
+    val density=LocalDensity.current
     val navigationInsets=WindowInsets.navigationBars
     val palette=LocalTerminalPalette.current
     val backdrop=MaterialTheme.colorScheme.background
@@ -124,6 +131,14 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
         // each real pane keeps one AndroidView and one stable key.
         val offsets=when(blocks.size) {0->emptyList();1->listOf(0);2->listOf(0,if(drag>0) -1 else 1);else->listOf(-1,0,1)}
         val showSwitch=(dragging || settling || toast) && blocks.size>1 && blocks.getOrNull(candidate)!=null
+        val showProgramIndicator=blocks.size>1 && paneIndicatorStyle==PaneIndicatorStyle.PROGRAM_ICONS
+        val showScrollToLatest by remember(visualId,liveBlock,liveScreen,previewFrame) {
+            derivedStateOf {
+                val frame=liveScreen.takeIf {visualId==liveBlock} ?: previewFrame(visualId) ?: imeHandoff.frame(visualId)
+                (frame?.scroll?.below ?: 0)>0
+            }
+        }
+        val scrollbackBottomExtension=if(showProgramIndicator && !keyboardOpen) with(density) {paneIndicatorStripHeight.toPx()} else 0f
         val pages=offsets.map {offset->blocks[Math.floorMod(index+offset,blocks.size)] to offset}
         val retained=imeHandoff.retainFor(pages.map {it.first})
         val minimizing=floatingMotion?.minimizing?.takeIf {snapshot->
@@ -150,7 +165,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
             }
         } else Modifier
         Box(Modifier.fillMaxSize().then(railExtension)
-            .then(if(showSwitch || captureBackdrop || (motion && swipeBackdrop!=null)) Modifier.hazeSource(haze) else Modifier)
+            .then(if(showSwitch || showProgramIndicator || showScrollToLatest || captureBackdrop || (motion && swipeBackdrop!=null)) Modifier.hazeSource(haze) else Modifier)
             .clipToBounds().then(pageInset)) {
         for((block,offset) in mountedPages) {
             val outgoing=minimizing?.takeIf {it.id==block.id}
@@ -194,6 +209,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                                     view.onDimensions=if(center && block.id==liveBlock) onDimensions else {_,_->}
                                     val bottomPadding=if(bottomControlsInset>0.dp || blocks.size>1) 28 else 6
                                     view.setTerminalPaddingDp(12,8,bottomPadding+navigationClearance.value.roundToInt())
+                                    view.scrollbackBottomExtension=scrollbackBottomExtension
                                     view.palette=palette;view.textSp=fontSize
                                     if(outgoing!=null) {
                                         if(view.screen==null) view.screen=frame
@@ -228,11 +244,6 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                                 else Text(block.label,fontFamily=MonoUi,fontSize=12.sp,color=color)
                             }
                         }
-                        if((center || outgoing!=null) && (frame?.scroll?.below ?: 0)>0) {
-                            ScrollToLatestButton(haze,Modifier.align(Alignment.BottomEnd)
-                                .padding(end=12.dp,bottom=(if(blocks.size>1) if(hasMinimap) 128.dp else 88.dp else 10.dp)+bottomControlsInset+bottomOverlayInset),
-                                launchDestination=center && outgoing==null && block.id==liveBlock,onClick=onBottom)
-                        }
                     }
                 }
             }
@@ -242,8 +253,34 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottomOverlayInset).fillMaxWidth().height(paneIndicatorStripHeight)
                 .clickable(role=Role.Button,onClick=onPanes)
                 .semantics {contentDescription="Pane position indicator";stateDescription="Pane ${candidate+1} of ${blocks.size}"},contentAlignment=Alignment.Center) {
-                PanePositionIndicator(index,blocks.size,offset={-drag/stride})
+                when(paneIndicatorStyle) {
+                    PaneIndicatorStyle.DOTS -> PanePositionIndicator(index,blocks.size,offset={-drag/stride})
+                    PaneIndicatorStyle.PROGRAM_ICONS -> {
+                        val keyboardMovingOrOpen by remember(imeInsets,density) {
+                            derivedStateOf {imeInsets.getBottom(density)>0}
+                        }
+                        val rebound=remember {Animatable(0f)}
+                        var wasKeyboardUp by remember {mutableStateOf(false)}
+                        LaunchedEffect(keyboardMovingOrOpen) {
+                            val closing=wasKeyboardUp && !keyboardMovingOrOpen
+                            wasKeyboardUp=keyboardMovingOrOpen
+                            rebound.snapTo(0f)
+                            if(closing) rebound.animateTo(0f,
+                                spring(dampingRatio=.65f,stiffness=Spring.StiffnessMediumLow),
+                                initialVelocity=with(density) {(-150).dp.toPx()})
+                        }
+                        ProgramPanePositionIndicator(index,blocks,programs,haze,
+                            modifier=Modifier.align(if(keyboardOpen) Alignment.TopCenter else Alignment.Center)
+                                .offset {IntOffset(0,rebound.value.roundToInt())},offset={-drag/stride})
+                    }
+                }
             }
+        }
+        if(showScrollToLatest && !motion && minimizing==null) {
+            val indicatorClearance=if(showProgramIndicator && maxWidth<300.dp) 24.dp else 0.dp
+            ScrollToLatestButton(haze,Modifier.align(Alignment.BottomEnd)
+                .padding(end=8.dp,bottom=8.dp+maxOf(bottomControlsInset,indicatorClearance)+bottomOverlayInset),
+                launchDestination=visualId==liveBlock,onClick=onBottom)
         }
         if(showSwitch) {
             Column(Modifier.align(Alignment.BottomCenter).padding(bottom=34.dp+bottomOverlayInset)
@@ -251,7 +288,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                 .semantics {contentDescription="Pane switch indicator";stateDescription=blocks[candidate].id},
                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     if(hasMinimap) PaneSwitchMinimap(switchLayout,blocks[candidate].id,Modifier.size(56.dp,36.dp),hazeState=haze)
-                    Row(Modifier.paneFrost(haze,RoundedCornerShape(13.dp)).semantics {contentDescription="Pane switch caption"}.padding(horizontal=6.dp,vertical=4.dp),
+                    Row(Modifier.paneFrost(haze,CircleShape).semantics {contentDescription="Pane switch caption"}.padding(horizontal=6.dp,vertical=4.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                         val block=blocks[candidate]
                         val program=programs[block.id] ?: ProgramIdentity.Loading

@@ -269,6 +269,8 @@ class TerminalView(context: Context) : View(context) {
     private var insetHorizontal = 0f
     private var insetTop = 0f
     private var insetBottom = 0f
+    internal var scrollbackBottomExtension = 0f
+        set(value) {if(field!=value) {field=value;invalidate()}}
     private val contentWidth: Float get() = (width - insetHorizontal * 2).coerceAtLeast(1f)
     private val contentHeight: Float get() = (height - insetTop - insetBottom).coerceAtLeast(1f)
     fun setTerminalPaddingDp(horizontal: Int, top: Int, bottom: Int) {
@@ -335,10 +337,13 @@ class TerminalView(context: Context) : View(context) {
             }
         } else null
         val slide=slideFor(frame)
-        if(slide!=0f) {canvas.save();canvas.clipRect(0f,insetTop,width.toFloat(),height-insetBottom);canvas.translate(0f,-slide)}
+        val extendScrollback=scrollbackBottomExtension>0f && frame.scroll.below>0L && selection==null && frame.images.isEmpty()
+        val drawingBottom=height-insetBottom+if(extendScrollback) minOf(insetBottom,scrollbackBottomExtension) else 0f
+        val clipScrollableRows=slide!=0f || extendScrollback
+        if(clipScrollableRows) {canvas.save();canvas.clipRect(0f,insetTop,width.toFloat(),drawingBottom);canvas.translate(0f,-slide)}
         if(frame.images.isEmpty()) {
         if(slide<0f) frame.above.forEachIndexed {i,row->drawLooseRow(canvas,row,visibleColumns,insetTop-(frame.above.size-i)*cellHeight)}
-        if(slide>0f) frame.below.forEachIndexed {i,row->drawLooseRow(canvas,row,visibleColumns,insetTop+(visibleRows+i)*cellHeight)}
+        if(slide>0f && !extendScrollback) frame.below.forEachIndexed {i,row->drawLooseRow(canvas,row,visibleColumns,insetTop+(visibleRows+i)*cellHeight)}
         for(y in 0 until visibleRows) {
             val cells=frame.lines[y]
             val cursor=paddingCursor.takeIf {y==anchorRow}
@@ -362,6 +367,21 @@ class TerminalView(context: Context) : View(context) {
             canvas.save();canvas.translate(0f,if(y==0) 0f else insetTop+y*cellHeight)
             row.recording.draw(canvas);canvas.restore()
         }
+        if(extendScrollback) {
+            // Use the rows already carried for smooth scrolling. The PTY size and
+            // hit-testing still stop above the overlay, where the live prompt rests.
+            var y=visibleRows
+            var top=insetTop+y*cellHeight
+            val limit=drawingBottom+slide
+            backgroundPaint.color=palette.background
+            if(top<limit) canvas.drawRect(0f,top,width.toFloat(),limit,backgroundPaint)
+            while(top<limit) {
+                val row=frame.lines.getOrNull(y) ?: frame.below.getOrNull(y-frame.rows) ?: break
+                drawLooseRow(canvas,row,visibleColumns,top)
+                y++
+                top=insetTop+y*cellHeight
+            }
+        }
         } else {
             fun images(layer: Int)=terminalImages.draw(canvas,frame,layer,insetHorizontal,insetTop,width-insetHorizontal,height-insetBottom,cellWidth,cellHeight)
             fun rows(pass: Int) {
@@ -382,7 +402,7 @@ class TerminalView(context: Context) : View(context) {
             }
             images(0);rows(1);images(1);rows(2);images(2)
         }
-        if(slide!=0f) canvas.restore()
+        if(clipScrollableRows) canvas.restore()
         canvas.save()
         canvas.clipRect(insetHorizontal,insetTop,width-insetHorizontal,height-insetBottom)
         canvas.translate(insetHorizontal,insetTop-slide)

@@ -27,21 +27,14 @@ class ConnectionChromeTest {
         ui.mainClock.advanceTimeBy(1000);ui.onNodeWithText("Take over").assertDoesNotExist()
     }
     @Test fun reconnectNoticeMakesPausedInputAndRetryExplicit() {
-        val online=mutableStateOf<Boolean?>(false);var retries=0
-        ui.setContent {MaterialTheme {ConnectionNotice("reconnecting",online.value,{retries++},serverName="Shipyard")}}
+        val feedback=mutableStateOf(ConnectionFeedback(ConnectionNoticeKind.OFFLINE,"Your phone is offline."));var retries=0
+        ui.setContent {MaterialTheme {ConnectionNotice(feedback.value,{retries++})}}
         ui.onNodeWithText("Waiting for network").assertIsDisplayed()
-        ui.onNodeWithText("Shipyard · Input paused").assertIsDisplayed()
-        ui.onNodeWithText("Retry").assertIsNotEnabled()
-        ui.runOnIdle {online.value=true}
-        ui.onNodeWithText("Reconnecting…").assertIsDisplayed()
+        ui.onNodeWithText("Retry").assertDoesNotExist()
+        ui.runOnIdle {feedback.value=ConnectionFeedback(ConnectionNoticeKind.RECONNECTING)}
+        ui.onNodeWithText("Reconnecting… · Input paused").assertIsDisplayed()
+        ui.onNodeWithText("Retry").assertDoesNotExist()
+        ui.runOnIdle {feedback.value=ConnectionFeedback(ConnectionNoticeKind.FAILED)}
         ui.onNodeWithText("Retry").performClick();ui.runOnIdle {assertEquals(1,retries)}
-    }
-    @Test fun readyNoticeCancelsWhenInputStopsBeingReady() {
-        val owned=mutableStateOf(true)
-        ui.setContent {MaterialTheme {ReadyNotice(1,owned.value,true)}}
-        ui.mainClock.autoAdvance=false;ui.mainClock.advanceTimeByFrame()
-        ui.onNodeWithText("Ready to type").assertIsDisplayed()
-        ui.runOnIdle {owned.value=false};ui.mainClock.advanceTimeBy(2000)
-        ui.onNodeWithText("Ready to type").assertDoesNotExist()
     }
 }

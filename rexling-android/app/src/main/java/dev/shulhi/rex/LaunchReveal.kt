@@ -17,6 +17,7 @@ import android.view.animation.LinearInterpolator
 import androidx.annotation.RequiresApi
 import androidx.core.animation.doOnEnd
 import androidx.core.graphics.ColorUtils
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -48,6 +49,7 @@ internal fun Activity.installLaunchReveal(
     accentColor: () -> Int,
     terminalCursor: () -> LaunchCursor?,
     latestCursor: () -> LaunchCursor?,
+    hasScrollback: () -> Boolean,
     terminalPending: () -> Boolean,
     loadingPosition: () -> LaunchLoadingPosition?,
     onVisibleChange: (Boolean) -> Unit,
@@ -85,6 +87,7 @@ internal fun Activity.installLaunchReveal(
             (iconPosition[1] - hostPosition[1]).toFloat(),
             terminalCursor,
             latestCursor,
+            hasScrollback,
             terminalPending,
             loadingPosition,
         ) {
@@ -105,6 +108,7 @@ internal fun Activity.startConnectionCursorWarp(
     position: LaunchLoadingPosition,
     terminalCursor: () -> LaunchCursor?,
     latestCursor: () -> LaunchCursor?,
+    hasScrollback: () -> Boolean,
     terminalPending: () -> Boolean,
     loadingPosition: () -> LaunchLoadingPosition?,
     onVisibleChange: (Boolean) -> Unit,
@@ -116,7 +120,7 @@ internal fun Activity.startConnectionCursorWarp(
 
     val reveal = LaunchCursorReveal(
         host, position.color, position.color, null, 0f, 0f,
-        terminalCursor, latestCursor, terminalPending, loadingPosition,
+        terminalCursor, latestCursor, hasScrollback, terminalPending, loadingPosition,
     ) { onVisibleChange(false) }
     reveal.layout(0, 0, host.width, host.height)
     host.overlay.add(reveal)
@@ -134,6 +138,7 @@ private class LaunchCursorReveal(
     private val logoY: Float,
     private val terminalCursor: () -> LaunchCursor?,
     private val latestCursor: () -> LaunchCursor?,
+    private val hasScrollback: () -> Boolean,
     private val terminalPending: () -> Boolean,
     private val loadingPosition: () -> LaunchLoadingPosition?,
     private val onFinish: () -> Unit,
@@ -230,18 +235,19 @@ private class LaunchCursorReveal(
         else if (terminalReadyAt == null) terminalReadyAt = now
         val latest = if (cursor == null && !pending) latestCursor() else null
         val readyForMs = now - (terminalReadyAt ?: now)
+        // Scrollback can be reported before the floating button has measured its bounds.
+        val waitingForLatest = cursor == null && latest == null && hasScrollback() && readyForMs < OpeningCursorWaitMs
         val settling = if (sawOpeningTerminal) {
             // The first frame can precede the prompt or still be sized for the previous viewport.
             val cursorStable = cursor != null && cursor.bounds == previousCursorBounds &&
                 readyForMs >= OpeningCursorSettleMs
             !cursorStable && readyForMs < OpeningCursorWaitMs
         } else {
-            val settleMs = if (latest == null) CursorPollMs else ScrollbackSettleMs
-            cursor == null && readyForMs < settleMs
+            cursor == null && readyForMs < ScrollbackSettleMs
         }
         previousCursorBounds = cursor?.bounds?.let(::RectF)
-        if (pending || settling) {
-            if (pending && moveToLoadingSlot()) return
+        if (pending || settling || waitingForLatest) {
+            if (moveToLoadingSlot()) return
             opacity = if ((blinkTick++ / CursorBlinkTicks) % 2 == 0L) 1f else 0f
             invalidate()
             host.postDelayed(waitForCursor, CursorPollMs)
@@ -307,7 +313,12 @@ private class LaunchCursorReveal(
             val end = target.bounds.let { Rect(it.left, it.top, it.right, it.bottom) }
             val vertical = abs(end.center.y - start.center.y) >= abs(end.center.x - start.center.x)
             val warped = warpMarker(start, end, travel, vertical)
-            bounds.set(warped.left, warped.top, warped.right, warped.bottom)
+            val position = FastOutSlowInEasing.transform(travel)
+            val x = lerp(start.center.x, end.center.x, position)
+            val y = lerp(start.center.y, end.center.y, position)
+            val halfWidth = warped.width / 2f
+            val halfHeight = warped.height / 2f
+            bounds.set(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight)
         } else {
             bounds.set(
                 lerp(0f, waitingCursor.left, collapse),

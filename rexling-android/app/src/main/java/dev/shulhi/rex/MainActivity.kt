@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
 
     private fun latestLoadingCursor(): LaunchCursor? {
         val terminal = launchTerminal?.get()
-        return if (terminal?.isAttachedToWindow == true && (terminal.screen?.scroll?.below ?: 0L) > 0L) {
+        return if (terminal?.isAttachedToWindow == true && model.activeClient.displayLayout.value.below) {
             launchLatestTarget?.invoke()
         } else null
     }
@@ -111,7 +111,6 @@ class MainActivity : ComponentActivity() {
     private fun setLoadingCursorVisible(visible: Boolean) {
         launchCursorVisible = visible
         if (!visible) {
-            launchLatestTarget = null
             launchLoadingPosition = null
         }
     }
@@ -125,6 +124,7 @@ class MainActivity : ComponentActivity() {
             position,
             terminalCursor = { liveTerminal()?.launchCursor() },
             latestCursor = { if (liveTerminal() != null) latestLoadingCursor() else null },
+            hasScrollback = { model.activeClient === client && client.displayLayout.value.below },
             terminalPending = {
                 model.activeClient === client && (terminalLoading() ||
                     client.state.value.connected && client.state.value.selectedBlock.isNotBlank() && liveTerminal() == null)
@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
             },
             terminalCursor = { launchTerminal?.get()?.launchCursor() },
             latestCursor = ::latestLoadingCursor,
+            hasScrollback = { model.activeClient.displayLayout.value.below },
             terminalPending = ::terminalLoading,
             loadingPosition = { launchLoadingPosition },
             onVisibleChange = ::setLoadingCursorVisible,
@@ -166,7 +167,7 @@ class MainActivity : ComponentActivity() {
                 LocalImmersiveStatusBar provides immersive,
                 LocalLaunchCursorVisible provides launchCursorVisible,
                 LocalLaunchLoadingPosition provides recordLaunchLoadingPosition,
-                LocalLaunchLatestTarget provides if (launchCursorVisible) recordLaunchLatestTarget else null,
+                LocalLaunchLatestTarget provides recordLaunchLatestTarget,
             ) {
                 WithAppZoom(model.appZoomLevels) {RexTheme(dark,model.theme(dark)) {RexApp(model,::setLaunchTerminal,::warpConnectionCursor)}}
             }
@@ -300,7 +301,6 @@ private enum class WorkspaceDrawer {
     val terminalHaze=remember {HazeState()}
     val workspaceHaze=remember {HazeState()}
     val headerHaze=remember {HazeState()}
-    var readyBackdrop by remember {mutableStateOf(false)}
     var floatingBackdrop by remember {mutableStateOf(false)}
     var wheelBackdrop by remember {mutableStateOf(false)}
     var ownerBackdrop by remember {mutableStateOf(false)}
@@ -734,7 +734,7 @@ private enum class WorkspaceDrawer {
                                     ?: PortForwards.tapRoute(linkServer.endpoint,link))
                             }
                         }
-                        val captureTerminal=floatingBackdrop || wheelBackdrop || ownerBackdrop || readyBackdrop || showConnectionNotice || model.images.state!=null
+                        val captureTerminal=floatingBackdrop || wheelBackdrop || ownerBackdrop || showConnectionNotice || model.images.state!=null
                         if(carouselBlocks.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
                             Text("Floating panes minimized",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -759,7 +759,8 @@ private enum class WorkspaceDrawer {
                             keyboardChrome={if(model.toolbarWithKeyboardOnly) toolbarHeight[0] else 0},
                             headerHeightSaved=currentHeaderSavings,headerOverlap=currentHeaderOverlap,
                             squareCorners=squarePaneCorners,extendsUnderNavigation=extendUnderNav,
-                            navigationClearance=singlePaneNavigationClearance,bottomOverlayInset=bottomOverlayInset,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop)
+                            navigationClearance=singlePaneNavigationClearance,bottomOverlayInset=bottomOverlayInset,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,
+                            paneIndicatorStyle=model.paneIndicatorStyle)
                         if(showSinglePaneActions && window!=null && singlePane!=null) {
                             val placement=window.layout.firstOrNull {it.id==singlePane.id}
                             val tiledCount=window.layout.count {!it.floating}
@@ -778,8 +779,6 @@ private enum class WorkspaceDrawer {
                             Modifier.align(Alignment.TopCenter).offset {IntOffset(0,currentHeaderOverlap())}.padding(8.dp),
                             hazeState=terminalHaze)
                         val belowPaneControls=if(showSinglePaneActions) Modifier.offset {IntOffset(0,currentHeaderOverlap()+46.dp.roundToPx())} else Modifier
-                        ReadyNotice(state.connectionEpoch,controlled,ready,Modifier.align(Alignment.TopCenter).then(belowPaneControls).padding(8.dp),
-                            hazeState=terminalHaze,onVisibleChange={readyBackdrop=it})
                         OtherOwnerNotice(chosen,state.otherOwner && !controlled,ready,client.screenDimensions,{client.takeControl()},
                             Modifier.align(Alignment.TopEnd).then(belowPaneControls)
                                 .padding(top=10.dp,end=if(singlePane!=null && !showSinglePaneActions) 54.dp else 10.dp),
@@ -913,6 +912,7 @@ private enum class WorkspaceDrawer {
                 appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,
                 tabLayouts=model.tabLayouts,tabWidth=tabWidth,onTabLayout=model::changeTabLayout,
                 paneLayouts=model.paneLayouts,paneOrientation=paneOrientation,onPaneLayout=model::changePaneLayout,
+                paneIndicatorStyle=model.paneIndicatorStyle,onPaneIndicatorStyle=model::changePaneIndicatorStyle,
                 codexTitleAttention=model.experimentalCodexAttention,onCodexTitleAttention=model::changeCodexAttention,
                 minimizeFloatingPanes=model.minimizeFloatingPanes,onMinimizeFloatingPanes=model::changeMinimizeFloatingPanes,
                 keepScreenAwake=model.keepScreenAwake,onKeepScreenAwake=model::changeKeepScreenAwake,onToolbar={pushDrawer(WorkspaceDrawer.KEYBOARD)},onControlItems={pushDrawer(WorkspaceDrawer.CONTROL)},hazeState=workspaceHaze)
@@ -1194,12 +1194,14 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
     onInput: (String)->Unit,onScroll: (Int)->Unit,onWheel: (Int,Int,Int,Int,Int)->Unit,onActivate: (Boolean)->Unit,onBottom: ()->Unit,onDimensions: (Int,Int)->Unit,
     onSelect: (String)->Unit,onPanes: ()->Unit,onView: (TerminalView)->Unit,modifier: Modifier=Modifier,
     floatingDock: Boolean=false,paneLayout: List<PanePlacement> = emptyList(),titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),hazeState: HazeState?=null,captureBackdrop: Boolean=false,onImage: (android.net.Uri,()->Unit)->Boolean={_,release->release();false},onPaste: ()->Boolean={false},imeEnterSubmits: Boolean=false,keyboardChrome: ()->Int={0},squareCorners: Boolean=false,extendsUnderNavigation: Boolean=false,
-    navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null) {
+    navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null,
+    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS) {
     val layout by client.displayLayout.collectAsState()
     val screen=client.screenForLayout(layout)
     TerminalCarousel(blocks,chosen,liveBlock,screen,{client.paneFrames[it]},programs,controlled,fontSize,
         onInput,onScroll,onWheel,onActivate,onBottom,onDimensions,onSelect,onPanes,onView,modifier,client::bindTerminalView,onMouseClick=client::click,mouseTarget=client::keyTarget,onImage=onImage,onPaste=onPaste,imageTarget=client::imageInputTarget,bottomControlsInset=if(floatingDock) 56.dp else 0.dp,paneLayout=paneLayout,titles=titles,directories=directories,hazeState=hazeState,captureBackdrop=captureBackdrop,imeEnterSubmits=imeEnterSubmits,keyboardChrome=keyboardChrome,squareCorners=squareCorners,extendsUnderNavigation=extendsUnderNavigation,
-        navigationClearance=navigationClearance,bottomOverlayInset=bottomOverlayInset,headerHeightSaved=headerHeightSaved,headerOverlap=headerOverlap,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop)
+        navigationClearance=navigationClearance,bottomOverlayInset=bottomOverlayInset,headerHeightSaved=headerHeightSaved,headerOverlap=headerOverlap,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,
+        paneIndicatorStyle=paneIndicatorStyle)
 }
 
 @Composable private fun BackgroundAlertsDialog(model: RexModel,hazeState: HazeState?=null,onClose: ()->Unit) {

@@ -199,6 +199,15 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         minimizeFloatingPanes=value
         preferences.edit {putBoolean("minimize_floating_panes",value)}
     }
+    internal var paneIndicatorStyle by mutableStateOf(
+        PaneIndicatorStyle.entries.firstOrNull {it.name==preferences.getString("pane_indicator_style",null)}
+            ?: PaneIndicatorStyle.DOTS,
+    )
+        private set
+    internal fun changePaneIndicatorStyle(value: PaneIndicatorStyle) {
+        paneIndicatorStyle=value
+        preferences.edit {putString("pane_indicator_style",value.name)}
+    }
     internal var floatingDockPosition by mutableStateOf(androidx.compose.ui.geometry.Offset(
         preferences.getFloat("floating_dock_x",.9744f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: .9744f,
         preferences.getFloat("floating_dock_y",1f).takeIf {it.isFinite()}?.coerceIn(0f,1f) ?: 1f))

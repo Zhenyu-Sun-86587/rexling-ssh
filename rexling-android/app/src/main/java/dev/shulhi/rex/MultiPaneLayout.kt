@@ -288,6 +288,11 @@ internal fun MultiPaneLayout(
                 val paneFrame by remember(client,pane.id) {
                     derivedStateOf(referentialEqualityPolicy()) { client.paneFrames[pane.id] }
                 }
+                val display=if(active) client.displayLayout.collectAsState().value else null
+                val paneWaiting=pane.id in waiting || paneFrame==null && pane.id!=liveBlock
+                val showScrollToLatest=!retiring && if(active) live && display?.below==true
+                    else !paneWaiting && (paneFrame?.scroll?.below ?: 0)>0
+                val scrollHaze=remember {HazeState()}
                 var keyboardFocus by remember { mutableStateOf<TerminalKeyboardFocus?>(null) }
                 val keyboardPan=remember(live) {TerminalImePanState()}
                 val focusPane: (()->Unit)?=if(!active && !retiring) ({onFocus(pane.id,sizes[pane.id])}) else null
@@ -303,7 +308,9 @@ internal fun MultiPaneLayout(
                 // Round against both container heights so the PTY grid stays fixed at row boundaries.
                 AndroidView(
                     factory={TerminalView(it)},
-                    modifier=Modifier.fillMaxSize().clipToBounds().then(if(focusPane!=null) Modifier.semantics {
+                    modifier=Modifier.fillMaxSize().clipToBounds()
+                        .then(if(showScrollToLatest) Modifier.hazeSource(scrollHaze) else Modifier)
+                        .then(if(focusPane!=null) Modifier.semantics {
                         contentDescription="Focus pane"
                         role=Role.Button
                         onClick {focusPane();true}
@@ -356,20 +363,19 @@ internal fun MultiPaneLayout(
                 )
                 if(retiring) return@Box
                 if(!active) {
-                    if(pane.id in waiting || (paneFrame==null && pane.id!=liveBlock)) {
+                    if(paneWaiting) {
                         val label=Modifier.align(Alignment.Center).background(scheme.surface).padding(6.dp)
                         if(paneFrame==null) OpeningTerminalLabel(scheme.onSurfaceVariant,label,mirrored=true)
                         else Text("Reconnecting…",label,color=scheme.onSurfaceVariant,fontSize=11.sp)
-                    } else if((paneFrame?.scroll?.below ?: 0)>0) {
-                        ScrollToLatestButton(hazeState,Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                    } else if(showScrollToLatest) {
+                        ScrollToLatestButton(scrollHaze,Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             onClick={client.scrollMirror(session,window,pane.id,0,bottom=true)})
                     }
                 } else {
-                    val display by client.displayLayout.collectAsState()
-                    if(live && display.below) {
-                        ScrollToLatestButton(hazeState,Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                    if(showScrollToLatest) {
+                        ScrollToLatestButton(scrollHaze,Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             launchDestination=true,onClick=client::scrollToBottom)
-                    } else if(paneFrame==null && (!live || !display.hasScreen)) {
+                    } else if(paneFrame==null && (!live || display?.hasScreen!=true)) {
                         OpeningTerminalLabel(scheme.onSurfaceVariant,Modifier.align(Alignment.Center))
                     }
                 }

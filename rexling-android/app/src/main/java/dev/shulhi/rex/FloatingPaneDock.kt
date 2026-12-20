@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.font.FontWeight
@@ -193,7 +192,7 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
                         scaleX=collapsedWidth+(1f-collapsedWidth)*progress
                         scaleY=.66f+.34f*progress
                         alpha=(progress*2.5f).coerceAtMost(1f)
-                    }.shadow(4.dp,RoundedCornerShape(16.dp),clip=false).paneFrost(haze,RoundedCornerShape(16.dp),active=isActive)
+                    }.shadow(4.dp,CircleShape,clip=false).paneFrost(haze,CircleShape,active=isActive)
                         .clickable(enabled=enabled && expanded,role=Role.Button) {choose(pane)}
                         .semantics {
                             contentDescription=if(isActive) "Minimize floating pane: ${title(pane)}" else "Open floating pane: ${title(pane)}"
@@ -213,7 +212,6 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
                 }
             }
         }
-        val capsuleShape=RoundedCornerShape(20.dp)
         Box(Modifier.absoluteOffset {
             val at=dragged ?: resting()
             IntOffset(at.x.roundToInt(),at.y.roundToInt())
@@ -248,8 +246,8 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
             },contentAlignment=Alignment.Center) {
             TransferNoticeSurface(Modifier.size(dockWidth,dockHeight).onPlaced {onDockBounds(it.boundsInWindow())}
                 .graphicsLayer {scaleX=tapScale.value;scaleY=tapScale.value}
-                .shadow(4.dp,capsuleShape,clip=false).background(scheme.surface,capsuleShape)
-                .border(if(active!=null) 1.dp else .5.dp,if(active!=null) scheme.primary else scheme.outlineVariant,capsuleShape)
+                .shadow(4.dp,CircleShape,clip=false).background(scheme.surface,CircleShape)
+                .border(if(active!=null) 1.dp else .5.dp,if(active!=null) scheme.primary else scheme.outlineVariant,CircleShape)
                 .testTag("Floating dock capsule"),hazeState=haze,container=scheme.surface,title=null) {
                 Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.width(dockIconWidth).fillMaxHeight(),contentAlignment=Alignment.Center) {

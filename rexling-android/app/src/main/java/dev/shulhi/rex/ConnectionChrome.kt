@@ -5,7 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,12 +16,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+
+private const val TopPillFrostOpacity = .42f
 
 internal enum class ConnectionNoticeKind(val title: String) {
     CONNECTING("Connecting…"),
@@ -89,44 +94,74 @@ internal fun connectionFeedback(
     val detail=feedback.detail ?: "Input paused".takeIf {kind==ConnectionNoticeKind.RECONNECTING}
     val scheme=MaterialTheme.colorScheme
     val failed=kind.failed
+    val container=if(failed) scheme.errorContainer else scheme.primaryContainer
     val ink=if(failed) scheme.onErrorContainer else scheme.onPrimaryContainer
-    TransferNoticeSurface(modifier.semantics {liveRegion=LiveRegionMode.Polite},hazeState,
-        container=if(failed) scheme.errorContainer else scheme.primaryContainer,ink=ink,title=null) {
-        val width=if(host==null) Modifier.width(IntrinsicSize.Max) else Modifier.width(260.dp)
-        Column(
-            width.padding(horizontal=16.dp,vertical=12.dp),
-            verticalArrangement=Arrangement.spacedBy(8.dp),
-            horizontalAlignment=if(host==null) Alignment.Start else Alignment.CenterHorizontally,
-        ) {
-            if(host==null) {
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(kind.working) ConnectionLoadingCursor(ink)
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                        Text(kind.title,style=UploadPillText)
-                        if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f))
+    val separateRetry=host==null && failed
+    val floatingPill=host==null && !permissionRequired
+    Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        val bubble=if(separateRetry) Modifier.weight(1f,fill=false) else Modifier
+        TransferNoticeSurface(bubble.semantics {liveRegion=LiveRegionMode.Polite},hazeState,
+            container=container,ink=ink,title=null,shape=if(floatingPill) CircleShape else NoticeCardShape,
+            opacity=TopPillFrostOpacity.takeIf {floatingPill},edge=floatingPill) {
+            val width=if(host==null) Modifier.width(IntrinsicSize.Max) else Modifier.width(260.dp)
+            Column(
+                width.padding(horizontal=16.dp,vertical=12.dp),
+                verticalArrangement=Arrangement.spacedBy(8.dp),
+                horizontalAlignment=if(host==null) Alignment.Start else Alignment.CenterHorizontally,
+            ) {
+                if(host==null) {
+                    val inputPaused=kind==ConnectionNoticeKind.RECONNECTING && feedback.detail==null
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
+                        verticalAlignment=if(inputPaused) Alignment.CenterVertically else Alignment.Top) {
+                        if(kind.working) ConnectionLoadingCursor(ink)
+                        if(inputPaused) {
+                            Text(buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight=FontWeight.Bold)) {append(kind.title)}
+                                withStyle(SpanStyle(fontWeight=FontWeight.Normal,color=ink.copy(alpha=.8f))) {
+                                    append(" · Input paused")
+                                }
+                            },Modifier.weight(1f,fill=false),style=UploadPillText,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        } else Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                            Text(kind.title,style=UploadPillText)
+                            if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f))
+                        }
+                    }
+                } else {
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        if(kind.working) ConnectionLoadingCursor(ink)
+                        Text(kind.title,style=UploadPillText,textAlign=TextAlign.Center)
+                    }
+                    if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f),
+                        textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    val hostInk=ink.copy(alpha=.68f)
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        ServerGlyph(host.icon,Modifier.size(13.dp),hostInk)
+                        Text(host.label,style=SettingsType.paneDetail,color=hostInk,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                 }
-            } else {
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(kind.working) ConnectionLoadingCursor(ink)
-                    Text(kind.title,style=UploadPillText,textAlign=TextAlign.Center)
-                }
-                if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f),
-                    textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
-                val hostInk=ink.copy(alpha=.68f)
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    ServerGlyph(host.icon,Modifier.size(13.dp),hostInk)
-                    Text(host.label,style=SettingsType.paneDetail,color=hostInk,maxLines=1,overflow=TextOverflow.Ellipsis)
+                if((failed && !separateRetry) || permissionRequired) {
+                    OutlinedButton(
+                        onClick=onRetry,modifier=Modifier.fillMaxWidth(),
+                        border=BorderStroke(1.dp,ink.copy(alpha=.55f)),
+                        colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),
+                    ) {
+                        Text(if(permissionRequired) "Allow access" else "Retry",style=SettingsType.section)
+                    }
                 }
             }
-            if(failed || permissionRequired) {
-                OutlinedButton(
-                    onClick=onRetry,modifier=Modifier.fillMaxWidth(),
-                    border=BorderStroke(1.dp,ink.copy(alpha=.55f)),
-                    colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),
-                ) {
-                    Text(if(permissionRequired) "Allow access" else "Retry",style=SettingsType.section)
-                }
+        }
+        if(separateRetry) {
+            val localHaze=remember {dev.chrisbanes.haze.HazeState()}
+            OutlinedButton(
+                onClick=onRetry,
+                modifier=Modifier.heightIn(min=48.dp)
+                    .paneFrost(hazeState ?: localHaze,CircleShape,edge=false,tint=container,opacity=TopPillFrostOpacity),
+                shape=CircleShape,
+                border=BorderStroke(1.dp,ink.copy(alpha=.55f)),
+                colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),
+                contentPadding=PaddingValues(horizontal=12.dp),
+            ) {
+                Text("Retry",style=SettingsType.paneDetail)
             }
         }
     }
@@ -163,7 +198,9 @@ internal fun connectionFeedback(
     Box(Modifier.size(16.dp).onGloballyPositioned { coordinates ->
         if (coordinates.isAttached && reportPosition != null) {
             val center = coordinates.localToScreen(Offset(coordinates.size.width / 2f, coordinates.size.height / 2f))
-            if (center.x.isFinite() && center.y.isFinite()) reportPosition(LaunchLoadingPosition(center, openingTerminal, color.toArgb()))
+            if (center.x.isFinite() && center.y.isFinite()) {
+                reportPosition(LaunchLoadingPosition(center, openingTerminal, color.toArgb()))
+            }
         }
     }, content = content)
 }
@@ -189,7 +226,7 @@ internal fun connectionFeedback(
     val localHaze=remember {dev.chrisbanes.haze.HazeState()}
     LaunchedEffect(showing) {notify(showing)}
     DisposableEffect(Unit) {onDispose {notify(false)}}
-    if(showing) Row(modifier.paneFrost(hazeState ?: localHaze,RoundedCornerShape(18.dp),edge=false).padding(start=11.dp,end=8.dp),
+    if(showing) Row(modifier.paneFrost(hazeState ?: localHaze,CircleShape,edge=false).padding(start=11.dp,end=8.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
         Text("Sized by another client"+(dimensions?.let {" · ${it.first}×${it.second}"} ?: ""),fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Take over",Modifier.clickable(onClick=onTake).padding(vertical=9.dp),fontSize=10.sp,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.primary)
@@ -197,16 +234,4 @@ internal fun connectionFeedback(
 }
 @Composable internal fun OwnershipMenuItem(controlled: Boolean,enabled: Boolean,onClick: ()->Unit) {
     TerminalMenuItem(if(controlled) "Release control" else "Take control",ChromeIcon.POINTER,enabled=enabled,onClick=onClick)
-}
-@Composable internal fun ReadyNotice(epoch: Long,controlled: Boolean,ready: Boolean,modifier: Modifier=Modifier,hazeState: dev.chrisbanes.haze.HazeState?=null,onVisibleChange: (Boolean)->Unit={}) {
-    var shown by remember {mutableLongStateOf(0)};var visible by remember {mutableStateOf(false)}
-    LaunchedEffect(epoch,controlled,ready) {
-        if(epoch>shown && controlled && ready) {shown=epoch;visible=true;try {delay(1400)} finally {visible=false}}
-    }
-    val notify by rememberUpdatedState(onVisibleChange)
-    val localHaze=remember {dev.chrisbanes.haze.HazeState()}
-    LaunchedEffect(visible) {notify(visible)}
-    DisposableEffect(Unit) {onDispose {notify(false)}}
-    if(visible) Text("Ready to type",modifier.paneFrost(hazeState ?: localHaze,RoundedCornerShape(12.dp),tint=MaterialTheme.colorScheme.primaryContainer,edge=false).padding(horizontal=12.dp,vertical=5.dp),
-        fontSize=10.sp,color=MaterialTheme.colorScheme.onPrimaryContainer)
 }

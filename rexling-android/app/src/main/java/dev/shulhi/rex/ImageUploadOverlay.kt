@@ -4,6 +4,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,6 +14,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
@@ -24,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 internal val UploadPillText=SettingsType.row.copy(fontSize=12.sp,lineHeight=18.sp,letterSpacing=0.sp,fontWeight=FontWeight.SemiBold)
+internal val NoticeCardShape=RoundedCornerShape(20.dp)
 
 @Composable internal fun ImageUploadOverlay(status: ImageUploadStatus,onRetry: ()->Unit,onCancel: ()->Unit,modifier: Modifier=Modifier,retryable: Boolean=true,hazeState: dev.chrisbanes.haze.HazeState?=null) {
     val localHaze=remember {dev.chrisbanes.haze.HazeState()}
@@ -37,7 +40,8 @@ internal val UploadPillText=SettingsType.row.copy(fontSize=12.sp,lineHeight=18.s
     val container by animateColorAsState(if(success) Color(0xffdef2e5) else Color(0xffe5edff),tween(200),label="Upload success fill")
     val accent by animateColorAsState(if(success) green else scheme.primary,tween(200),label="Upload success ring")
     val titleColor by animateColorAsState(if(success) Color(0xff1e7143) else ink,tween(200),label="Upload success text")
-    TransferNoticeSurface(modifier,hazeState ?: localHaze,container,ink,"File upload") {
+    TransferNoticeSurface(modifier,hazeState ?: localHaze,container,ink,"File upload",
+        shape=if(failed) NoticeCardShape else CircleShape) {
         Column(Modifier.animateContentSize(spring(dampingRatio=.9f,stiffness=500f),alignment=Alignment.BottomEnd)) {
             Row(Modifier.then(if(failed) Modifier.fillMaxWidth() else Modifier)
                 .padding(start=8.dp,end=if(success) 8.dp else 2.dp).heightIn(min=32.dp),
@@ -122,9 +126,9 @@ private fun uploadTextTransition() =
 /** Shared compact blue surface used by upload and forwarding notices. */
 @Composable internal fun TransferNoticeSurface(modifier: Modifier,hazeState: dev.chrisbanes.haze.HazeState?,
     container: Color=Color(0xffe5edff),ink: Color=Color(0xff202a3c),title: String?,
-    content: @Composable ()->Unit) {
+    shape: Shape=CircleShape,opacity: Float?=null,edge: Boolean=false,content: @Composable ()->Unit) {
     val localHaze=remember {dev.chrisbanes.haze.HazeState()}
-    Surface(modifier.widthIn(max=280.dp).paneFrost(hazeState ?: localHaze,RoundedCornerShape(20.dp),edge=false,tint=container)
+    Surface(modifier.widthIn(max=280.dp).paneFrost(hazeState ?: localHaze,shape,edge=edge,tint=container,opacity=opacity)
         .then(if(title!=null) Modifier.semantics {paneTitle=title} else Modifier),
-        shape=RoundedCornerShape(20.dp),color=Color.Transparent,contentColor=ink,content=content)
+        shape=shape,color=Color.Transparent,contentColor=ink,content=content)
 }

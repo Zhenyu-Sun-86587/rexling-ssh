@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
@@ -276,26 +277,29 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
 ) {
     val scheme=MaterialTheme.colorScheme
     val reportTarget=LocalLaunchLatestTarget.current.takeIf {launchDestination}
-    val targetModifier=if(reportTarget==null) Modifier else Modifier.onGloballyPositioned {coordinates->
-        reportTarget {
-            if(!coordinates.isAttached) null else {
+    val targetModifier=if(reportTarget==null) Modifier else {
+        val location=remember {arrayOfNulls<LayoutCoordinates>(1)}
+        val ink by rememberUpdatedState(scheme.onSurface)
+        DisposableEffect(reportTarget) {
+            reportTarget {
+                val coordinates=location[0]?.takeIf {it.isAttached} ?: return@reportTarget null
                 val center=coordinates.localToScreen(Offset(coordinates.size.width/2f,coordinates.size.height/2f))
                 val halfWidth=coordinates.size.width/16f
                 val halfHeight=coordinates.size.height/8f
                 if(!center.x.isFinite() || !center.y.isFinite()) null else
                     LaunchCursor(RectF(center.x-halfWidth,center.y-halfHeight,center.x+halfWidth,center.y+halfHeight),
-                        scheme.primary.toArgb())
+                        ink.toArgb())
             }
+            onDispose {location[0]=null}
         }
+        Modifier.onGloballyPositioned {location[0]=it}
     }
     Box(modifier.size(48.dp).then(targetModifier).clickable(role=Role.Button,onClick=onClick)
         .semantics {contentDescription="Scroll to latest"},contentAlignment=Alignment.Center) {
-        TransferNoticeSurface(Modifier.size(36.dp).shadow(4.dp,CircleShape,clip=false)
-            .background(scheme.surface,CircleShape).border(.5.dp,scheme.outlineVariant,CircleShape),
-            hazeState,container=scheme.surface,title=null) {
-            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
-                ChromeSymbol(ChromeIcon.CHEVRONS_DOWN,color=scheme.primary)
-            }
+        Box(Modifier.size(36.dp).shadow(4.dp,CircleShape,clip=false)
+            .paneFrost(hazeState,CircleShape,tint=scheme.surfaceVariant,opacity=.58f,blur=16.dp),
+            contentAlignment=Alignment.Center) {
+            ChromeSymbol(ChromeIcon.CHEVRONS_DOWN,color=scheme.onSurface)
         }
     }
 }
