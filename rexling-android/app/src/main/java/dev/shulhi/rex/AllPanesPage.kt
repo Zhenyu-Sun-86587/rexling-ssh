@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,6 +23,8 @@ import androidx.compose.ui.unit.dp
 
 @Composable internal fun SwitcherSearchField(
     query: String, onQuery: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier,
+    keyboardOptions: KeyboardOptions=KeyboardOptions.Default,keyboardActions: KeyboardActions=KeyboardActions.Default,
+    trailing: (@Composable ()->Unit)?=null,
 ) {
     val colors = MaterialTheme.colorScheme
     val searchStyle = SettingsType.paneTitle.copy(fontWeight = FontWeight.Normal)
@@ -30,6 +34,8 @@ import androidx.compose.ui.unit.dp
             .background(colors.surfaceVariant.copy(alpha = .45f)).padding(horizontal = 12.dp, vertical = 10.dp),
         textStyle = searchStyle.copy(color = colors.onSurface),
         singleLine = true,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
         cursorBrush = SolidColor(colors.primary),
         decorationBox = { field ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -39,6 +45,7 @@ import androidx.compose.ui.unit.dp
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     field()
                 }
+                trailing?.invoke()
             }
         },
     )

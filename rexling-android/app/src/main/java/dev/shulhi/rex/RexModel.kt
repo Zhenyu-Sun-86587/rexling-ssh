@@ -548,6 +548,28 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         connectServer(target.server.id)
         activeClient.selectSession(target.session.id)
     }
+    internal fun refreshSessionTabs(target: SessionTarget) {
+        connections[target.server.id]?.takeIf {it.savedEndpoint==target.server.endpoint}?.refreshSessionTabs(target.session.id)
+    }
+    internal fun openSessionTab(target: SessionTarget,tab: SessionTab): Boolean {
+        val client=connections[target.server.id] ?: return false
+        val latest=sessionTargets.firstOrNull {it.key==target.key && it.server.endpoint==target.server.endpoint} ?: return false
+        val block=latest.tabItems?.firstOrNull {it.id==tab.id}?.block?.takeIf {it.isNotBlank()} ?: return false
+        if(!client.state.value.connected || client.state.value.creating || client.savedEndpoint!=target.server.endpoint) return false
+        if(activeServerId==target.server.id && client.state.value.selectedSession!=target.session.id) rememberLastSession()
+        connectServer(target.server.id)
+        client.openPane(target.session.id,block)
+        return true
+    }
+    internal fun createSessionTab(target: SessionTarget): Boolean {
+        val client=connections[target.server.id] ?: return false
+        val state=client.state.value
+        if(!state.connected || state.creating || client.navigationRequest.pending || client.savedEndpoint!=target.server.endpoint ||
+            state.sessions.none {it.id==target.session.id}) return false
+        if(activeServerId==target.server.id && state.selectedSession!=target.session.id) rememberLastSession()
+        connectServer(target.server.id)
+        return client.createTabInSession(target.session.id)
+    }
     internal fun renameSession(target: SessionTarget,label: String): Boolean {
         if(closingSessionKey.isNotBlank() || renamingSessionKey.isNotBlank()) return false
         sessionActionError=""

@@ -429,6 +429,7 @@ struct Actor {
     dirty: bool,
     preview_task: Option<PreviewTask>,
     summary_task: Option<SummaryTask>,
+    pending_tab_details: BTreeSet<String>,
     pane_catalog_task: Option<SummaryTask>,
     pane_catalog: Value,
     activity_open: bool,
@@ -511,6 +512,7 @@ impl Actor {
             dirty: false,
             preview_task: None,
             summary_task: None,
+            pending_tab_details: BTreeSet::new(),
             pane_catalog_task: None,
             pane_catalog: Value::Null,
             activity_open:false,monitoring:false,activity_task:None,activity_refresh:tokio::time::Instant::now(),
@@ -747,7 +749,26 @@ impl Actor {
                 },
                 result=async {match &mut self.summary_task {Some(task)=>task.await,None=>pending().await}}=>{
                     self.summary_task=None;
-                    if let Ok(details)=result {self.session_details=details;self.publish();}
+                    if let Ok(details)=result {
+                        if let Some(details)=details.as_object() {
+                            for (id,detail) in details {
+                                let mut updated=detail.clone();
+                                if let Some(tabs)=updated["tabItems"].as_array_mut() {
+                                    for tab in tabs {
+                                        if tab["programs"].is_null() {
+                                            if let Some(old)=self.session_details[id]["tabItems"].as_array().into_iter().flatten()
+                                                .find(|old| old["id"]==tab["id"] && old["block"]==tab["block"]) {
+                                                for field in ["programs","title","directory"] { tab[field]=old[field].clone(); }
+                                            }
+                                        }
+                                    }
+                                }
+                                self.session_details[id]=updated;
+                            }
+                        }
+                        self.publish();
+                    }
+                    self.start_tab_details();
                 },
                 result=async {match &mut self.pane_catalog_task {Some(task)=>task.await,None=>pending().await}}=>{
                     self.pane_catalog_task=None;
@@ -851,6 +872,14 @@ impl Actor {
         }
         self.disconnect().await;
     }
+    fn start_tab_details(&mut self) {
+        if self.summary_task.is_some() || self.phase != "connected" { return; }
+        let Some(endpoint) = self.endpoint.clone() else { return };
+        let Some(id) = self.pending_tab_details.pop_first() else { return };
+        let own = self.control.as_ref().and_then(Control::client_id).unwrap_or("").to_owned();
+        self.summary_task = Some(summary_task(endpoint, json!([{"session_id":id}]), own, true));
+    }
+
     async fn close_retained_floating(&mut self) {
         if let Some(mut pane)=self.retained_floating.take() {
             let _=tokio::time::timeout(Duration::from_secs(2),pane.data.close()).await;
@@ -871,6 +900,7 @@ impl Actor {
         self.connect_task=None;self.other_owner=false;
         self.preview_task = None;
         self.summary_task = None;
+        self.pending_tab_details.clear();
         self.pane_catalog_task = None;
         self.pane_catalog = Value::Null;
         self.activity_task=None;
@@ -906,6 +936,7 @@ impl Actor {
         self.connect_task=None;self.other_owner=false;
         self.preview_task = None;
         self.summary_task = None;
+        self.pending_tab_details.clear();
         self.pane_catalog_task = None;
         self.activity_task=None;
         self.program_task = None;
@@ -1037,6 +1068,7 @@ impl Actor {
         self.preview_task = None;
         self.program_task = None;
         self.summary_task = None;
+        self.pending_tab_details.clear();
         self.preview_updates.clear();
         if let Ok(mut shared) = self.shared.lock() {
             shared.pending_previews.clear();
@@ -1661,18 +1693,17 @@ impl Actor {
             }
             "sessions_info" => {
                 if self.phase == "connected" {
-                    let sessions = self.sessions.clone();
-                    let own = self
-                        .control
-                        .as_ref()
-                        .and_then(Control::client_id)
-                        .unwrap_or("")
-                        .to_owned();
-                    self.summary_task = Some(summary_task(
-                        self.endpoint.clone().context("no server")?,
-                        sessions,
-                        own,
-                    ));
+                    if let Some(id) = value["session"].as_str() {
+                        if self.sessions.as_array().into_iter().flatten().any(|session| session["session_id"]==id) {
+                            self.pending_tab_details.insert(id.to_owned());
+                            self.start_tab_details();
+                        }
+                    } else if self.summary_task.is_none() {
+                        let own = self.control.as_ref().and_then(Control::client_id).unwrap_or("").to_owned();
+                        self.summary_task = Some(summary_task(
+                            self.endpoint.clone().context("no server")?, self.sessions.clone(), own, false,
+                        ));
+                    }
                 }
             }
             "pane_catalog" => {
@@ -1846,7 +1877,6 @@ impl Actor {
                 if self.selected_session != session {
                     self.undo_close = None;
                     self.preview_task = None;
-                    self.summary_task = None;
                     self.program_task = None;
                     self.programs = json!({});
                     self.directories = json!({});self.titles=json!({});self.working=json!([]);self.title_owners=json!({});self.title_events.clear();self.process_events.clear();
@@ -1881,6 +1911,11 @@ impl Actor {
                 self.awaiting_pane_selection = false;
                 self.set_view(&attached["view"]);
                 self.error.clear();
+                if value["createTab"] == true {
+                    let args = self.new_tab_arguments();
+                    self.create_terminal("session.new_window",args,false).await?;
+                    return Ok(());
+                }
                 if let Some(block)=value["block"].as_str() {
                     ensure!(self.windows.as_array().into_iter().flatten().any(|w|w["blocks"].as_array().into_iter().flatten().any(|b|b["id"]==block)),"This pane is no longer available. Refresh activity.");
                     if value["restoreMinimized"] == true { self.restore_minimized(block).await?; }
@@ -1973,12 +2008,8 @@ impl Actor {
                     value["session"].as_str() == Some(self.selected_session.as_str()),
                     "The selected session changed; try again"
                 );
-                let layout = json!({"block":{"flavor":"com.superlogical.terminal.shell"}});
                 let (method, args) = if value["type"] == "new_tab" {
-                    (
-                        "session.new_window",
-                        json!({"session_id":self.selected_session,"window_label":format!("Terminal {}", self.windows.as_array().map_or(0, Vec::len) + 1),"layout":layout,"focus":false}),
-                    )
+                    ("session.new_window",self.new_tab_arguments())
                 } else {
                     let anchor=split_anchor(&self.windows,&value)?;
                     (
@@ -1986,25 +2017,8 @@ impl Actor {
                         new_split_arguments(&self.selected_session,anchor,&value)?,
                     )
                 };
-                self.creating = true;
-                self.error.clear();
-                self.publish();
-                // Creation is sent once. A lost reply must never duplicate a shell.
-                let result = self
-                    .control
-                    .as_mut()
-                    .context("not connected")?
-                    .call(method, args)
-                    .await?;
-                let block = result["block_ids"][0]
-                    .as_str()
-                    .context("Server created no terminal block")?
-                    .to_owned();
                 let keep_tiled=value["type"]=="new_pane" && value["keepTiled"]==true;
-                if keep_tiled {self.refresh_view().await?;}
-                self.open_block_with_layout(block,keep_tiled).await?;
-                self.creating = false;
-                self.publish();
+                self.create_terminal(method,args,keep_tiled).await?;
             }
             "theme" => {
                 let args = value["args"].clone();
@@ -2207,6 +2221,25 @@ impl Actor {
     async fn open_block(&mut self, block: String) -> Result<()> {
         self.open_block_with_layout(block,false).await
     }
+    fn new_tab_arguments(&self) -> Value {
+        json!({"session_id":self.selected_session,"window_label":format!("Terminal {}", self.windows.as_array().map_or(0, Vec::len) + 1),
+            "layout":{"block":{"flavor":"com.superlogical.terminal.shell"}},"focus":false})
+    }
+
+    async fn create_terminal(&mut self,method: &str,args: Value,keep_tiled: bool) -> Result<()> {
+        self.creating = true;
+        self.error.clear();
+        self.publish();
+        // A lost creation reply must never duplicate a shell.
+        let result = self.control.as_mut().context("not connected")?.call(method,args).await?;
+        let block = result["block_ids"][0].as_str().context("Server created no terminal block")?.to_owned();
+        if keep_tiled {self.refresh_view().await?;}
+        self.open_block_with_layout(block,keep_tiled).await?;
+        self.creating = false;
+        self.publish();
+        Ok(())
+    }
+
     async fn restore_minimized(&mut self, block: &str) -> Result<()> {
         if let Some((_, pane)) = minimized_pane(&self.windows, block) {
             let layer = pane["layerId"].as_str().context("Floating layer is unavailable")?.to_owned();
@@ -2579,7 +2612,7 @@ fn program_task(endpoint: Endpoint, session: String, ids: Vec<String>) -> Progra
         .context("program metadata timed out")?
     })
 }
-fn summary_task(endpoint: Endpoint, sessions: Value, own: String) -> SummaryTask {
+fn summary_task(endpoint: Endpoint, sessions: Value, own: String, enrich_tabs: bool) -> SummaryTask {
     Box::pin(async move {
         tokio::time::timeout(Duration::from_secs(8), async {
             let mut control = Control::connect(endpoint, None, Trace::default()).await?;
@@ -2654,9 +2687,37 @@ fn summary_task(endpoint: Endpoint, sessions: Value, own: String) -> SummaryTask
                         .flat_map(|l| l["blocks"].as_array().into_iter().flatten())
                         .filter(|b| b["creator_name"] == "com.superlogical.terminal")
                         .count();
+                    let mut tab_items: Vec<_> = windows.as_array().into_iter().flatten().filter_map(|window| {
+                        let window_id = window["window_id"].as_str()?;
+                        let focused = window["focused_block_id"].as_str();
+                        let block = window["layers"].as_array().into_iter().flatten()
+                            .filter(|layer| layer["state"] != "minimized")
+                            .flat_map(|layer| layer["blocks"].as_array().into_iter().flatten())
+                            .filter(|block| block["creator_name"] == "com.superlogical.terminal")
+                            .filter_map(|block| Some((block["block_id"].as_str()?, block["label"].as_str())))
+                            .min_by_key(|(id, _)| Some(*id) != focused);
+                        let (block_id, fallback) = block.unwrap_or(("", None));
+                        Some(json!({"id":window_id,"label":window["label"],"block":block_id,"paneLabel":fallback}))
+                    }).collect();
+                    if enrich_tabs {
+                        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+                        for tab in &mut tab_items {
+                            let Some(block) = tab["block"].as_str().filter(|id| !id.is_empty()) else { continue };
+                            let metadata = tokio::time::timeout_at(deadline, async {
+                                let process = control.terminal(id, block, "process", json!({})).await.unwrap_or(Value::Null);
+                                let title = control.terminal(id, block, "title", json!({})).await.unwrap_or(Value::Null);
+                                (process, title)
+                            }).await;
+                            let Ok((process,title)) = metadata else { break };
+                            if process.is_null() && title.is_null() { continue; }
+                            tab["programs"] = program_candidates(&process, &Value::Null, &title);
+                            tab["title"] = json!(program_title(&process, &Value::Null, &title));
+                            tab["directory"] = json!(program_directory(&process));
+                        }
+                    }
                     details.insert(
                         id.to_owned(),
-                        json!({"attachment":attachment,"tabs":tabs,"panes":panes}),
+                        json!({"attachment":attachment,"tabs":tabs,"panes":panes,"tabItems":tab_items}),
                     );
                     let _ = control
                         .call("session.detach", json!({"session_id":id}))
@@ -3673,6 +3734,12 @@ mod tests {
             let summary = wait(&app, |v| v["sessionDetails"][id]["tabs"] == 2);
             assert_eq!(summary["sessionDetails"][id]["panes"], 3);
             assert_eq!(summary["sessionDetails"][id]["attachment"], "this device");
+            let tab_targets = summary["sessionDetails"][id]["tabItems"].as_array().unwrap();
+            assert_eq!(tab_targets.len(), 2);
+            for (tab, window) in tab_targets.iter().zip(pane["windows"].as_array().unwrap()) {
+                assert_eq!(tab["id"], window["id"]);
+                assert!(window["blocks"].as_array().unwrap().iter().any(|block| block["id"] == tab["block"]));
+            }
             let metadata = wait(&app, |v| {
                 v["programs"].as_object().is_some_and(|p| p.len() == 3)
             });

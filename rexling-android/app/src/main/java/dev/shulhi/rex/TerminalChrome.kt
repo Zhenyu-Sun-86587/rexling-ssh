@@ -92,7 +92,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRON, CHEVRONS_DOWN, SESSIONS, SWITCH_SESSIONS, LAST_WORKSPACE, SCAN_QR, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
+internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HOSTS, ONLINE_HOSTS, CURRENT_HOST, CHEVRON, CHEVRONS_DOWN, SESSIONS, SWITCH_SESSIONS, LAST_WORKSPACE, SCAN_QR, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
 
 @Composable internal fun ChromeSymbol(icon: ChromeIcon, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     Canvas(modifier.size(19.dp)) {
@@ -123,6 +123,19 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
                 if(right) line(12f,4f,12f,20f) else line(3f,12f,21f,12f)
             }
             ChromeIcon.SEARCH -> { drawCircle(color,6f*u,Offset(10f*u,10f*u),style=Stroke(width));line(15f,15f,21f,21f) }
+            ChromeIcon.ALL_HOSTS -> {
+                line(4f,9f,12f,4f);line(12f,4f,20f,9f)
+                line(20f,9f,12f,14f);line(12f,14f,4f,9f)
+                line(4f,13f,12f,18f);line(12f,18f,20f,13f)
+                line(4f,17f,12f,22f);line(12f,22f,20f,17f)
+            }
+            ChromeIcon.ONLINE_HOSTS -> {
+                line(3f,16f,9f,10f);line(9f,10f,14f,14f);line(14f,14f,21f,7f)
+            }
+            ChromeIcon.CURRENT_HOST -> {
+                drawCircle(color,8f*u,Offset(12f*u,12f*u),style=Stroke(width))
+                drawCircle(color,3f*u,Offset(12f*u,12f*u))
+            }
             ChromeIcon.CHEVRON -> {line(7f,10f,12f,15f);line(12f,15f,17f,10f)}
             ChromeIcon.CHEVRONS_DOWN -> {
                 line(7f,6f,12f,11f);line(12f,11f,17f,6f)
@@ -787,7 +800,7 @@ internal val activityButtonDiameter=41.dp
 
 @Composable internal fun TerminalActions(enabled: Boolean,activityEnabled: Boolean,
     onActivity: ()->Unit,onSwitcher: ()->Unit,attentionCount: Int=0,vertical: Boolean=false,
-    keyboard: (@Composable ()->Unit)?=null) {
+    sidebarOrder: Boolean=false,keyboard: (@Composable ()->Unit)?=null) {
     // The icon-only side rail stacks these actions.
     @Composable fun Group(content: @Composable ()->Unit)=
         if(vertical) Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {content()}
@@ -799,9 +812,13 @@ internal val activityButtonDiameter=41.dp
             } else 4.dp
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(spacing)) {content()}
         }
+    val switcher: @Composable ()->Unit={
+        ChromeButton(ChromeIcon.SPLIT,"Tabs and panes",enabled,readable=activityEnabled,onClick=onSwitcher)
+    }
     Group {
         if(!vertical) keyboard?.invoke()
-        ChromeButton(ChromeIcon.SPLIT,"Tabs and panes",enabled,readable=activityEnabled,onClick=onSwitcher)
+        val switcherLast=sidebarOrder && !vertical
+        if(!switcherLast) switcher()
         Box(Modifier.size(activityButtonDiameter).testTag("Activity button surface"),contentAlignment=Alignment.Center) {
             Box(Modifier.matchParentSize().clip(RoundedCornerShape(23.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled=activityEnabled,role=Role.Button,onClick=onActivity)
@@ -813,6 +830,7 @@ internal val activityButtonDiameter=41.dp
                 .background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(5.dp)).padding(1.dp)
                 .background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)).semantics {testTag="Activity unread dot"})
         }
+        if(switcherLast) switcher()
         if(vertical) keyboard?.invoke()
     }
 }

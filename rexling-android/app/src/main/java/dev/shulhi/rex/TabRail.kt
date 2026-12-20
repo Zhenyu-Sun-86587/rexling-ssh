@@ -1,21 +1,15 @@
 package dev.shulhi.rex
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
@@ -25,11 +19,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -183,9 +175,15 @@ internal enum class TabWidthClass(val title: String,val range: String,val key: S
     }
 }
 
-internal data class TabRailSessions(val targets: List<SessionTarget>,val current: String,val onSelect: (String)->Unit)
-private val sidebarLabelStyle=TextStyle(fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.sp,fontWeight=FontWeight.Normal)
-private val sidebarTabIconInset=10.5.dp
+internal data class TabRailSessions(val targets: List<SessionTarget>,val current: String,val onSelect: (String)->Unit,
+    val actions: SessionTreeActions=SessionTreeActions({}, {_,_->}),
+    val activity: Map<ServerProfile,Map<Pair<String,String>,SidebarTabActivity>> = emptyMap(),
+    val hosts: List<ServerProfile> = targets.map {it.server}.distinctBy {it.id},
+    val onlineHosts: Set<String> = targets.map {it.server.id}.toSet(),
+    val currentHost: String?=targets.firstOrNull {it.key==current}?.server?.id,
+    val hostSelection: SidebarHostSelection?=null)
+internal val sidebarLabelStyle=TextStyle(fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.sp,fontWeight=FontWeight.Normal)
+internal val sidebarTabIconInset=10.5.dp
 private const val sidebarTransitionMillis=180
 @Composable private fun sidebarDensity(windowWidthDp: Int): Density {
     val density=LocalDensity.current
@@ -204,17 +202,48 @@ private const val sidebarTransitionMillis=180
     windowWidthDp: Int=0,sessions: TabRailSessions?=null,headerOverlap: ()->Int={0},
     swipeBackdrop: PaneSwipeBackdrop?=null,hazeState: HazeState?=null,drawerWidth: Dp?=null,
     drawerHeader: (@Composable ()->Unit)?=null,wideWidth: Int?=null,onWideWidth: ((Int)->Unit)?=null,
-    onSwitchWorkspace: (()->Unit)?=null,actions: @Composable ()->Unit) = CompositionLocalProvider(LocalDensity provides sidebarDensity(windowWidthDp)) {
+    onSwitchWorkspace: (()->Unit)?=null,paneDirectory: (WindowItem,Int)->String={_,_->""},
+    actions: @Composable ()->Unit) = CompositionLocalProvider(LocalDensity provides sidebarDensity(windowWidthDp)) {
     val titles=style==TabRailStyle.TITLES
-    val wideSessions=sessions.takeIf {titles && TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE}
+    val hierarchy=sessions?.takeIf {titles && it.hosts.isNotEmpty()}
+    var query by rememberSaveable {mutableStateOf("")}
+    val hostSelection=sessions?.hostSelection ?: rememberSidebarHostSelection()
+    val hostFilter=hostSelection.mode
+    var searchFocused by remember {mutableStateOf(false)}
+    var hostFilterMenuOpen by remember(hierarchy!=null) {mutableStateOf(false)}
+    val filterHaze=remember {HazeState()}
+    val captureFilterBackdrop=rememberBackdropCapture(hostFilterMenuOpen)
+    val search=query.trim()
+    val searching=search.isNotEmpty()
+    val hostIds=hierarchy?.hosts.orEmpty().map {it.id}
+    val shownHosts=when(hostFilter) {
+        SidebarHostFilter.ALL->hostIds
+        SidebarHostFilter.ONLINE->hostIds.filter {it in hierarchy?.onlineHosts.orEmpty()}
+        SidebarHostFilter.CURRENT->hostIds.filter {it==hierarchy?.currentHost}
+        SidebarHostFilter.CUSTOM->hostIds.filter {it in hostSelection.hosts}
+    }
+    val groups=hierarchy?.let {tree->
+        val hosts=tree.hosts.filter {it.id in shownHosts}
+        val targets=if(searching) tree.targets.map {target->
+            if(target.key!=tree.current) target else target.copy(tabItems=windows.map {window->
+                val pane=selectedPane(window)
+                val block=window.blocks.getOrNull(pane)
+                SessionTab(window.id,window.label,block?.id.orEmpty(),block?.label.orEmpty(),
+                    panePrograms(window).getOrNull(pane) ?: ProgramIdentity.Loading,paneTitle(window,pane),paneDirectory(window,pane))
+            })
+        } else tree.targets
+        remember(hosts,targets,tree.current,search) {SessionCatalog.sidebarGroups(hosts,targets,tree.current,search)}
+    }.orEmpty()
+    var collapsedSessions by rememberSaveable {mutableStateOf(emptyList<String>())}
+    val sessionKeys=hierarchy?.targets.orEmpty().filter {it.server.id in shownHosts}.map {it.key}
+    LaunchedEffect(sessionKeys,hierarchy?.current,searching) {
+        if(hierarchy!=null) hierarchy.targets.forEach {target->
+            if(target.server.id in shownHosts && target.key!=hierarchy.current &&
+                (searching || target.key !in collapsedSessions)) hierarchy.actions.refreshTabs(target)
+        }
+    }
     val portrait=currentPaneOrientation()==PaneOrientation.PORTRAIT
-    val tabsAtTop=wideSessions!=null && !portrait
-    var showSessions by rememberSaveable(wideSessions!=null) {mutableStateOf(false)}
-    val switcherTransition=updateTransition(wideSessions!=null,label="Sidebar switcher")
-    // In portrait the viewport already animates. Let its bottom-aligned tabs follow
-    // that motion directly, without adding a second placement spring.
-    val tabsFollowSwitcher=portrait && (switcherTransition.isRunning ||
-        switcherTransition.currentState!=switcherTransition.targetState)
+    val tabsAtTop=hierarchy!=null && !portrait
     val wide=drawerWidth==null && TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE
     val allowResize=titles && wide && onWideWidth!=null
     val minWidth=MinWideSidebarWidth.dp
@@ -228,10 +257,9 @@ private const val sidebarTransitionMillis=180
     val atLeftEdge=atStart==(LocalLayoutDirection.current==LayoutDirection.Ltr)
     val tabAlignment=animateFloatAsState(if(tabsAtTop) 0f else 1f,
         spring(dampingRatio=.82f,stiffness=Spring.StiffnessMediumLow),label="Tab rail alignment")
-    val tabSpacing=4.dp
-    // Animate the free space above the tabs as a group. This also works when
-    // collapsing from Sessions, where there are no existing tab items to move.
-    val tabArrangement=remember(tabAlignment) {
+    val tabSpacing=if(hierarchy==null) 4.dp else 0.dp
+    // Keep the expanded hierarchy reachable from the bottom in portrait.
+    val tabArrangement=remember(tabAlignment,tabSpacing) {
         Arrangement.spacedBy(tabSpacing,Alignment.Vertical {size,space->
             ((space-size)*tabAlignment.value).roundToInt()
         })
@@ -239,6 +267,9 @@ private const val sidebarTransitionMillis=180
     val scheme=MaterialTheme.colorScheme
     val divider=scheme.outlineVariant.copy(alpha=.65f)
     val list=rememberLazyListState()
+    LaunchedEffect(search,shownHosts) {
+        if(hierarchy!=null && (searching || hostFilter!=SidebarHostFilter.ALL)) list.scrollToItem(0)
+    }
     var menuId by remember(reorderKey) {mutableStateOf<String?>(null)}
     val ids=windows.map {it.id}
     val index=ids.indexOf(selectedId)
@@ -247,33 +278,18 @@ private const val sidebarTransitionMillis=180
     val direction=LocalLayoutDirection.current
     val selectedProgress=windows.getOrNull(index)?.let(paneProgress)
     val selectedColor=terminalProgressColor(selectedProgress)
-    val leadingNewTab=onNewTab.takeUnless {tabsAtTop}
+    val leadingNewTab=onNewTab.takeUnless {hierarchy!=null}
     val leadingItems=if(leadingNewTab==null) 0 else 1
     val leadingClearance=if(leadingNewTab==null) 0 else with(density) {
         36.dp.roundToPx()+tabSpacing.roundToPx()
     }
     LaunchedEffect(ids) {menuId=null}
-    LaunchedEffect(selectedId,reorderKey,index,leadingItems,leadingClearance,showSessions) {
-        if(index>=0 && !showSessions) list.animateScrollToItem(index+leadingItems,scrollOffset=-leadingClearance)
-    }
-    val pageSwitcher: @Composable ()->Unit={
-        val edge=if(portrait) Alignment.Bottom else Alignment.Top
-        switcherTransition.AnimatedVisibility(visible={it},
-            enter=expandVertically(tween(sidebarTransitionMillis),expandFrom=edge)+fadeIn(tween(120,delayMillis=32)),
-            exit=shrinkVertically(tween(sidebarTransitionMillis),shrinkTowards=edge)+fadeOut(tween(110))) {
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=2.dp)
-                .background(scheme.surfaceVariant.copy(alpha=.45f),RoundedCornerShape(12.dp))
-                .padding(2.dp).selectableGroup()) {
-                for(sessionsTab in listOf(true,false)) {
-                    val active=showSessions==sessionsTab
-                    Box(Modifier.weight(1f).heightIn(min=36.dp)
-                        .background(if(active) scheme.primaryContainer else Color.Transparent,RoundedCornerShape(9.dp))
-                        .selectable(active,enabled=wideSessions!=null,role=Role.Tab,onClick={showSessions=sessionsTab}),
-                        contentAlignment=Alignment.Center) {
-                        Text(if(sessionsTab) "Sessions" else "Tabs",style=sidebarLabelStyle,
-                            color=if(active) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
-                    }
-                }
+    LaunchedEffect(selectedId,reorderKey,index,leadingItems,leadingClearance,hierarchy?.current) {
+        if(index>=0 && !searching) {
+            if(hierarchy==null) list.animateScrollToItem(index+leadingItems,scrollOffset=-leadingClearance)
+            else if(hierarchy.current !in collapsedSessions && groups.firstOrNull()?.sessions?.firstOrNull()?.key==hierarchy.current &&
+                list.layoutInfo.visibleItemsInfo.none {it.key==selectedId}) {
+                list.animateScrollToItem(index+2)
             }
         }
     }
@@ -281,6 +297,7 @@ private const val sidebarTransitionMillis=180
     val glass=if(glassVisible && hazeState!=null) Modifier.paneFrost(hazeState,RectangleShape,edge=false,opacity=.55f) else Modifier
     Box(Modifier.zIndex(1f).fillMaxHeight().width(drawerWidth ?: width)) {
     Column(Modifier.fillMaxSize()
+        .then(if(captureFilterBackdrop) Modifier.hazeSource(filterHaze) else Modifier)
         .onSizeChanged {swipeBackdrop?.railWidth=it.width}.then(glass)
         .drawWithContent {
             val opacity=1f-(swipeBackdrop?.reveal?.invoke() ?: 0f)
@@ -292,131 +309,178 @@ private const val sidebarTransitionMillis=180
         }
         // Reaches the screen edge under the gesture handle; its buttons stay above it.
         .then(if(extendUnderNav) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier)
-        .then(if(wideSessions!=null) Modifier.layout {measurable,constraints->
+        .then(if(hierarchy!=null && drawerWidth==null) Modifier.layout {measurable,constraints->
             // Keep the expanded sidebar's scrollable lists below the compact header.
             val inset=headerOverlap().coerceIn(0,constraints.maxHeight)
             val content=measurable.measure(constraints.offset(vertical=-inset))
             layout(content.width,content.height+inset) {content.placeRelative(0,inset)}
         } else Modifier)
+        .then(if(searchFocused && drawerWidth==null) Modifier.imePadding() else Modifier)
         .padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         if(drawerWidth!=null) drawerHeader?.invoke()
-        if(!portrait) pageSwitcher()
-        if(showSessions && wideSessions!=null) {
-            TabRailSessionList(wideSessions,Modifier.weight(1f).fillMaxWidth(),
-                alignment=if(tabsAtTop) Alignment.Top else Alignment.Bottom) {key->
-                showSessions=false
-                wideSessions.onSelect(key)
-            }
-        } else LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics {contentDescription="Tabs"}
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()
+            .semantics {contentDescription=if(hierarchy!=null) "Sessions and tabs" else "Tabs"}
             .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent)),state=list,
             contentPadding=PaddingValues(vertical=2.dp),
             verticalArrangement=tabArrangement) {
-            // Lay out the add button with the tabs so their placement can animate together.
-            if(leadingNewTab!=null) stickyHeader(key=0) {
-                val placement=if(tabsFollowSwitcher) Modifier else Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
-                Box(Modifier.fillMaxWidth().then(placement).background(scheme.surface),contentAlignment=Alignment.Center) {
-                    ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=leadingNewTab)
-                }
-            }
-            itemsIndexed(windows,key={_,w->w.id}) {i,w->
-                fun moveBy(delta: Int): Boolean {
-                    val target=i+delta
-                    if(target !in windows.indices) return false
-                    val reordered=ids.toMutableList().apply {removeAt(i);add(target,w.id)}
-                    return onMove(w.id,reordered.getOrNull(target+1))
-                }
-                val active=w.id==selectedId
-                val programs=panePrograms(w)
-                val pane=selectedPane(w)
-                val program=programs.getOrNull(pane) ?: ProgramIdentity.Loading
-                val title=program.tabTitle(w.label,w.blocks.getOrNull(pane)?.label.orEmpty(),i+1,paneTitle(w,pane))
-                val unread=tabAttention(w)
-                val progress=paneProgress(w)
-                val busy=paneWorking(w) || progress?.busy==true
-                val indicator=terminalProgressColor(progress)
-                val breathe=active && animateWorking && if(progress!=null) progress.busy && progress.percent==null else busy
-                val workPhase=rememberWorkingPhase(breathe)
-                val placement=if(tabsFollowSwitcher) Modifier else Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
-                DisposableEffect(markerWarp,w.id) {onDispose {markerWarp.forget(w.id)}}
-                Box(placement) {
-                    Row(Modifier.fillMaxWidth().height(if(titles) 44.dp else 48.dp)
-                        .background(if(active) scheme.surfaceVariant else Color.Transparent)
-                        .then(markerWarp.item(w.id,density,direction))
-                        .drawWithContent {
-                            drawContent()
-                            if(active && markerWarp.stationary(selectedId)) {
-                                val bounds=tabMarkerBounds(size,layoutDirection,vertical=true)
-                                val brightness=if(breathe) workingBarBrightness(workPhase.value) else 1f
-                                drawTabMarker(indicator,bounds.topLeft,bounds.size,progress?.percent,brightness,vertical=true)
-                            }
-                        }
-                        .semantics(mergeDescendants=true) {contentDescription="Tab $title, ${program.label}"+(progress?.let {", ${it.description}"} ?: if(busy) ", working" else "")}
-                        .semantics {
-                            selected=active
-                            if(unread>0) stateDescription="$unread new activity items"
-                            if(enabled) customActions=buildList {
-                                if(i>0) add(CustomAccessibilityAction("Move up") {moveBy(-1)})
-                                if(i<windows.lastIndex) add(CustomAccessibilityAction("Move down") {moveBy(1)})
-                            }
-                        }
-                        .combinedClickable(enabled=enabled,role=Role.Tab,onLongClickLabel="Tab options",
-                            onLongClick={menuId=w.id},onClick={onSelect(w.id)})
-                        .padding(start=sidebarTabIconInset,end=if(titles) 10.dp else 0.dp),
-                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.semantics {testTag="Tab program icon ${w.id}"},contentAlignment=Alignment.Center) {
-                            ProgramStack(programs,pane,fixedSlot=true)
-                            if(unread>0) {
-                                val iconInset=(36.dp-programStackPaintedWidth(programs.size))/2
-                                Box(Modifier.align(Alignment.TopEnd).offset(x=4.dp-iconInset,y=(-2).dp).size(10.dp)
-                                    .border(1.5.dp,if(active) scheme.surfaceVariant else scheme.surface,CircleShape)
-                                    .background(scheme.primary,CircleShape)
-                                    .semantics {testTag="Tab unread dot ${w.id}"})
-                            }
-                        }
-                        if(titles) Text(title,Modifier.weight(1f),style=sidebarLabelStyle,
-                            maxLines=2,overflow=TextOverflow.Ellipsis,
-                            color=if(active) scheme.onSurface else scheme.onSurfaceVariant)
-                    }
-                    DropdownMenu(menuId==w.id,{menuId=null},containerColor=scheme.surface,tonalElevation=0.dp) {
-                        TerminalMenuItem("Move up",ChromeIcon.UP,enabled=enabled && i>0,onClick={menuId=null;moveBy(-1)})
-                        TerminalMenuItem("Move down",ChromeIcon.DOWN,enabled=enabled && i<windows.lastIndex,onClick={menuId=null;moveBy(1)})
-                        TerminalMenuItem("Close tab",ChromeIcon.CLOSE,enabled=enabled,onClick={menuId=null;onClose(w)})
+            val tabRows: LazyListScope.(List<SessionTab>?)->Unit={matchingTabs->
+                // Lay out the add button with the tabs so their placement can animate together.
+                if(leadingNewTab!=null) stickyHeader(key=0) {
+                    val placement=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
+                    Box(Modifier.fillMaxWidth().then(placement).background(scheme.surface),contentAlignment=Alignment.Center) {
+                        ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=leadingNewTab)
                     }
                 }
-            }
-            if(tabsAtTop && onNewTab!=null) item(key=0) {
-                Box(Modifier.fillMaxWidth().animateItem(fadeInSpec=null,fadeOutSpec=null),
-                    contentAlignment=Alignment.Center) {
-                    ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=onNewTab)
+                val visible=windows.withIndex().filter {(_,window)->matchingTabs==null || matchingTabs.any {it.id==window.id}}
+                itemsIndexed(visible,key={_,item->item.value.id}) {row,item->
+                    val (i,w)=item
+                    fun moveBy(delta: Int): Boolean {
+                        val target=i+delta
+                        if(target !in windows.indices) return false
+                        val reordered=ids.toMutableList().apply {removeAt(i);add(target,w.id)}
+                        return onMove(w.id,reordered.getOrNull(target+1))
+                    }
+                    val active=w.id==selectedId
+                    val programs=panePrograms(w)
+                    val pane=selectedPane(w)
+                    val program=programs.getOrNull(pane) ?: ProgramIdentity.Loading
+                    val title=program.tabTitle(w.label,w.blocks.getOrNull(pane)?.label.orEmpty(),i+1,paneTitle(w,pane))
+                    val unread=tabAttention(w)
+                    val progress=paneProgress(w)
+                    val busy=paneWorking(w) || progress?.busy==true
+                    val indicator=terminalProgressColor(progress)
+                    val showMarker=active || (hierarchy!=null && busy)
+                    val breathe=showMarker && animateWorking && if(progress!=null) progress.busy && progress.percent==null else busy
+                    val workPhase=rememberWorkingPhase(breathe)
+                    val placement=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
+                    DisposableEffect(markerWarp,w.id) {onDispose {markerWarp.forget(w.id)}}
+                    val group=if(hierarchy!=null) Modifier.padding(start=12.dp,end=6.dp).clip(sessionTabShape(row,visible.size)) else Modifier
+                    Box(placement.then(group)) {
+                        Row(Modifier.fillMaxWidth().height(if(hierarchy!=null) 38.dp else if(titles) 44.dp else 48.dp)
+                            .background(if(active) scheme.surfaceVariant else if(hierarchy!=null) scheme.surfaceVariant.copy(alpha=.42f) else Color.Transparent)
+                            .then(markerWarp.item(w.id,density,direction))
+                            .drawWithContent {
+                                drawContent()
+                                if(hierarchy!=null && row<visible.lastIndex) {
+                                    val stroke=.5.dp.toPx()
+                                    drawLine(divider,Offset(48.dp.toPx(),size.height-stroke/2),
+                                        Offset(size.width-10.dp.toPx(),size.height-stroke/2),strokeWidth=stroke)
+                                }
+                                if(showMarker && (!active || markerWarp.stationary(selectedId))) {
+                                    val bounds=tabMarkerBounds(size,layoutDirection,vertical=true)
+                                    val brightness=if(breathe) workingBarBrightness(workPhase.value) else 1f
+                                    drawTabMarker(indicator,bounds.topLeft,bounds.size,progress?.percent,brightness,vertical=true)
+                                }
+                            }
+                            .semantics(mergeDescendants=true) {contentDescription="Tab $title, ${program.label}"+(progress?.let {", ${it.description}"} ?: if(busy) ", working" else "")}
+                            .semantics {
+                                selected=active
+                                if(unread>0) stateDescription="$unread new activity items"
+                                if(enabled) customActions=buildList {
+                                    if(i>0) add(CustomAccessibilityAction("Move up") {moveBy(-1)})
+                                    if(i<windows.lastIndex) add(CustomAccessibilityAction("Move down") {moveBy(1)})
+                                }
+                            }
+                            .combinedClickable(enabled=enabled,role=Role.Tab,onLongClickLabel="Tab options",
+                                onLongClick={menuId=w.id},onClick={onSelect(w.id)})
+                            .padding(start=sidebarTabIconInset,end=if(titles) 8.dp else 0.dp),
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                            SidebarTabIcon(w.id,programs,pane,unread,if(active) scheme.surfaceVariant else scheme.surface)
+                            if(hierarchy!=null) {
+                                SessionTabTitle(title,paneDirectory(w,pane),scheme.onSurface,Modifier.weight(1f))
+                            } else if(titles) Text(title,Modifier.weight(1f),style=sidebarLabelStyle,
+                                maxLines=2,overflow=TextOverflow.Ellipsis,color=if(active) scheme.onSurface else scheme.onSurfaceVariant)
+                        }
+                        DropdownMenu(menuId==w.id,{menuId=null},containerColor=scheme.surface,tonalElevation=0.dp) {
+                            TerminalMenuItem("Move up",ChromeIcon.UP,enabled=enabled && i>0,onClick={menuId=null;moveBy(-1)})
+                            TerminalMenuItem("Move down",ChromeIcon.DOWN,enabled=enabled && i<windows.lastIndex,onClick={menuId=null;moveBy(1)})
+                            TerminalMenuItem("Close tab",ChromeIcon.CLOSE,enabled=enabled,onClick={menuId=null;onClose(w)})
+                        }
+                    }
+                }
+                if(hierarchy!=null && hierarchy.actions.newTab==null && onNewTab!=null) item(key=0) {
+                    Box(Modifier.fillMaxWidth().animateItem(fadeInSpec=null,fadeOutSpec=null),
+                        contentAlignment=Alignment.Center) {
+                        ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=onNewTab)
+                    }
                 }
             }
-        }
-        if(portrait) pageSwitcher()
-        onSwitchWorkspace?.let {ChromeButton(ChromeIcon.LAST_WORKSPACE,"Switch to previous tab or session",enabled=enabled,onClick=it)}
-        HorizontalDivider(Modifier.padding(horizontal=9.dp,vertical=4.dp),thickness=.5.dp,color=divider)
-        val towardTerminal=if(atLeftEdge) -90f else 90f
-        val toggleWidth=36.dp
-        val toggleInset=(tabRailWidth(TabRailStyle.ICONS)-toggleWidth)/2
-        val toggle: @Composable ()->Unit={
-            ChromeButton(ChromeIcon.CHEVRON,if(drawerWidth!=null) "Close sidebar" else if(titles) "Show icons only" else "Show tab titles",
-                modifier=Modifier.size(toggleWidth)
-                    .graphicsLayer {rotationZ=if(titles) -towardTerminal else towardTerminal}) {
-                onStyle(if(titles) TabRailStyle.ICONS else TabRailStyle.TITLES)
+            if(hierarchy==null) tabRows(null) else {
+                if(groups.isEmpty()) item {
+                    Text(when {
+                        searching->"No matches"
+                        hostFilter==SidebarHostFilter.ONLINE->"No online hosts"
+                        hostFilter==SidebarHostFilter.CURRENT->"No current host"
+                        else->"No hosts selected"
+                    },Modifier.padding(horizontal=14.dp,vertical=8.dp),
+                        style=sidebarLabelStyle,color=scheme.onSurfaceVariant)
+                }
+                sessionTree(groups,hierarchy.current,if(searching) emptyList() else collapsedSessions,hierarchy.actions,
+                    hierarchy.activity,animateWorking,hierarchy.onlineHosts,
+                sessionRow={target->
+                    val expanded=searching || target.key !in collapsedSessions
+                    Row(Modifier.fillMaxWidth().padding(start=7.dp,end=3.dp)
+                        .heightIn(min=34.dp),verticalAlignment=Alignment.CenterVertically) {
+                        val active=target.key==hierarchy.current
+                        Text(target.session.label,Modifier.weight(1f).semantics {selected=active}
+                            .clickable(role=Role.Button,onClick={hierarchy.onSelect(target.key)})
+                            .padding(start=10.dp,top=6.dp,bottom=6.dp),style=SettingsType.paneTitle,
+                            color=if(active) scheme.primary else scheme.onSurface,
+                            fontWeight=FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        hierarchy.actions.newTab?.let {newTab->
+                            SessionAddButton(target,enabled || !active) {newTab(target)}
+                        }
+                        if(!searching) SessionExpandButton(target,expanded) {
+                            collapsedSessions=if(expanded) collapsedSessions+target.key else collapsedSessions-target.key
+                            if(!expanded && target.key!=hierarchy.current) hierarchy.actions.refreshTabs(target)
+                        }
+                    }
+                },currentTabs={tabs->tabRows(tabs.takeIf {searching})})
             }
         }
-        if(!titles) Box(Modifier.padding(bottom=4.dp)) {actions()}
-        // Center the toggle in the outer icon slot in either style.
-        val actionsInset=if(titles) 6.dp else 0.dp
-        Row(Modifier.fillMaxWidth().height(activityButtonDiameter)
-            .padding(start=if(atStart) toggleInset else actionsInset,end=if(atStart) actionsInset else toggleInset),
-            horizontalArrangement=when {
-                titles->Arrangement.SpaceBetween
-                atStart->Arrangement.Start
-                else->Arrangement.End
-            },verticalAlignment=Alignment.CenterVertically) {
-            if(atStart) toggle()
-            if(titles) Box {actions()}
-            if(!atStart) toggle()
+        if(hierarchy!=null) SidebarNavigationFilters(query,{query=it},{searchFocused=it},
+            hierarchy.hosts,shownHosts,hostFilter,filterHaze,hostFilterMenuOpen,{hostFilterMenuOpen=it},
+            onFilter={hostSelection.mode=it},onToggleHost={id->
+                val next=if(id in shownHosts) shownHosts-id else shownHosts+id
+                hostSelection.hosts=next
+                hostSelection.mode=if(next.size==hostIds.size) SidebarHostFilter.ALL else SidebarHostFilter.CUSTOM
+            })
+        if(!(searchFocused && WindowInsets.ime.getBottom(density)>0)) {
+            val switchButton: (@Composable ()->Unit)?=onSwitchWorkspace?.let {switch->
+                {ChromeButton(ChromeIcon.LAST_WORKSPACE,"Switch to previous tab or session",enabled=enabled,onClick=switch)}
+            }
+            if(!titles) switchButton?.invoke()
+            HorizontalDivider(Modifier.padding(horizontal=9.dp,vertical=4.dp),thickness=.5.dp,color=divider)
+            val towardTerminal=if(atLeftEdge) -90f else 90f
+            val toggleWidth=36.dp
+            val toggleInset=(tabRailWidth(TabRailStyle.ICONS)-toggleWidth)/2
+            val toggle: @Composable ()->Unit={
+                ChromeButton(ChromeIcon.CHEVRON,if(drawerWidth!=null) "Close sidebar" else if(titles) "Show icons only" else "Show tab titles",
+                    modifier=Modifier.size(toggleWidth)
+                        .graphicsLayer {rotationZ=if(titles) -towardTerminal else towardTerminal}) {
+                    onStyle(if(titles) TabRailStyle.ICONS else TabRailStyle.TITLES)
+                }
+            }
+            if(!titles) Box(Modifier.padding(bottom=4.dp)) {actions()}
+            val actionsInset=if(titles) 6.dp else 0.dp
+            val inlineSwitch=titles && switchButton!=null &&
+                (drawerWidth ?: width) >= toggleInset+actionsInset+toggleWidth+activityButtonDiameter+116.dp
+            Column(Modifier.fillMaxWidth()
+                .padding(start=if(atStart) toggleInset else actionsInset,end=if(atStart) actionsInset else toggleInset),
+                horizontalAlignment=if(atStart) Alignment.Start else Alignment.End) {
+                if(titles && !inlineSwitch) switchButton?.invoke()
+                Row(Modifier.fillMaxWidth().height(activityButtonDiameter),
+                    horizontalArrangement=if(atStart) Arrangement.Start else Arrangement.End,
+                    verticalAlignment=Alignment.CenterVertically) {
+                    if(atStart) toggle()
+                    if(inlineSwitch && atStart) switchButton?.invoke()
+                    if(titles) Box(Modifier.weight(1f),contentAlignment=if(atStart) Alignment.CenterEnd else Alignment.CenterStart) {
+                        actions()
+                    }
+                    if(inlineSwitch && !atStart) switchButton?.invoke()
+                    if(!atStart) toggle()
+                }
+            }
         }
     }
     if(allowResize) {
@@ -443,38 +507,4 @@ private const val sidebarTransitionMillis=180
     }
     }
 
-}
-
-@Composable private fun TabRailSessionList(sessions: TabRailSessions,modifier: Modifier,alignment: Alignment.Vertical,onSelect: (String)->Unit) {
-    val groups=remember(sessions.targets,sessions.current) {SessionCatalog.groups(sessions.targets,sessions.current,"")}
-    val scheme=MaterialTheme.colorScheme
-    LazyColumn(modifier.semantics {contentDescription="Sessions by server"},contentPadding=PaddingValues(8.dp),
-        verticalArrangement=Arrangement.spacedBy(4.dp,alignment)) {
-        if(groups.isEmpty()) item {
-            Text("No sessions available",Modifier.padding(8.dp),style=sidebarLabelStyle,
-                color=scheme.onSurfaceVariant)
-        }
-        for(group in groups) {
-            item(key="server:${group.server.id}") {
-                Row(Modifier.fillMaxWidth().padding(start=8.dp,end=8.dp,top=8.dp,bottom=2.dp),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    ServerGlyph(group.server.icon,Modifier.size(16.dp))
-                    Text(group.server.label,Modifier.weight(1f),style=sidebarLabelStyle,
-                        color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-                }
-            }
-            items(group.sessions,key={it.key}) {target->
-                val active=target.key==sessions.current
-                Row(Modifier.fillMaxWidth().heightIn(min=44.dp)
-                    .background(if(active) scheme.surfaceVariant else Color.Transparent,RoundedCornerShape(10.dp))
-                    .clickable(role=Role.Button,onClick={onSelect(target.key)}).semantics {selected=active}
-                    .padding(horizontal=8.dp,vertical=4.dp),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(target.session.label,Modifier.weight(1f),style=sidebarLabelStyle,
-                        maxLines=2,overflow=TextOverflow.Ellipsis)
-                    if(active) ChromeSymbol(ChromeIcon.CHECK,Modifier.size(16.dp),scheme.primary)
-                }
-            }
-        }
-    }
 }

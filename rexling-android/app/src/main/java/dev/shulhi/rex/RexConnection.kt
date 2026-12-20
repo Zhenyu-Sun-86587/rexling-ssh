@@ -418,7 +418,8 @@ internal class RexConnection(application: Application, private val scope: Corout
     }
     fun disconnect() { pendingTabOrder=null;pendingPaneOrder=null;cancelDisplay();cancelKeyRepeats();resetModifiers(); navigationRequest = NavigationRequest(); command("disconnect") }
     fun preview() = command("preview")
-    fun selectSession(id: String) {
+    fun selectSession(id: String) = selectSession(id,createTab=false)
+    private fun selectSession(id: String,createTab: Boolean) {
         presentation.flush()
         if(id.isBlank()) return
         workspace.selectSession(id)
@@ -434,7 +435,7 @@ internal class RexConnection(application: Application, private val scope: Corout
         cancelDisplay();cancelKeyRepeats();resizeJob?.cancel();activation.navigate()
         navigationRequest = NavigationRequest(session = id, id = ++navigationSerial)
         controlModifier = false; altModifier = false;shiftState=ShiftKeyState();keyboardRequest=""
-        command("session", "id" to id, "navigationId" to navigationRequest.id)
+        command("session", "id" to id, "navigationId" to navigationRequest.id,"createTab" to createTab)
     }
     fun selectBlock(id: String) = selectBlock(id,null)
     internal fun selectBlock(id: String,grid: Pair<Int,Int>?,keepTiled: Boolean=false,restoreMinimized: Boolean=false) {
@@ -515,6 +516,9 @@ internal class RexConnection(application: Application, private val scope: Corout
     }
     fun jumpLastSession() { if(state.value.sessions.any { it.id==lastSessionId }) selectSession(lastSessionId) }
     fun refreshSessionDetails() { if(state.value.connected) command("sessions_info") }
+    internal fun refreshSessionTabs(session: String) {
+        if(state.value.connected) command("sessions_info","session" to session)
+    }
     internal fun requestPaneCatalog(open: Boolean) {command("pane_catalog","open" to open)}
     fun prefetchPanes(ids: List<String>) {
         if(state.value.connected && !state.value.creating) command("peek","session" to state.value.selectedSession,"ids" to org.json.JSONArray(ids))
@@ -537,6 +541,12 @@ internal class RexConnection(application: Application, private val scope: Corout
     fun createTab() {
         val current = state.value
         if (current.connected && !current.creating && !navigationRequest.pending && current.selectedSession.isNotBlank()) {activation.navigate();resizeJob?.cancel();cancelKeyRepeats();command("new_tab", "session" to current.selectedSession)}
+    }
+    internal fun createTabInSession(id: String): Boolean {
+        val current=state.value
+        if(!current.connected || current.creating || navigationRequest.pending || current.sessions.none {it.id==id}) return false
+        if(id==current.selectedSession) createTab() else selectSession(id,createTab=true)
+        return true
     }
     fun createPane(split: PaneSplit=PaneSplit.RIGHT,anchor: String=state.value.selectedBlock,keepTiled: Boolean=false) {
         val current = state.value

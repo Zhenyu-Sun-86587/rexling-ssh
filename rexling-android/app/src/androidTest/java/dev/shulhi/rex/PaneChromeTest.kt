@@ -1,13 +1,10 @@
 package dev.shulhi.rex
 
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.font.FontWeight
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 
@@ -22,7 +19,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -282,7 +278,7 @@ class PaneChromeTest {
                 TerminalTabRail(windows,"tab",true,{actions+=it},{programs},{0},TabBarPosition.LEFT,style,
                     paneWorking={true},paneProgress={if(it.id=="progress") TerminalProgress("indeterminate",null) else null},
                     tabAttention={if(it.id=="tab") unread.intValue else 0},onStyle={style=it},animateWorking=false,onNewTab={actions+="new tab"}) {
-                    TerminalActions(true,true,{actions+="activity"},{actions+="switcher"},vertical=style==TabRailStyle.ICONS) {
+                    TerminalActions(true,true,{actions+="activity"},{actions+="switcher"},vertical=style==TabRailStyle.ICONS,sidebarOrder=true) {
                         TerminalKeyboardButton(true,true,keyboardVisible) {actions+="keyboard"}
                     }
                 }
@@ -301,25 +297,29 @@ class PaneChromeTest {
             val newTab=ui.onNodeWithContentDescription("New tab").assertIsDisplayed()
             val tabBounds=tab.fetchSemanticsNode().boundsInRoot
             val addBounds=newTab.fetchSemanticsNode().boundsInRoot
-            val railBounds=rail.fetchSemanticsNode().boundsInRoot
+            val railNode=rail.fetchSemanticsNode()
+            val railBounds=railNode.boundsInRoot
+            val railDensity=railNode.layoutInfo.density
             assertTrue(addBounds.bottom<=tabBounds.top)
             val lastTab=ui.onNodeWithContentDescription("Tab Reported progress,",substring=true)
-            assertTrue(railBounds.bottom-lastTab.fetchSemanticsNode().boundsInRoot.bottom<=with(ui.density) {4.dp.toPx()})
+            assertTrue(railBounds.bottom-lastTab.fetchSemanticsNode().boundsInRoot.bottom<=with(railDensity) {4.dp.toPx()})
             if(mode=="titles") {
                 val collapse=ui.onNodeWithContentDescription("Show icons only").fetchSemanticsNode().boundsInRoot
                 val keyboard=ui.onNodeWithContentDescription("Show keyboard").fetchSemanticsNode().boundsInRoot
                 val activity=ui.onNodeWithContentDescription("Activity").fetchSemanticsNode().boundsInRoot
-                assertEquals(railBounds.left+with(ui.density) {26.dp.toPx()},collapse.center.x,1f)
+                val switcher=ui.onNodeWithContentDescription("Tabs and panes").fetchSemanticsNode().boundsInRoot
+                assertTrue(keyboard.right<=activity.left && activity.right<=switcher.left)
+                assertEquals(railBounds.left+with(railDensity) {26.dp.toPx()},collapse.center.x,1f)
                 assertTrue(collapse.right<=keyboard.left)
                 assertEquals(collapse.center.y,keyboard.center.y,1f)
                 assertEquals(keyboard.center.y,activity.center.y,1f)
-                val circle=ui.onNodeWithTag("Activity button surface",useUnmergedTree=true)
-                    .assertWidthIsEqualTo(activityButtonDiameter).fetchSemanticsNode().boundsInRoot
-                assertEquals(with(ui.density) {6.dp.toPx()},railBounds.right-circle.right,1f)
+                ui.onNodeWithTag("Activity button surface",useUnmergedTree=true)
+                    .assertWidthIsEqualTo(activityButtonDiameter)
+                assertEquals(with(railDensity) {6.dp.toPx()},railBounds.right-switcher.right,1f)
             }
             newTab.performClick()
             val pixels=tab.captureToImage().toPixelMap()
-            val markerX=with(ui.density) {6.5.dp.toPx()}.toInt()
+            val markerX=with(railDensity) {6.5.dp.toPx()}.toInt()
             val rowCenter=pixels.height/2
             assertNotEquals("The selected tab should have an inset marker",pixels[1,rowCenter],pixels[markerX,rowCenter])
             assertEquals("The outside edge should be clear of the marker",pixels[1,pixels.height-3],pixels[1,rowCenter])
@@ -330,8 +330,8 @@ class PaneChromeTest {
             val dot=ui.onNodeWithTag("Tab unread dot tab",useUnmergedTree=true).assertIsDisplayed()
                 .assertWidthIsEqualTo(10.dp).fetchSemanticsNode().boundsInRoot
             val icon=ui.onNodeWithTag("Tab program icon tab",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
-            val paintedRight=icon.center.x+with(ui.density) {12.5.dp.toPx()}
-            val paintedTop=icon.top+with(ui.density) {3.5.dp.toPx()}
+            val paintedRight=icon.center.x+with(railDensity) {12.5.dp.toPx()}
+            val paintedTop=icon.top+with(railDensity) {3.5.dp.toPx()}
             assertTrue("The dot should overlap the icon's top-right edge",
                 dot.left<paintedRight && dot.right>paintedRight && dot.top<paintedTop && dot.bottom>paintedTop)
             listOf("Show keyboard","Tabs and panes","Activity").forEach {description->
@@ -406,146 +406,110 @@ class PaneChromeTest {
         ui.runOnIdle {assertEquals(1,created)}
     }
 
-    @Test fun wideSidebarSwitchesBetweenTabsAndSessionsWithoutResizingTheTerminal() {
+    @Test fun expandedSidebarGroupsTabsAcrossWindowWidths() {
         val mac=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
         val remote=ServerProfile("remote","Shipyard","https://remote.example",ServerIcon.CLOUD)
         val localSession=SessionTarget(mac,SessionItem("shared-id","Local work"))
-        val remoteSession=SessionTarget(remote,SessionItem("shared-id","Remote work"))
+        val offline=ServerProfile("offline","Spare host","https://offline.example",ServerIcon.CLOUD)
+        val remoteTab=SessionTab("remote-tab","Terminal 2","remote-pane",
+            program=ProgramIdentity.resolve(listOf("python")),title="Remote build",directory="~/tools")
+        val remoteSession=SessionTarget(remote,SessionItem("shared-id","Remote work"),tabItems=listOf(remoteTab))
         var windowWidth by mutableIntStateOf(800)
-        var overlap by mutableIntStateOf(0)
-        var side by mutableStateOf(TabBarPosition.LEFT)
-        var windowOrientation by mutableIntStateOf(Configuration.ORIENTATION_LANDSCAPE)
-        var current by mutableStateOf(localSession.key)
-        val selectedSessions=mutableListOf<String>()
+        var currentHost by mutableStateOf(mac.id)
+        val loaded=mutableListOf<String>()
+        val opened=mutableListOf<Pair<String,String>>()
+        val added=mutableListOf<String>()
         ui.setContent {MaterialTheme {
             var style by remember {mutableStateOf(TabRailStyle.TITLES)}
-            val rail: @Composable ()->Unit={
+            Row(Modifier.size(360.dp,480.dp)) {
                 TerminalTabRail(listOf(WindowItem("tab","Shell workspace",emptyList())),"tab",true,{},
-                    {listOf(ProgramIdentity.resolve(listOf("fish")))},{0},side,style,onStyle={style=it},
-                    onNewTab={},windowWidthDp=windowWidth,headerOverlap={overlap},sessions=TabRailSessions(listOf(localSession,remoteSession),current) {
-                        selectedSessions+=it
-                        current=it
-                    }) {}
-            }
-            val configuration=Configuration(LocalConfiguration.current).apply {orientation=windowOrientation}
-            CompositionLocalProvider(LocalConfiguration provides configuration) {
-                Row(Modifier.size(360.dp,420.dp).underWorkspaceHeader {overlap}) {
-                    if(side==TabBarPosition.LEFT) rail()
-                    Box(Modifier.weight(1f).fillMaxSize().testTag("Terminal area"))
-                    if(side==TabBarPosition.RIGHT) rail()
+                    {listOf(ProgramIdentity.resolve(listOf("fish")))},{0},TabBarPosition.LEFT,style,onStyle={style=it},
+                    onNewTab={},windowWidthDp=windowWidth,wideWidth=224,animateWorking=false,onSwitchWorkspace={},
+                    sessions=TabRailSessions(listOf(localSession,remoteSession),localSession.key,{},
+                        SessionTreeActions({loaded+=it.key},{session,tab->opened+=session.key to tab.id},
+                            newTab={added+=it.key}),
+                        activity=mapOf(remote to mapOf((remoteSession.session.id to remoteTab.id) to SidebarTabActivity(2,true,null))),
+                        hosts=listOf(mac,remote,offline),currentHost=currentHost)) {
+                    TerminalActions(true,true,{},{},vertical=style==TabRailStyle.ICONS,sidebarOrder=true) {
+                        TerminalKeyboardButton(true,true,false) {}
+                    }
                 }
+                Box(Modifier.weight(1f).fillMaxSize().testTag("Terminal area"))
             }
         }}
-        val tabs=ui.onNodeWithText("Tabs")
-        val sessions=ui.onNodeWithText("Sessions")
+        val currentTab=ui.onNodeWithContentDescription("Tab Shell workspace,",substring=true)
         val terminal=ui.onNodeWithTag("Terminal area")
-        val tabsList=ui.onNodeWithContentDescription("Tabs")
-        val activeTab=ui.onNodeWithContentDescription("Tab Shell workspace, Fish",substring=true,ignoreCase=true)
-        val newTab=ui.onNodeWithContentDescription("New tab")
-        fun bounds(node: SemanticsNodeInteraction)=node.fetchSemanticsNode().boundsInRoot
-        tabs.assertIsDisplayed().assertIsSelected()
-        assertTrue(bounds(sessions).center.x<bounds(tabs).center.x)
-        assertEquals(bounds(tabsList).center.x,bounds(newTab).center.x,1f)
-        fun assertSidebarText(node: SemanticsNodeInteraction,weight: FontWeight) {
-            val layouts=mutableListOf<TextLayoutResult>()
-            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {get->assertTrue(get(layouts))}
-            assertEquals(11.sp,layouts.single().layoutInput.style.fontSize)
-            assertEquals(0.sp,layouts.single().layoutInput.style.letterSpacing)
-            assertEquals(weight,layouts.single().layoutInput.style.fontWeight)
-        }
-        assertSidebarText(ui.onNodeWithText("Tabs",useUnmergedTree=true),FontWeight.Normal)
-        assertSidebarText(ui.onNodeWithText("Shell workspace",useUnmergedTree=true),FontWeight.Normal)
-        tabsList.assertWidthIsEqualTo(200.dp)
-        assertTrue(bounds(activeTab).top-bounds(tabsList).top<=with(ui.density) {4.dp.toPx()})
-        assertTrue(bounds(activeTab).bottom<=bounds(newTab).top)
-        val terminalBounds=terminal.fetchSemanticsNode().boundsInRoot
-        sessions.performClick().assertIsSelected()
-        assertEquals(terminalBounds,terminal.fetchSemanticsNode().boundsInRoot)
-        ui.onNodeWithText("MacBook").assertIsDisplayed()
-        ui.onNodeWithText("Shipyard").assertIsDisplayed()
-        ui.onNodeWithText("Local work").assertIsSelected()
-        assertSidebarText(ui.onNodeWithText("Local work",useUnmergedTree=true),FontWeight.Normal)
-        ui.onNodeWithText("Remote work").assertIsNotSelected().performClick()
-        tabs.assertIsSelected()
-        ui.onNodeWithContentDescription("New tab").assertIsDisplayed()
-        ui.runOnIdle {assertEquals(listOf(remoteSession.key),selectedSessions)}
-        sessions.performClick()
-        ui.onNodeWithText("Remote work").assertIsSelected()
-        val tabTop=tabs.fetchSemanticsNode().boundsInRoot.top
-        ui.runOnIdle {overlap=96}
-        assertEquals(tabTop,tabs.fetchSemanticsNode().boundsInRoot.top,1f)
-        ui.runOnIdle {overlap=0}
-
-        tabs.performClick()
-        val expandedTop=bounds(activeTab).top
-        ui.mainClock.autoAdvance=false
-        ui.onNodeWithContentDescription("Show icons only").performClick()
-        ui.mainClock.advanceTimeBy(96)
-        val movingTop=bounds(activeTab).top
-        ui.mainClock.advanceTimeBy(1000)
-        val collapsedTop=bounds(activeTab).top
-        ui.mainClock.autoAdvance=true
-        assertTrue("The tab should travel toward its collapsed position: $expandedTop, $movingTop, $collapsedTop",
-            movingTop>expandedTop && movingTop<collapsedTop)
-        sessions.assertDoesNotExist()
-        tabsList.assertWidthIsEqualTo(52.dp)
-        ui.onNodeWithContentDescription("Show tab titles").performClick()
-        tabs.assertIsSelected()
-        ui.runOnIdle {windowWidth=1000}
-        tabsList.assertWidthIsEqualTo(240.dp)
-        for((width,railWidth) in listOf(759 to 189.75.dp,720 to 180.dp,440 to 172.dp,439 to 172.dp)) {
+        for(width in listOf(800,600,400)) {
             ui.runOnIdle {windowWidth=width}
-            sessions.assertDoesNotExist()
-            tabsList.assertWidthIsEqualTo(railWidth)
-            assertTrue(bounds(newTab).bottom<=bounds(activeTab).top)
-            assertTrue(bounds(tabsList).bottom-bounds(activeTab).bottom<=with(ui.density) {4.dp.toPx()})
+            val bounds=terminal.fetchSemanticsNode().boundsInRoot
+            ui.onNodeWithContentDescription("Sessions and tabs").assertIsDisplayed()
+            val previous=ui.onNodeWithContentDescription("Switch to previous tab or session").fetchSemanticsNode().boundsInRoot
+            val chevron=ui.onNodeWithContentDescription("Show icons only").fetchSemanticsNode().boundsInRoot
+            if(width==800) {
+                val keyboard=ui.onNodeWithContentDescription("Show keyboard").fetchSemanticsNode().boundsInRoot
+                assertEquals(chevron.center.y,previous.center.y,1f)
+                assertEquals(chevron.right,previous.left,1f)
+                assertTrue(previous.right<=keyboard.left)
+            } else {
+                assertEquals(chevron.center.x,previous.center.x,1f)
+                assertTrue(previous.bottom<=chevron.top)
+            }
+            ui.onNodeWithText("Local work").assertIsDisplayed()
+            currentTab.assertIsDisplayed()
+            val tab=ui.onNodeWithText("Remote build",substring=true)
+            tab.assertIsDisplayed()
+            ui.onNodeWithContentDescription("Python",ignoreCase=true,useUnmergedTree=true).assertIsDisplayed()
+            ui.onNodeWithContentDescription("Tab Remote build, Python, working").assertIsDisplayed()
+            ui.onNodeWithTag("Tab unread dot remote-tab",useUnmergedTree=true).assertIsDisplayed()
+            ui.onNodeWithContentDescription("New tab in Remote work").performClick()
+            ui.onNodeWithContentDescription("Collapse tabs for Remote work").performClick()
+            tab.assertDoesNotExist()
+            ui.onNodeWithContentDescription("Expand tabs for Remote work").performClick()
+            tab.assertIsDisplayed().performClick()
+            assertEquals(bounds,terminal.fetchSemanticsNode().boundsInRoot)
         }
-        ui.runOnIdle {side=TabBarPosition.RIGHT;windowWidth=800}
-        val collapse=ui.onNodeWithContentDescription("Show icons only")
-        val rightToggle=bounds(collapse)
-        assertEquals(bounds(tabsList).right-with(ui.density) {26.dp.toPx()},rightToggle.center.x,1f)
-        collapse.performClick()
-        val expand=ui.onNodeWithContentDescription("Show tab titles")
-        assertEquals(rightToggle,bounds(expand))
-        assertEquals(bounds(tabsList).center.x,bounds(expand).center.x,1f)
-        expand.performClick()
-        assertEquals(rightToggle,bounds(collapse))
-
-        ui.runOnIdle {windowOrientation=Configuration.ORIENTATION_PORTRAIT}
-        val portraitSwitcher=bounds(tabs)
-        assertTrue(bounds(activeTab).bottom<=portraitSwitcher.top)
-        assertTrue(bounds(tabsList).bottom-bounds(activeTab).bottom<=with(ui.density) {4.dp.toPx()})
-        assertTrue(portraitSwitcher.bottom<=bounds(collapse).top)
-        assertEquals(rightToggle,bounds(collapse))
-        val portraitExpandedTop=bounds(activeTab).top
-        val portraitExpandedBottom=bounds(tabsList).bottom
-        ui.mainClock.autoAdvance=false
-        collapse.performClick()
-        ui.mainClock.advanceTimeBy(96)
-        val portraitMovingTop=bounds(activeTab).top
-        val portraitMovingBottom=bounds(tabsList).bottom
-        assertEquals(rightToggle,bounds(expand))
-        ui.mainClock.advanceTimeBy(1000)
-        val portraitCollapsedTop=bounds(activeTab).top
-        val portraitCollapsedBottom=bounds(tabsList).bottom
-        assertTrue("The tabs should move with the switcher as it closes. " +
-            "Tab top $portraitExpandedTop → $portraitMovingTop → $portraitCollapsedTop. " +
-            "List bottom $portraitExpandedBottom → $portraitMovingBottom → $portraitCollapsedBottom.",
-            portraitMovingTop>portraitExpandedTop && portraitMovingTop<portraitCollapsedTop)
-        expand.performClick()
-        ui.mainClock.advanceTimeBy(96)
-        val portraitOpeningTop=bounds(activeTab).top
-        assertTrue("The tabs should follow the switcher as it opens",
-            portraitOpeningTop<portraitCollapsedTop && portraitOpeningTop>portraitExpandedTop)
-        ui.mainClock.advanceTimeBy(1000)
-        ui.mainClock.autoAdvance=true
-        assertEquals(portraitSwitcher,bounds(tabs))
-        sessions.performClick().assertIsSelected()
-        val sessionsList=ui.onNodeWithContentDescription("Sessions by server")
-        assertTrue(bounds(sessionsList).bottom<=bounds(sessions).top)
-        assertEquals(portraitSwitcher,bounds(tabs))
-        ui.runOnIdle {windowOrientation=Configuration.ORIENTATION_LANDSCAPE}
-        sessions.assertIsSelected()
-        assertTrue(bounds(sessions).bottom<=bounds(sessionsList).top)
+        ui.runOnIdle {
+            assertEquals(List(4) {remoteSession.key},loaded)
+            assertEquals(List(3) {remoteSession.key},added)
+            assertEquals(List(3) {remoteSession.key to remoteTab.id},opened)
+        }
+        ui.onNodeWithText("Spare host").assertIsDisplayed()
+        val filter=ui.onNodeWithContentDescription("Filter hosts")
+        filter.performClick()
+        ui.onNodeWithTag("Frosted host filter").assertIsDisplayed()
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        File(instrumentation.targetContext.cacheDir,"sidebar-host-filter.png").outputStream().use {
+            instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)
+        }
+        ui.onNodeWithText("Current host").performClick()
+        ui.onNodeWithText("Local work").assertIsDisplayed()
+        ui.onNodeWithText("Remote work").assertDoesNotExist()
+        ui.runOnIdle {currentHost=remote.id}
+        ui.onNodeWithText("Remote work").assertIsDisplayed()
+        ui.onNodeWithText("Local work").assertDoesNotExist()
+        ui.runOnIdle {currentHost=mac.id}
+        filter.performClick()
+        ui.onNodeWithText("Online hosts").performClick()
+        ui.onNodeWithText("Spare host").assertDoesNotExist()
+        val search=ui.onNode(hasSetTextAction())
+        search.performTextInput("~/tools")
+        val hierarchy=ui.onNodeWithContentDescription("Sessions and tabs")
+        hierarchy.performScrollToNode(hasText("Remote work"))
+        ui.onNodeWithText("Remote work").assertIsDisplayed()
+        hierarchy.performScrollToNode(hasText("Remote build",substring=true))
+        ui.onNodeWithText("Remote build",substring=true).assertIsDisplayed()
+        ui.onNodeWithText("Local work").assertDoesNotExist()
+        filter.performClick()
+        ui.onNode(isPopup()).assertIsDisplayed()
+        ui.onNode(hasText("Shipyard") and hasAnyAncestor(isPopup()),useUnmergedTree=true).performClick()
+        ui.onNodeWithText("All hosts").performClick()
+        ui.onNodeWithContentDescription("Clear sidebar search").performClick()
+        search.performImeAction()
+        hierarchy.performScrollToNode(hasContentDescription("Tab Shell workspace,",substring=true))
+        currentTab.assertIsDisplayed()
+        ui.onNodeWithContentDescription("Show icons only").performClick()
+        ui.onNodeWithText("Local work").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Tabs").assertWidthIsEqualTo(52.dp)
+        currentTab.assertIsDisplayed()
     }
 }

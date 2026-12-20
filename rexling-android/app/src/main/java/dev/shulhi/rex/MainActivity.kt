@@ -629,10 +629,17 @@ private enum class WorkspaceDrawer {
         TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
             {sidebarOpen=false;model.showActivity(true)},
             {sidebarOpen=false;pushDrawer(if(sidebar) WorkspaceDrawer.SESSIONS else WorkspaceDrawer.TABS)},
-            attentionCount=activityBadges.elsewhere,vertical=vertical,keyboard=keyboardAction)
+            attentionCount=activityBadges.elsewhere,vertical=vertical,sidebarOrder=sidebar,keyboard=keyboardAction)
     }
     val railBackdrop=remember(tabLayout.position) {PaneSwipeBackdrop(tabLayout.position)}
     val swipeBackdrop=railBackdrop.takeIf {tabLayout.side && tiles==null && carouselBlocks.size>1}
+    val sessionTreeActions=SessionTreeActions(model::refreshSessionTabs,
+        openTab={target,tab->if(model.openSessionTab(target,tab)) {sidebarOpen=false;closeDrawers()}},
+        newTab={target->if(model.createSessionTab(target)) {sidebarOpen=false;closeDrawers()}},
+        newSession={server->sidebarOpen=false;model.connectServer(server.id);pushDrawer(WorkspaceDrawer.NEW_SESSION)},
+        manageHosts={sidebarOpen=false;pushDrawer(WorkspaceDrawer.SERVERS)})
+    val sidebarActivity=remember(model.activitySources) {ActivityBadgePolicy.sidebarTabs(model.activitySources)}
+    val sidebarHostSelection=rememberSidebarHostSelection()
     val tabRail: @Composable (Dp?)->Unit={drawerWidth->
         val railStyle=when {
             drawerWidth!=null -> TabRailStyle.TITLES
@@ -653,11 +660,13 @@ private enum class WorkspaceDrawer {
             },extendUnderNav=extendUnderNav && drawerWidth==null,
             onNewTab={sidebarOpen=false;client.createTab()},windowWidthDp=tabWidth.second,
             onSwitchWorkspace=switchWorkspace?.let {switch->{if(ready) {sidebarOpen=false;switch()}}},
-            sessions=TabRailSessions(model.sessionTargets,currentSessionKey,model::selectSessionTarget),
+            sessions=TabRailSessions(model.sessionTargets,currentSessionKey,{key->
+                sidebarOpen=false;model.selectSessionTarget(key)
+            },sessionTreeActions,sidebarActivity,model.servers,
+                model.serverStatuses.filterValues {it.connected}.keys,currentHost=model.activeServer.id,hostSelection=sidebarHostSelection),
+            paneDirectory={w,pane->state.directories[w.blocks.getOrNull(pane)?.id].orEmpty()},
             headerOverlap=workspaceHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
-            drawerWidth=drawerWidth,drawerHeader={
-                SidebarSessionHeader(model.activeServer,sessionLabel) {sidebarOpen=false;pushDrawer(WorkspaceDrawer.SESSIONS)}
-            },wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
+            drawerWidth=drawerWidth,wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
             tabActions(railStyle==TabRailStyle.ICONS,true)
         }
     }

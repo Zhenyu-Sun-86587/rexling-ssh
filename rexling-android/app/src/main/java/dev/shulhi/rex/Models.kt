@@ -4,7 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class SessionItem(val id: String, val label: String)
-data class SessionDetail(val attachment: String, val tabs: Int, val panes: Int)
+data class SessionTab(val id: String,val label: String,val block: String,val paneLabel: String="",
+    val program: ProgramIdentity=ProgramIdentity.Terminal,val title: String="",val directory: String="") {
+    internal fun displayTitle(number: Int)=program.tabTitle(label,paneLabel,number,title)
+}
+data class SessionDetail(val attachment: String, val tabs: Int, val panes: Int,val tabItems: List<SessionTab>?=null)
 data class BlockItem(val id: String, val label: String)
 data class WindowItem(val id: String, val label: String, val blocks: List<BlockItem>,val layout: List<PanePlacement> = emptyList(),val splits: List<PaneSplitLine> = emptyList(),
     /** The pane Rex shows over the whole window, or blank. */ val zoomed: String="")
@@ -93,7 +97,17 @@ data class AppState(
                 mirrorWaiting=root.optJSONArray("mirrorWaiting").objects {it as String}.toSet(),
                 previewFrames = root.optJSONObject("previews")?.let { frames -> frames.keys().asSequence().associateWith { TerminalScreen.parse(frames.getJSONObject(it)) } } ?: emptyMap(),
                 sessionDetails = root.optJSONObject("sessionDetails")?.let { details -> details.keys().asSequence().associateWith { key ->
-                    val d=details.getJSONObject(key);SessionDetail(d.optString("attachment"),d.optInt("tabs"),d.optInt("panes")) } } ?: emptyMap(),
+                    val d=details.getJSONObject(key)
+                    val tabs=d.optJSONArray("tabItems")?.objects {it as JSONObject}?.mapNotNull {tab->
+                        val id=tab.optString("id")
+                        fun display(key: String,limit: Int)=tab.optString(key).takeUnless {tab.isNull(key)}.orEmpty()
+                            .filterNot {it.isISOControl() || Character.getType(it)==Character.FORMAT.toInt()}.take(limit)
+                        if(id.isBlank()) null else SessionTab(id,display("label",256),tab.optString("block"),
+                            display("paneLabel",256),ProgramIdentity.resolve(tab.optJSONArray("programs").objects {it as String}),
+                            display("title",256),display("directory",1024))
+                    }
+                    SessionDetail(d.optString("attachment"),d.optInt("tabs"),d.optInt("panes"),tabs)
+                } } ?: emptyMap(),
                 paneCatalog=root.optJSONObject("paneCatalog")?.let(PaneCatalogSnapshot::parse),paneCatalogLoading=root.optBoolean("paneCatalogLoading"),
                 revision = root.optLong("revision"), navigationId = root.optLong("navigationId"),tabMoveId=root.optLong("tabMoveId"),paneMoveId=root.optLong("paneMoveId"),connectionEpoch=root.optLong("connectionEpoch"),otherOwner=root.optBoolean("otherOwner"),attentionCount=root.optInt("attentionCount").coerceIn(0,1024), phase = root.optString("phase", "disconnected"),
                 clipboardWrite=root.optJSONObject("clipboard")?.let {TerminalClipboardWrite(it.optLong("serial"),it.optString("text"),it.optString("block"),it.optLong("connection"),it.optLong("navigation"),it.optBoolean("local"))},
