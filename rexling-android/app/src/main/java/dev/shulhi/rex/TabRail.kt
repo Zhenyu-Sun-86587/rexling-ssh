@@ -13,12 +13,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
@@ -49,7 +52,9 @@ import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -181,9 +186,11 @@ internal data class TabRailSessions(val targets: List<SessionTarget>,val current
     val hosts: List<ServerProfile> = targets.map {it.server}.distinctBy {it.id},
     val onlineHosts: Set<String> = targets.map {it.server.id}.toSet(),
     val currentHost: String?=targets.firstOrNull {it.key==current}?.server?.id,
-    val hostSelection: SidebarHostSelection?=null)
+    val sidebarNavigation: SidebarNavigationState?=null)
 internal val sidebarLabelStyle=TextStyle(fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.sp,fontWeight=FontWeight.Normal)
+internal val sidebarTabTitleStyle=sidebarLabelStyle.copy(fontSize=11.5.sp)
 internal val sidebarTabIconInset=10.5.dp
+internal val expandedSidebarMarkerInset=6.5.dp
 private const val sidebarTransitionMillis=180
 @Composable private fun sidebarDensity(windowWidthDp: Int): Density {
     val density=LocalDensity.current
@@ -202,17 +209,16 @@ private const val sidebarTransitionMillis=180
     windowWidthDp: Int=0,sessions: TabRailSessions?=null,headerOverlap: ()->Int={0},
     swipeBackdrop: PaneSwipeBackdrop?=null,hazeState: HazeState?=null,drawerWidth: Dp?=null,
     drawerHeader: (@Composable ()->Unit)?=null,wideWidth: Int?=null,onWideWidth: ((Int)->Unit)?=null,
-    onSwitchWorkspace: (()->Unit)?=null,paneDirectory: (WindowItem,Int)->String={_,_->""},
+    onSwitchWorkspace: (()->Unit)?=null,onOpenPanes: (()->Unit)?=null,paneDirectory: (WindowItem,Int)->String={_,_->""},
     actions: @Composable ()->Unit) = CompositionLocalProvider(LocalDensity provides sidebarDensity(windowWidthDp)) {
     val titles=style==TabRailStyle.TITLES
     val hierarchy=sessions?.takeIf {titles && it.hosts.isNotEmpty()}
-    var query by rememberSaveable {mutableStateOf("")}
-    val hostSelection=sessions?.hostSelection ?: rememberSidebarHostSelection()
-    val hostFilter=hostSelection.mode
+    val navigation=sessions?.sidebarNavigation ?: rememberSidebarNavigationState()
+    val query=navigation.query
+    val hostFilter=navigation.mode
     var searchFocused by remember {mutableStateOf(false)}
     var hostFilterMenuOpen by remember(hierarchy!=null) {mutableStateOf(false)}
-    val filterHaze=remember {HazeState()}
-    val captureFilterBackdrop=rememberBackdropCapture(hostFilterMenuOpen)
+    var hostOptions by remember(hierarchy!=null) {mutableStateOf<String?>(null)}
     val search=query.trim()
     val searching=search.isNotEmpty()
     val hostIds=hierarchy?.hosts.orEmpty().map {it.id}
@@ -220,7 +226,7 @@ private const val sidebarTransitionMillis=180
         SidebarHostFilter.ALL->hostIds
         SidebarHostFilter.ONLINE->hostIds.filter {it in hierarchy?.onlineHosts.orEmpty()}
         SidebarHostFilter.CURRENT->hostIds.filter {it==hierarchy?.currentHost}
-        SidebarHostFilter.CUSTOM->hostIds.filter {it in hostSelection.hosts}
+        SidebarHostFilter.CUSTOM->hostIds.filter {it in navigation.hosts}
     }
     val groups=hierarchy?.let {tree->
         val hosts=tree.hosts.filter {it.id in shownHosts}
@@ -234,6 +240,17 @@ private const val sidebarTransitionMillis=180
         } else tree.targets
         remember(hosts,targets,tree.current,search) {SessionCatalog.sidebarGroups(hosts,targets,tree.current,search)}
     }.orEmpty()
+    val hostOptionsVisible=hostOptions!=null && groups.any {it.server.id==hostOptions}
+    LaunchedEffect(hostOptionsVisible) {if(!hostOptionsVisible) hostOptions=null}
+    val menuHaze=remember {HazeState()}
+    val captureMenuBackdrop=rememberBackdropCapture(hostFilterMenuOpen || hostOptionsVisible)
+    val hostView=LocalView.current
+    val menuInvalidator=remember(hostView) {PopupFrostInvalidator(hostView)}
+    DisposableEffect(menuInvalidator,captureMenuBackdrop) {
+        if(captureMenuBackdrop) menuInvalidator.start()
+        onDispose {menuInvalidator.stop()}
+    }
+    val menuFrost=Modifier.paneFrost(menuHaze,sidebarMenuShape,invalidator=menuInvalidator,opacity=.72f,blur=20.dp)
     var collapsedSessions by rememberSaveable {mutableStateOf(emptyList<String>())}
     val sessionKeys=hierarchy?.targets.orEmpty().filter {it.server.id in shownHosts}.map {it.key}
     LaunchedEffect(sessionKeys,hierarchy?.current,searching) {
@@ -242,8 +259,6 @@ private const val sidebarTransitionMillis=180
                 (searching || target.key !in collapsedSessions)) hierarchy.actions.refreshTabs(target)
         }
     }
-    val portrait=currentPaneOrientation()==PaneOrientation.PORTRAIT
-    val tabsAtTop=hierarchy!=null && !portrait
     val wide=drawerWidth==null && TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE
     val allowResize=titles && wide && onWideWidth!=null
     val minWidth=MinWideSidebarWidth.dp
@@ -255,10 +270,9 @@ private const val sidebarTransitionMillis=180
     val width=lerp(tabRailWidth(TabRailStyle.ICONS),dragWidth ?: preferredWidth,expandedFraction)
     val atStart=side==TabBarPosition.LEFT
     val atLeftEdge=atStart==(LocalLayoutDirection.current==LayoutDirection.Ltr)
-    val tabAlignment=animateFloatAsState(if(tabsAtTop) 0f else 1f,
+    val tabAlignment=animateFloatAsState(if(hierarchy!=null) 0f else 1f,
         spring(dampingRatio=.82f,stiffness=Spring.StiffnessMediumLow),label="Tab rail alignment")
     val tabSpacing=if(hierarchy==null) 4.dp else 0.dp
-    // Keep the expanded hierarchy reachable from the bottom in portrait.
     val tabArrangement=remember(tabAlignment,tabSpacing) {
         Arrangement.spacedBy(tabSpacing,Alignment.Vertical {size,space->
             ((space-size)*tabAlignment.value).roundToInt()
@@ -271,10 +285,52 @@ private const val sidebarTransitionMillis=180
         if(hierarchy!=null && (searching || hostFilter!=SidebarHostFilter.ALL)) list.scrollToItem(0)
     }
     var menuId by remember(reorderKey) {mutableStateOf<String?>(null)}
+    var revealedTab by remember(reorderKey,hierarchy!=null,search,shownHosts) {mutableStateOf<String?>(null)}
+    fun revealTab(key: String,open: Boolean) {
+        if(open) {revealedTab=key;menuId=null}
+        else if(revealedTab==key) revealedTab=null
+    }
+    val currentTarget=hierarchy?.targets?.firstOrNull {it.key==hierarchy.current}
+    val currentTabMetadata=currentTarget?.tabItems.orEmpty().associateBy {it.id}
     val ids=windows.map {it.id}
+    val drag=remember(reorderKey) {TabDrag()}
+    val canDrag=hierarchy!=null && !searching
+    val activeKeys=ids.takeIf {enabled && canDrag && hierarchy?.current !in collapsedSessions}.orEmpty()
+    val remoteGroups=if(canDrag && hierarchy?.actions?.moveTab!=null) groups.flatMap {it.sessions}
+        .filter {it.key!=hierarchy.current && it.key !in collapsedSessions}
+        .mapNotNull {target->target.tabItems?.takeIf {it.size>1}?.associateBy {sidebarTabKey(target,it)}
+            ?.mapValues {(_,tab)->SidebarTabTarget(target,tab)}} else emptyList()
+    val remoteGroupByKey=remoteGroups.flatMap {group->group.keys.map {it to group}}.toMap()
+    val currentRemoteGroups by rememberUpdatedState(remoteGroupByKey)
+    val moveActive by rememberUpdatedState(onMove)
+    val moveRemote by rememberUpdatedState(hierarchy?.actions?.moveTab)
+    val haptic=LocalHapticFeedback.current
+    val density=LocalDensity.current
+    val edge=with(density) {32.dp.toPx()}
+    val speed=with(density) {420.dp.toPx()}
+    LaunchedEffect(drag.id) {
+        var previous=withFrameNanos {it}
+        while(drag.id!=null) {
+            val now=withFrameNanos {it}
+            val elapsed=((now-previous)/1_000_000_000f).coerceAtMost(.05f)
+            previous=now
+            if(!drag.moved) continue
+            val end=list.layoutInfo.viewportEndOffset.toFloat()
+            val velocity=when {
+                drag.pointer<edge -> -((edge-drag.pointer)/edge).coerceIn(0f,1f)
+                drag.pointer>end-edge -> ((drag.pointer-end+edge)/edge).coerceIn(0f,1f)
+                else -> 0f
+            }
+            if(velocity!=0f) {list.scrollBy(velocity*speed*elapsed);drag.cross(velocity,list)}
+        }
+    }
+    val tabPlacement: LazyItemScope.(String)->Modifier={key->
+        Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null,placementSpec=if(drag.id==key) null else spring())
+            .zIndex(if(drag.id==key) 1f else 0f).graphicsLayer {translationY=drag.translation(key,list)}
+    }
     val index=ids.indexOf(selectedId)
     val markerWarp=rememberTabMarkerWarp(selectedId,reorderKey,vertical=true)
-    val density=LocalDensity.current
+    val markerInset=if(titles) expandedSidebarMarkerInset else 5.dp
     val direction=LocalLayoutDirection.current
     val selectedProgress=windows.getOrNull(index)?.let(paneProgress)
     val selectedColor=terminalProgressColor(selectedProgress)
@@ -285,7 +341,7 @@ private const val sidebarTransitionMillis=180
     }
     LaunchedEffect(ids) {menuId=null}
     LaunchedEffect(selectedId,reorderKey,index,leadingItems,leadingClearance,hierarchy?.current) {
-        if(index>=0 && !searching) {
+        if(index>=0 && !searching && drag.id==null) {
             if(hierarchy==null) list.animateScrollToItem(index+leadingItems,scrollOffset=-leadingClearance)
             else if(hierarchy.current !in collapsedSessions && groups.firstOrNull()?.sessions?.firstOrNull()?.key==hierarchy.current &&
                 list.layoutInfo.visibleItemsInfo.none {it.key==selectedId}) {
@@ -297,7 +353,7 @@ private const val sidebarTransitionMillis=180
     val glass=if(glassVisible && hazeState!=null) Modifier.paneFrost(hazeState,RectangleShape,edge=false,opacity=.55f) else Modifier
     Box(Modifier.zIndex(1f).fillMaxHeight().width(drawerWidth ?: width)) {
     Column(Modifier.fillMaxSize()
-        .then(if(captureFilterBackdrop) Modifier.hazeSource(filterHaze) else Modifier)
+        .then(if(captureMenuBackdrop) Modifier.hazeSource(menuHaze) else Modifier)
         .onSizeChanged {swipeBackdrop?.railWidth=it.width}.then(glass)
         .drawWithContent {
             val opacity=1f-(swipeBackdrop?.reveal?.invoke() ?: 0f)
@@ -320,7 +376,29 @@ private const val sidebarTransitionMillis=180
         if(drawerWidth!=null) drawerHeader?.invoke()
         LazyColumn(Modifier.weight(1f).fillMaxWidth()
             .semantics {contentDescription=if(hierarchy!=null) "Sessions and tabs" else "Tabs"}
-            .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent)),state=list,
+            .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent))
+            .pointerInput(activeKeys,remoteGroupByKey.keys,remoteGroups.map {it.keys.toList()}) {
+                if(activeKeys.isNotEmpty() || remoteGroupByKey.isNotEmpty()) detectTabDrag(
+                    start={point->
+                        val key=list.layoutInfo.visibleItemsInfo.firstOrNull {point.y>=it.offset && point.y<it.offset+it.size}?.key
+                        val group=if(key in activeKeys) activeKeys else remoteGroupByKey[key]?.keys?.toList().orEmpty()
+                        drag.start(group,list,point.y).also {started->
+                            if(started) {revealedTab=null;menuId=null;haptic.performHapticFeedback(HapticFeedbackType.LongPress)}
+                        }
+                    },
+                    move={amount->drag.move(amount.y,viewConfiguration.touchSlop,list)},cancel=drag::cancel,
+                    end={
+                        val key=drag.id
+                        if(key!=null && drag.changed()) {
+                            val next=drag.order.getOrNull(drag.order.indexOf(key)+1)
+                            if(key in activeKeys) moveActive(key,next)
+                            else currentRemoteGroups[key]?.let {group->
+                                group[key]?.let {target->moveRemote?.invoke(target,group[next]?.tab?.id)}
+                            }
+                        } else if(key!=null && !drag.moved && key in activeKeys) menuId=key
+                        drag.cancel()
+                    })
+            },state=list,userScrollEnabled=drag.id==null,
             contentPadding=PaddingValues(vertical=2.dp),
             verticalArrangement=tabArrangement) {
             val tabRows: LazyListScope.(List<SessionTab>?)->Unit={matchingTabs->
@@ -331,7 +409,11 @@ private const val sidebarTransitionMillis=180
                         ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=leadingNewTab)
                     }
                 }
-                val visible=windows.withIndex().filter {(_,window)->matchingTabs==null || matchingTabs.any {it.id==window.id}}
+                val displayed=if(drag.id in activeKeys) {
+                    val byId=windows.withIndex().associateBy {it.value.id}
+                    drag.order.mapNotNull(byId::get)
+                } else windows.withIndex().toList()
+                val visible=displayed.filter {(_,window)->matchingTabs==null || matchingTabs.any {it.id==window.id}}
                 itemsIndexed(visible,key={_,item->item.value.id}) {row,item->
                     val (i,w)=item
                     fun moveBy(delta: Int): Boolean {
@@ -352,13 +434,17 @@ private const val sidebarTransitionMillis=180
                     val showMarker=active || (hierarchy!=null && busy)
                     val breathe=showMarker && animateWorking && if(progress!=null) progress.busy && progress.percent==null else busy
                     val workPhase=rememberWorkingPhase(breathe)
-                    val placement=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
+                    val placement=tabPlacement(w.id)
                     DisposableEffect(markerWarp,w.id) {onDispose {markerWarp.forget(w.id)}}
-                    val group=if(hierarchy!=null) Modifier.padding(start=12.dp,end=6.dp).clip(sessionTabShape(row,visible.size)) else Modifier
-                    Box(placement.then(group)) {
+                    val shape=sessionTabShape(row,visible.size)
+                    val key="current:${w.id}"
+                    val actions=if(currentTarget!=null) currentTabMetadata[w.id]?.let {
+                        hierarchy.actions.tabActions(SidebarTabTarget(currentTarget,it))
+                    }.orEmpty() else emptyList()
+                    val tabContent: @Composable ()->Unit={
                         Row(Modifier.fillMaxWidth().height(if(hierarchy!=null) 38.dp else if(titles) 44.dp else 48.dp)
                             .background(if(active) scheme.surfaceVariant else if(hierarchy!=null) scheme.surfaceVariant.copy(alpha=.42f) else Color.Transparent)
-                            .then(markerWarp.item(w.id,density,direction))
+                            .then(markerWarp.item(w.id,density,direction,leading=markerInset))
                             .drawWithContent {
                                 drawContent()
                                 if(hierarchy!=null && row<visible.lastIndex) {
@@ -367,7 +453,7 @@ private const val sidebarTransitionMillis=180
                                         Offset(size.width-10.dp.toPx(),size.height-stroke/2),strokeWidth=stroke)
                                 }
                                 if(showMarker && (!active || markerWarp.stationary(selectedId))) {
-                                    val bounds=tabMarkerBounds(size,layoutDirection,vertical=true)
+                                    val bounds=tabMarkerBounds(size,layoutDirection,vertical=true,leading=markerInset)
                                     val brightness=if(breathe) workingBarBrightness(workPhase.value) else 1f
                                     drawTabMarker(indicator,bounds.topLeft,bounds.size,progress?.percent,brightness,vertical=true)
                                 }
@@ -375,27 +461,38 @@ private const val sidebarTransitionMillis=180
                             .semantics(mergeDescendants=true) {contentDescription="Tab $title, ${program.label}"+(progress?.let {", ${it.description}"} ?: if(busy) ", working" else "")}
                             .semantics {
                                 selected=active
+                                if(canDrag && enabled) onLongClick("Tab options") {revealTab(key,false);menuId=w.id;true}
                                 if(unread>0) stateDescription="$unread new activity items"
                                 if(enabled) customActions=buildList {
                                     if(i>0) add(CustomAccessibilityAction("Move up") {moveBy(-1)})
                                     if(i<windows.lastIndex) add(CustomAccessibilityAction("Move down") {moveBy(1)})
+                                    actions.filter {it.enabled}.forEach { action->
+                                        add(CustomAccessibilityAction(action.label) {revealTab(key,false);action.run();true})
+                                    }
                                 }
                             }
                             .combinedClickable(enabled=enabled,role=Role.Tab,onLongClickLabel="Tab options",
-                                onLongClick={menuId=w.id},onClick={onSelect(w.id)})
+                                onLongClick=if(canDrag) null else ({revealTab(key,false);menuId=w.id}),
+                                onClick={if(revealedTab==key) revealTab(key,false) else onSelect(w.id)})
                             .padding(start=sidebarTabIconInset,end=if(titles) 8.dp else 0.dp),
                             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                             SidebarTabIcon(w.id,programs,pane,unread,if(active) scheme.surfaceVariant else scheme.surface)
                             if(hierarchy!=null) {
                                 SessionTabTitle(title,paneDirectory(w,pane),scheme.onSurface,Modifier.weight(1f))
-                            } else if(titles) Text(title,Modifier.weight(1f),style=sidebarLabelStyle,
+                            } else if(titles) Text(title,Modifier.weight(1f),style=sidebarTabTitleStyle,
                                 maxLines=2,overflow=TextOverflow.Ellipsis,color=if(active) scheme.onSurface else scheme.onSurfaceVariant)
                         }
                         DropdownMenu(menuId==w.id,{menuId=null},containerColor=scheme.surface,tonalElevation=0.dp) {
+                            if(active && onOpenPanes!=null) TerminalMenuItem("Panes",ChromeIcon.SPLIT,onClick={menuId=null;onOpenPanes()})
                             TerminalMenuItem("Move up",ChromeIcon.UP,enabled=enabled && i>0,onClick={menuId=null;moveBy(-1)})
                             TerminalMenuItem("Move down",ChromeIcon.DOWN,enabled=enabled && i<windows.lastIndex,onClick={menuId=null;moveBy(1)})
                             TerminalMenuItem("Close tab",ChromeIcon.CLOSE,enabled=enabled,onClick={menuId=null;onClose(w)})
                         }
+                    }
+                    if(hierarchy!=null && actions.isNotEmpty()) SwitcherSwipeRow(revealedTab==key,{revealTab(key,it)},
+                        actions,enabled,placement.padding(start=12.dp,end=6.dp),shape=shape,actionHeight=34.dp,content=tabContent)
+                    else Box(placement.then(if(hierarchy!=null) Modifier.padding(start=12.dp,end=6.dp).clip(shape) else Modifier)) {
+                        tabContent()
                     }
                 }
                 if(hierarchy!=null && hierarchy.actions.newTab==null && onNewTab!=null) item(key=0) {
@@ -416,34 +513,57 @@ private const val sidebarTransitionMillis=180
                         style=sidebarLabelStyle,color=scheme.onSurfaceVariant)
                 }
                 sessionTree(groups,hierarchy.current,if(searching) emptyList() else collapsedSessions,hierarchy.actions,
-                    hierarchy.activity,animateWorking,hierarchy.onlineHosts,
+                    hierarchy.activity,animateWorking,hierarchy.onlineHosts,revealedTab,::revealTab,drag,tabPlacement,canDrag,
+                    menuFrost,((drawerWidth ?: width)-12.dp).coerceIn(0.dp,176.dp),
+                    hostOptions,{hostOptions=it;if(it!=null) hostFilterMenuOpen=false},
                 sessionRow={target->
                     val expanded=searching || target.key !in collapsedSessions
-                    Row(Modifier.fillMaxWidth().padding(start=7.dp,end=3.dp)
-                        .heightIn(min=34.dp),verticalAlignment=Alignment.CenterVertically) {
-                        val active=target.key==hierarchy.current
-                        Text(target.session.label,Modifier.weight(1f).semantics {selected=active}
-                            .clickable(role=Role.Button,onClick={hierarchy.onSelect(target.key)})
-                            .padding(start=10.dp,top=6.dp,bottom=6.dp),style=SettingsType.paneTitle,
-                            color=if(active) scheme.primary else scheme.onSurface,
-                            fontWeight=FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        hierarchy.actions.newTab?.let {newTab->
-                            SessionAddButton(target,enabled || !active) {newTab(target)}
+                    val key="session:${target.key}"
+                    val actions=buildList {
+                        hierarchy.actions.renameSession?.let {action->
+                            add(SwitcherRowAction("Rename session",ChromeIcon.EDIT) {action(target)})
                         }
-                        if(!searching) SessionExpandButton(target,expanded) {
-                            collapsedSessions=if(expanded) collapsedSessions+target.key else collapsedSessions-target.key
-                            if(!expanded && target.key!=hierarchy.current) hierarchy.actions.refreshTabs(target)
+                        hierarchy.actions.closeSession?.let {action->
+                            add(SwitcherRowAction("Close session",ChromeIcon.CLOSE,destructive=true) {action(target)})
                         }
                     }
+                    val header: @Composable ()->Unit={
+                        Row(Modifier.fillMaxWidth().padding(start=7.dp,end=3.dp)
+                            .heightIn(min=34.dp),verticalAlignment=Alignment.CenterVertically) {
+                            val active=target.key==hierarchy.current
+                            Text(target.session.label,Modifier.weight(1f).semantics {
+                                selected=active
+                                customActions=actions.map {action->CustomAccessibilityAction(action.label) {
+                                    revealTab(key,false);action.run();true
+                                }}
+                            }.clickable(role=Role.Button,onClick={
+                                if(revealedTab==key) revealTab(key,false) else hierarchy.onSelect(target.key)
+                            }).padding(start=10.dp,top=6.dp,bottom=6.dp),style=SettingsType.paneTitle,
+                                color=if(active) scheme.primary else scheme.onSurface,
+                                fontWeight=FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            hierarchy.actions.newTab?.let {newTab->
+                                SessionAddButton(target,enabled || !active) {newTab(target)}
+                            }
+                            if(!searching) SessionExpandButton(target,expanded) {
+                                revealTab(key,false)
+                                collapsedSessions=if(expanded) collapsedSessions+target.key else collapsedSessions-target.key
+                                if(!expanded && target.key!=hierarchy.current) hierarchy.actions.refreshTabs(target)
+                            }
+                        }
+                    }
+                    if(actions.isEmpty()) header()
+                    else SwitcherSwipeRow(revealedTab==key,{revealTab(key,it)},actions,enabled=true,
+                        actionHeight=28.dp,transparentAtRest=true,content=header)
                 },currentTabs={tabs->tabRows(tabs.takeIf {searching})})
             }
         }
-        if(hierarchy!=null) SidebarNavigationFilters(query,{query=it},{searchFocused=it},
-            hierarchy.hosts,shownHosts,hostFilter,filterHaze,hostFilterMenuOpen,{hostFilterMenuOpen=it},
-            onFilter={hostSelection.mode=it},onToggleHost={id->
+        if(hierarchy!=null) SidebarNavigationFilters(query,{navigation.query=it},{searchFocused=it},
+            hierarchy.hosts,shownHosts,hostFilter,menuFrost,hostFilterMenuOpen,
+            {hostFilterMenuOpen=it;if(it) hostOptions=null},
+            onFilter={navigation.mode=it},onToggleHost={id->
                 val next=if(id in shownHosts) shownHosts-id else shownHosts+id
-                hostSelection.hosts=next
-                hostSelection.mode=if(next.size==hostIds.size) SidebarHostFilter.ALL else SidebarHostFilter.CUSTOM
+                navigation.hosts=next
+                navigation.mode=if(next.size==hostIds.size) SidebarHostFilter.ALL else SidebarHostFilter.CUSTOM
             })
         if(!(searchFocused && WindowInsets.ime.getBottom(density)>0)) {
             val switchButton: (@Composable ()->Unit)?=onSwitchWorkspace?.let {switch->
@@ -463,8 +583,9 @@ private const val sidebarTransitionMillis=180
             }
             if(!titles) Box(Modifier.padding(bottom=4.dp)) {actions()}
             val actionsInset=if(titles) 6.dp else 0.dp
-            val inlineSwitch=titles && switchButton!=null &&
-                (drawerWidth ?: width) >= toggleInset+actionsInset+toggleWidth+activityButtonDiameter+116.dp
+            val footerWidth=toggleInset+actionsInset+toggleWidth+activityButtonDiameter+
+                (if(onOpenPanes!=null) 84.dp else 116.dp)
+            val inlineSwitch=titles && switchButton!=null && (drawerWidth ?: width)>=footerWidth
             Column(Modifier.fillMaxWidth()
                 .padding(start=if(atStart) toggleInset else actionsInset,end=if(atStart) actionsInset else toggleInset),
                 horizontalAlignment=if(atStart) Alignment.Start else Alignment.End) {

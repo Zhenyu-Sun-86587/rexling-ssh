@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,40 +43,34 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import dev.chrisbanes.haze.HazeState
+
+internal val sidebarMenuShape=RoundedCornerShape(16.dp)
 
 internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
 
-@Stable internal class SidebarHostSelection(
-    mode: SidebarHostFilter=SidebarHostFilter.ALL,hosts: List<String> = emptyList(),
+@Stable internal class SidebarNavigationState(
+    mode: SidebarHostFilter=SidebarHostFilter.ALL,hosts: List<String> = emptyList(),query: String="",
 ) {
     var mode by mutableStateOf(mode)
     var hosts by mutableStateOf(hosts)
+    var query by mutableStateOf(query)
 }
 
-@Composable internal fun rememberSidebarHostSelection(): SidebarHostSelection = rememberSaveable(saver=listSaver(
-    save={listOf(it.mode.name)+it.hosts},
-    restore={SidebarHostSelection(SidebarHostFilter.valueOf(it.first()),it.drop(1))},
-)) {SidebarHostSelection()}
+@Composable internal fun rememberSidebarNavigationState(): SidebarNavigationState = rememberSaveable(saver=listSaver(
+    save={listOf(it.mode.name,it.query)+it.hosts},
+    restore={SidebarNavigationState(SidebarHostFilter.valueOf(it[0]),it.drop(2),it[1])},
+)) {SidebarNavigationState()}
 
 @Composable internal fun SidebarNavigationFilters(
     query: String,onQuery: (String)->Unit,onSearchFocus: (Boolean)->Unit,
     hosts: List<ServerProfile>,shownHosts: List<String>,filter: SidebarHostFilter,
-    haze: HazeState,menuOpen: Boolean,onMenuOpen: (Boolean)->Unit,
+    menuFrost: Modifier,menuOpen: Boolean,onMenuOpen: (Boolean)->Unit,
     onFilter: (SidebarHostFilter)->Unit,onToggleHost: (String)->Unit,
 ) {
     val scheme=MaterialTheme.colorScheme
     val menuLabel=SettingsType.detail.copy(fontWeight=FontWeight.Normal)
     val focus=LocalFocusManager.current
-    val hostView=LocalView.current
-    val invalidator=remember(hostView) {PopupFrostInvalidator(hostView)}
-    val keepFrost=rememberBackdropCapture(menuOpen)
-    DisposableEffect(invalidator,keepFrost) {
-        if(keepFrost) invalidator.start()
-        onDispose {invalidator.stop()}
-    }
-    val gap=with(LocalDensity.current) {6.dp.roundToPx()}
-    val positioner=remember(gap) {HostFilterPositioner(gap)}
+    val positioner=rememberSidebarPopupPositioner()
     Row(Modifier.fillMaxWidth().padding(start=10.dp,end=8.dp,top=4.dp,bottom=2.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
         Box {
@@ -110,11 +103,10 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
                     line(.65f,.17f)
                 }
             }
-            val shape=RoundedCornerShape(16.dp)
             if(menuOpen) Popup(popupPositionProvider=positioner,onDismissRequest={onMenuOpen(false)},
                 properties=PopupProperties(focusable=true)) {
-                Column(Modifier.width(200.dp).heightIn(max=280.dp).shadow(5.dp,shape)
-                    .paneFrost(haze,shape,invalidator=invalidator,opacity=.72f,blur=20.dp)
+                Column(Modifier.width(200.dp).heightIn(max=280.dp).shadow(5.dp,sidebarMenuShape)
+                    .then(menuFrost)
                     .testTag("Frosted host filter").verticalScroll(rememberScrollState()).padding(vertical=4.dp)) {
                     val padding=PaddingValues(horizontal=8.dp)
                     fun choose(value: SidebarHostFilter) {
@@ -151,21 +143,29 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
     }
 }
 
+@Composable internal fun rememberSidebarPopupPositioner(alignEnd: Boolean=false,preferAbove: Boolean=true): PopupPositionProvider {
+    val gap=with(LocalDensity.current) {6.dp.roundToPx()}
+    return remember(gap,alignEnd,preferAbove) {SidebarPopupPositioner(gap,alignEnd,preferAbove)}
+}
 
-private class HostFilterPositioner(private val gap: Int): PopupPositionProvider {
+private class SidebarPopupPositioner(private val gap: Int,private val alignEnd: Boolean,private val preferAbove: Boolean):
+    PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect,windowSize: IntSize,layoutDirection: LayoutDirection,
         popupContentSize: IntSize): IntOffset {
-        val start=if(layoutDirection==LayoutDirection.Ltr) anchorBounds.left else anchorBounds.right-popupContentSize.width
+        val alignRight=alignEnd==(layoutDirection==LayoutDirection.Ltr)
+        val start=if(alignRight) anchorBounds.right-popupContentSize.width else anchorBounds.left
         val above=anchorBounds.top-popupContentSize.height-gap
         val below=anchorBounds.bottom+gap
         val maxTop=(windowSize.height-popupContentSize.height-gap).coerceAtLeast(gap)
         val top=when {
-            above>=gap->above
+            preferAbove && above>=gap->above
             below<=maxTop->below
+            above>=gap->above
             anchorBounds.top>=windowSize.height-anchorBounds.bottom->gap
             else->maxTop
         }
-        val maxStart=(windowSize.width-popupContentSize.width-gap).coerceAtLeast(gap)
-        return IntOffset(start.coerceIn(gap,maxStart),top)
+        val horizontalMargin=if(alignEnd) 0 else gap
+        val maxStart=(windowSize.width-popupContentSize.width-horizontalMargin).coerceAtLeast(horizontalMargin)
+        return IntOffset(start.coerceIn(horizontalMargin,maxStart),top)
     }
 }

@@ -5,9 +5,11 @@ import org.json.JSONObject
 
 data class SessionItem(val id: String, val label: String)
 data class SessionTab(val id: String,val label: String,val block: String,val paneLabel: String="",
-    val program: ProgramIdentity=ProgramIdentity.Terminal,val title: String="",val directory: String="") {
+    val program: ProgramIdentity=ProgramIdentity.Terminal,val title: String="",val directory: String="",
+    val blocks: List<String>?=null) {
     internal fun displayTitle(number: Int)=program.tabTitle(label,paneLabel,number,title)
 }
+data class SidebarTabResult(val request: Long,val error: String)
 data class SessionDetail(val attachment: String, val tabs: Int, val panes: Int,val tabItems: List<SessionTab>?=null)
 data class BlockItem(val id: String, val label: String)
 data class WindowItem(val id: String, val label: String, val blocks: List<BlockItem>,val layout: List<PanePlacement> = emptyList(),val splits: List<PaneSplitLine> = emptyList(),
@@ -72,6 +74,7 @@ data class AppState(
     val selectedSession: String = "", val selectedBlock: String = "", val controlled: Boolean = false,
     val screen: TerminalScreen? = null, val creating: Boolean = false, val navigationId: Long = 0,val tabMoveId: Long=0,val paneMoveId: Long=0,val connectionEpoch: Long=0,val otherOwner: Boolean=false,val attentionCount: Int=0,
     internal val staleSession: String = "",
+    internal val sidebarTabResult: SidebarTabResult?=null,
     internal val cachedPrograms: Set<String> = emptySet(),
     internal val awaitingPaneSelection: Boolean = false,
 ) {
@@ -104,7 +107,7 @@ data class AppState(
                             .filterNot {it.isISOControl() || Character.getType(it)==Character.FORMAT.toInt()}.take(limit)
                         if(id.isBlank()) null else SessionTab(id,display("label",256),tab.optString("block"),
                             display("paneLabel",256),ProgramIdentity.resolve(tab.optJSONArray("programs").objects {it as String}),
-                            display("title",256),display("directory",1024))
+                            display("title",256),display("directory",1024),tab.optJSONArray("blocks")?.objects {it as String})
                     }
                     SessionDetail(d.optString("attachment"),d.optInt("tabs"),d.optInt("panes"),tabs)
                 } } ?: emptyMap(),
@@ -114,6 +117,7 @@ data class AppState(
                 endpoint = root.optString("endpoint"), identity = root.optString("identity"),
                 serverVersion=root.optString("serverVersion"),
                 error = root.optString("error"), notice = root.optString("notice"),
+                sidebarTabResult=root.optJSONObject("sidebarTabResult")?.let {SidebarTabResult(it.optLong("request"),it.optString("error"))},
                 supportsProgramResume=root.optBoolean("supportsProgramResume"),
                 programResume=root.optJSONObject("programResume")?.let {
                     ProgramResumeStatus(it.optString("state"),it.optString("program"),it.optString("reason"))

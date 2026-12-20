@@ -6,6 +6,7 @@ internal data class SessionTarget(val server: ServerProfile,val session: Session
     val key: String get()=sessionKey(server.id,session.id)
     val stripItem: SessionItem get()=SessionItem(key,"${server.label} · ${session.label}")
 }
+internal data class SidebarTabTarget(val session: SessionTarget,val tab: SessionTab)
 internal fun sessionKey(serverId: String,sessionId: String): String="${serverId.length}:$serverId$sessionId"
 
 internal data class SessionGroup(val server: ServerProfile,val sessions: List<SessionTarget>)
@@ -25,7 +26,8 @@ internal object SessionCatalog {
                 if(hostMatches || target.session.label.contains(query,ignoreCase=true)) target
                 else {
                     val tabs=target.tabItems.orEmpty().filterIndexed {index,tab->
-                        tab.displayTitle(index+1).contains(query,ignoreCase=true) || tab.directory.contains(query,ignoreCase=true)
+                        val terms=listOf(tab.displayTitle(index+1),tab.label,tab.title,tab.directory)
+                        terms.any {it.contains(query,ignoreCase=true)}
                     }
                     target.copy(tabItems=tabs).takeIf {tabs.isNotEmpty()}
                 }
@@ -45,7 +47,7 @@ internal object SessionCatalog {
                 SessionTab(window.id,window.label,block?.id.orEmpty(),block?.label.orEmpty(),
                     state.programs[block?.id]?.takeUnless {it.pending} ?: cached?.program ?: ProgramIdentity.Terminal,
                     state.titles[block?.id].orEmpty().ifBlank {cached?.title.orEmpty()},
-                    state.directories[block?.id].orEmpty().ifBlank {cached?.directory.orEmpty()})
+                    state.directories[block?.id].orEmpty().ifBlank {cached?.directory.orEmpty()},window.blocks.map {it.id})
             } else detail?.tabItems
             SessionTarget(server,session,detail,tabs)
         }

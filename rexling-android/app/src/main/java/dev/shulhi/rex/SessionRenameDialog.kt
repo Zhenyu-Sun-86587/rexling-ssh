@@ -27,9 +27,10 @@ internal fun sessionNameError(raw: String): String? {
 }
 
 @Composable internal fun SessionRenameSheet(target: SessionTarget,enabled: Boolean,onSave: (String)->Unit,onDismiss: ()->Unit,
-    hazeState: HazeState?) {
+    hazeState: HazeState?,submitError: String?=null) {
     var value by remember(target.key) {mutableStateOf(TextFieldValue(target.session.label,TextRange(0,target.session.label.length)))}
     val error=sessionNameError(value.text)
+    val displayedError=error ?: submitError
     val canSave=enabled && error==null && value.text.trim()!=target.session.label
     val focus=remember {FocusRequester()}
     CompositionLocalProvider(LocalNestedDrawer provides true) {
@@ -38,7 +39,7 @@ internal fun sessionNameError(raw: String): String? {
                     .padding(horizontal=16.dp,vertical=12.dp),
                 verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(value,{value=it},Modifier.fillMaxWidth().focusRequester(focus),label={Text("Session name")},singleLine=true,
-                    enabled=enabled,isError=error!=null,supportingText={if(error!=null) Text(error)},
+                    enabled=enabled,isError=displayedError!=null,supportingText={displayedError?.let {Text(it)}},
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={if(canSave) onSave(value.text.trim())}))
                 LaunchedEffect(target.key) {focus.requestFocus()}
                 DrawerActionRow("Save",canSave,onDismiss,{onSave(value.text.trim())})

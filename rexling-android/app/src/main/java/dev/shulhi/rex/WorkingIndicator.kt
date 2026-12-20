@@ -53,7 +53,8 @@ internal fun Density.tabMarkerBounds(
     val inset=5.dp.toPx()
     val rtl=layoutDirection==LayoutDirection.Rtl
     if(vertical) {
-        val x=if(rtl) size.width-inset-thickness else inset
+        val start=leading.toPx()
+        val x=if(rtl) size.width-start-thickness else start
         val height=22.dp.toPx()
         return Rect(Offset(x,(size.height-height)/2),Size(thickness,height))
     }

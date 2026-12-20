@@ -37,6 +37,19 @@ class SessionCatalogTest {
         assertEquals(listOf("b","a"),groups.map {it.server.id})
         assertEquals(listOf("2","1"),groups[0].sessions.map {it.session.id})
     }
+    @Test fun sidebarSearchMatchesTabNamesAndDirectoriesOnOtherHosts() {
+        val current=SessionTarget(linux,SessionItem("same","Local"),tabItems=listOf(SessionTab("tab","Shell","pane")))
+        val remote=SessionTarget(mac,SessionItem("same","Remote"),tabItems=listOf(
+            SessionTab("tab","Build","pane",title="Compile nightly",directory="~/projects/rexling"),
+            SessionTab("other","Shell","other-pane"),
+        ))
+        for(term in listOf("Build","compile nightly","rexling")) {
+            val groups=SessionCatalog.sidebarGroups(listOf(linux,mac),listOf(current,remote),current.key,term)
+            assertEquals(mac,groups.single().server)
+            assertEquals(listOf(remote.tabItems!!.first()),groups.single().sessions.single().tabItems)
+        }
+        assertTrue(SessionCatalog.sidebarGroups(listOf(linux),listOf(current,remote),current.key,"rexling").isEmpty())
+    }
     @Test fun groupSearchMatchesServersAndDropsEmptyGroups() {
         val targets=listOf(SessionTarget(linux,SessionItem("1","shell")),SessionTarget(mac,SessionItem("1","editor")))
         assertEquals(listOf("b"),SessionCatalog.groups(targets,"","Mac").map {it.server.id})

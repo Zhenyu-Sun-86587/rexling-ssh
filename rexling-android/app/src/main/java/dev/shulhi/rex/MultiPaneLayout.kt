@@ -118,6 +118,7 @@ internal fun MultiPaneLayout(
     onMinimizeFloating: (String)->Unit = {},
     onDockFloating: (String)->Unit = {},
     onClosePane: ((String)->Unit)? = null,
+    onManagePanes: (()->Unit)? = null,
     onFloat: (String)->Unit = {id->client.editTerminal(session,window,id,"float_pane",focus=true)},
     onFloatingBounds: (PanePlacement,PaneBounds)->Boolean = {pane,bounds->client.resizeFloating(session,window,pane,bounds)},
     onSplit: (String,PaneSplit)->Unit = {id,split->client.createPane(split,id,keepTiled=floatingPanes.any {it.id==id})},
@@ -403,6 +404,7 @@ internal fun MultiPaneLayout(
                         onDock=if(floating) ({menuFor=null;onDockFloating(pane.id)}) else null,
                         onMinimize=if(floating) ({menuFor=null;onMinimizeFloating(pane.id)}) else null,
                         onClose=onClosePane?.let {close-> {menuFor=null;close(pane.id)}},
+                        onManagePanes=onManagePanes?.let {manage-> {menuFor=null;manage()}},
                     )
                     if(floating && canAdjustFloat) {
                         FloatingLayerGrip(
@@ -528,6 +530,7 @@ internal fun PaneCornerActions(
     modifier: Modifier,zoomed: Boolean=false,paneWidth: Dp?=null,enabled: Boolean,
     onSplit: (PaneSplit)->Unit,onZoom: (()->Unit)?=null,
     onFloat: (()->Unit)?=null,onDock: (()->Unit)?=null,onMinimize: (()->Unit)?=null,onClose: (()->Unit)?=null,
+    onManagePanes: (()->Unit)?=null,
 ) {
     val actions=buildList {
         if(!zoomed) {
@@ -539,6 +542,7 @@ internal fun PaneCornerActions(
         onZoom?.let {add(PaneCornerAction(if(zoomed) ChromeIcon.UNZOOM else ChromeIcon.ZOOM,
             if(zoomed) "Restore pane layout" else "Zoom pane",it))}
         onMinimize?.let {add(PaneCornerAction(ChromeIcon.MINIMIZE,"Minimize floating pane",it))}
+        onManagePanes?.let {add(PaneCornerAction(ChromeIcon.SETTINGS,"Manage panes",it))}
         onClose?.let {add(PaneCornerAction(ChromeIcon.CLOSE,"Close pane",it))}
     }
     if(!zoomed && paneWidth!=null && paneWidth<60.dp+36.dp*actions.size) {

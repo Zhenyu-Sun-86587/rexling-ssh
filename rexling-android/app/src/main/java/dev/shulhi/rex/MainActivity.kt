@@ -234,12 +234,13 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
             localNetwork.launch(LocalNetworkPermission.NAME)
         }
     }
+    val sidebarNavigation=rememberSidebarNavigationState()
     val noticeHaze=remember {HazeState()}
     val captureNotice=rememberBackdropCapture(PortForwards.linkNotice!=null)
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalKeepScreenAwake provides model.keepScreenAwake) {
             Box(Modifier.fillMaxSize().then(if(captureNotice) Modifier.hazeSource(noticeHaze) else Modifier)) {
-                key(model.activeServerId) {RexWorkspace(model,client,requestLocalNetwork,onLaunchTerminal,onConnectionReady)}
+                key(model.activeServerId) {RexWorkspace(model,client,requestLocalNetwork,onLaunchTerminal,onConnectionReady,sidebarNavigation)}
             }
         }
         ForwardLinkUi(Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(end=12.dp,bottom=116.dp),hazeState=noticeHaze)
@@ -256,7 +257,7 @@ private enum class WorkspaceDrawer {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun RexWorkspace(model: RexModel,client: RexConnection,requestLocalNetwork: LocalNetworkRequest,
-    onLaunchTerminal: (TerminalView?)->Unit,onConnectionReady: (RexConnection)->Unit) {
+    onLaunchTerminal: (TerminalView?)->Unit,onConnectionReady: (RexConnection)->Unit,sidebarNavigation: SidebarNavigationState) {
     val state by client.chromeState.collectAsState()
     val connectionRequested=model.activeConnectionRequested
     val localNetworkBlocked=model.needsLocalNetwork(model.activeServerId)
@@ -322,6 +323,10 @@ private enum class WorkspaceDrawer {
     }
     var connectionError by remember {mutableStateOf<String?>(null)}
     var closeTarget by remember {mutableStateOf<TerminalCloseTarget?>(null)}
+    var sidebarRenameSession by remember {mutableStateOf<SessionTarget?>(null)}
+    var sidebarCloseSession by remember {mutableStateOf<SessionTarget?>(null)}
+    var sidebarRenameTab by remember {mutableStateOf<SidebarTabTarget?>(null)}
+    var sidebarCloseTab by remember {mutableStateOf<SidebarTabTarget?>(null)}
     var terminalView by remember {mutableStateOf<TerminalView?>(null)}
     val context=LocalContext.current
     fun withUploadNetwork(action: ()->Unit,onDenied: ()->Unit={}) {
@@ -607,7 +612,7 @@ private enum class WorkspaceDrawer {
     val chosenBlock=blocks.firstOrNull {it.id==chosen}
     val paneTitle=if(model.servers.isEmpty()) stringResource(R.string.app_name) else
         (state.programs[chosen] ?: ProgramIdentity.Loading).paneTitle(chosenBlock?.label.orEmpty(),state.titles[chosen].orEmpty())
-    val workspaceBackdrop=rememberBackdropCapture(drawer!=null || model.activityVisible || dockFloatingPane!=null || closeTarget!=null)
+    val workspaceBackdrop=rememberBackdropCapture(drawer!=null || model.activityVisible || dockFloatingPane!=null || closeTarget!=null || sidebarRenameTab!=null || sidebarCloseTab!=null || sidebarRenameSession!=null || sidebarCloseSession!=null)
     val sidebarDrawerVisible=compactSidebar && sidebarOpen && blocks.isNotEmpty()
     if((workspaceBackdrop || sidebarDrawerVisible) && tiles!=null) DisposableEffect(client) {
         client.setMirrorObscured(true)
@@ -628,8 +633,8 @@ private enum class WorkspaceDrawer {
     val tabActions: @Composable (Boolean,Boolean)->Unit={vertical,sidebar->
         TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
             {sidebarOpen=false;model.showActivity(true)},
-            {sidebarOpen=false;pushDrawer(if(sidebar) WorkspaceDrawer.SESSIONS else WorkspaceDrawer.TABS)},
-            attentionCount=activityBadges.elsewhere,vertical=vertical,sidebarOrder=sidebar,keyboard=keyboardAction)
+            {pushDrawer(WorkspaceDrawer.TABS)},
+            attentionCount=activityBadges.elsewhere,vertical=vertical,showSwitcher=!sidebar,keyboard=keyboardAction)
     }
     val railBackdrop=remember(tabLayout.position) {PaneSwipeBackdrop(tabLayout.position)}
     val swipeBackdrop=railBackdrop.takeIf {tabLayout.side && tiles==null && carouselBlocks.size>1}
@@ -637,9 +642,17 @@ private enum class WorkspaceDrawer {
         openTab={target,tab->if(model.openSessionTab(target,tab)) {sidebarOpen=false;closeDrawers()}},
         newTab={target->if(model.createSessionTab(target)) {sidebarOpen=false;closeDrawers()}},
         newSession={server->sidebarOpen=false;model.connectServer(server.id);pushDrawer(WorkspaceDrawer.NEW_SESSION)},
-        manageHosts={sidebarOpen=false;pushDrawer(WorkspaceDrawer.SERVERS)})
+        manageHosts={sidebarOpen=false;pushDrawer(WorkspaceDrawer.SERVERS)},
+        moveTab=model::moveSidebarTab,
+        renameSession={target->sidebarOpen=false;model.clearSessionActionError();sidebarRenameSession=target},
+        closeSession={target->sidebarOpen=false;model.clearSessionActionError();sidebarCloseSession=target},
+        tabActions={target->listOf(
+            SwitcherRowAction("Rename tab",ChromeIcon.EDIT) {sidebarOpen=false;sidebarRenameTab=target},
+            SwitcherRowAction("Close tab",ChromeIcon.CLOSE,enabled=target.tab.blocks!=null,destructive=true) {
+                sidebarOpen=false;sidebarCloseTab=target
+            },
+        )})
     val sidebarActivity=remember(model.activitySources) {ActivityBadgePolicy.sidebarTabs(model.activitySources)}
-    val sidebarHostSelection=rememberSidebarHostSelection()
     val tabRail: @Composable (Dp?)->Unit={drawerWidth->
         val railStyle=when {
             drawerWidth!=null -> TabRailStyle.TITLES
@@ -659,11 +672,12 @@ private enum class WorkspaceDrawer {
                 } else model.changeTabLayout(tabWidth.first,tabLayout.copy(style=style))
             },extendUnderNav=extendUnderNav && drawerWidth==null,
             onNewTab={sidebarOpen=false;client.createTab()},windowWidthDp=tabWidth.second,
+            onOpenPanes=if(railStyle==TabRailStyle.TITLES) ({sidebarOpen=false;pushDrawer(WorkspaceDrawer.PANES)}) else null,
             onSwitchWorkspace=switchWorkspace?.let {switch->{if(ready) {sidebarOpen=false;switch()}}},
             sessions=TabRailSessions(model.sessionTargets,currentSessionKey,{key->
                 sidebarOpen=false;model.selectSessionTarget(key)
             },sessionTreeActions,sidebarActivity,model.servers,
-                model.serverStatuses.filterValues {it.connected}.keys,currentHost=model.activeServer.id,hostSelection=sidebarHostSelection),
+                model.serverStatuses.filterValues {it.connected}.keys,currentHost=model.activeServer.id,sidebarNavigation=sidebarNavigation),
             paneDirectory={w,pane->state.directories[w.blocks.getOrNull(pane)?.id].orEmpty()},
             headerOverlap=workspaceHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
             drawerWidth=drawerWidth,wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
@@ -778,6 +792,7 @@ private enum class WorkspaceDrawer {
                             floatingPanes=floatingOverlay,allowFloat=allowFloatingOverlay && tiles.size>1,
                             onMinimizeFloating=::minimizeFloating,onDockFloating={dockFloatingPane=it},
                             onClosePane={id->blocks.firstOrNull {it.id==id}?.let {closeTarget=closePaneTarget(it)}},
+                            onManagePanes={pushDrawer(WorkspaceDrawer.PANES)},
                             floatingMotion=floatingMotion,tabOutlineOpacity={tabFade.value},
                         )
                         else LiveTerminal(client,carouselBlocks,chosen,liveBlock,state.programs,controlled,fontSize,
@@ -1025,6 +1040,48 @@ private enum class WorkspaceDrawer {
     LaunchedEffect(window?.layout,dockFloatingPane) {
         if(window?.layout?.any {it.id==dockFloatingPane && it.floating && !it.minimized}!=true) dockFloatingPane=null
     }
+    sidebarRenameSession?.let {target->
+        var submitted by remember(target.key) {mutableStateOf(false)}
+        val busy=model.renamingSessionKey.isNotBlank() || model.closingSessionKey.isNotBlank()
+        LaunchedEffect(submitted,busy,model.sessionActionError) {
+            if(submitted && !busy) {
+                if(model.sessionActionError.isBlank()) sidebarRenameSession=null
+                submitted=false
+            }
+        }
+        SessionRenameSheet(target,enabled=!busy,onSave={label->submitted=model.renameSession(target,label)},
+            onDismiss={sidebarRenameSession=null},hazeState=workspaceHaze,submitError=model.sessionActionError.takeIf {it.isNotBlank()})
+    }
+    sidebarCloseSession?.let {target->
+        var submitted by remember(target.key) {mutableStateOf(false)}
+        val busy=model.closingSessionKey.isNotBlank() || model.renamingSessionKey.isNotBlank()
+        LaunchedEffect(submitted,busy,model.sessionActionError) {
+            if(submitted && !busy && model.sessionActionError.isBlank()) sidebarCloseSession=null
+        }
+        SessionCloseSheet(target,enabled=!busy,hazeState=workspaceHaze,onCancel={sidebarCloseSession=null},
+            onConfirm={model.closeSession(target);submitted=true},
+            error=model.sessionActionError.takeIf {submitted && it.isNotBlank()})
+    }
+    sidebarRenameTab?.let {target->
+        TerminalRenameSheet(TerminalRenameTarget(target.tab.id,target.tab.id,true,target.tab.label),
+            enabled=true,onSave={model.editSidebarTab(target,it)},onClose={sidebarRenameTab=null},hazeState=workspaceHaze)
+    }
+    sidebarCloseTab?.let {target->
+        val local=target.session.key==currentSessionKey
+        val undoable=local && state.supportsUndoClose
+        val name=target.tab.displayTitle((target.session.tabItems?.indexOf(target.tab) ?: 0).coerceAtLeast(0)+1)
+        val location="${target.session.server.label} · ${target.session.session.label}"
+        ConfirmationDrawer("Close tab?","Cancel closing tab",subject="$name · $location",
+            message=if(undoable) "You can undo this for a short time from the terminal."
+                else "This ends every program in the tab.",
+            confirmLabel="Close tab",enabled=true,hazeState=workspaceHaze,onCancel={sidebarCloseTab=null},onConfirm={
+                sidebarCloseTab=null
+                if(!model.editSidebarTab(target,null)) model.sidebarTabError="This tab changed or is unavailable. Review it before closing."
+            })
+    }
+    if(model.sidebarTabError.isNotBlank()) AlertDialog(onDismissRequest={model.sidebarTabError=""},
+        title={Text("Tab action failed")},text={Text(model.sidebarTabError)},
+        confirmButton={TextButton(onClick={model.sidebarTabError=""}) {Text("OK")}})
     closeTarget?.let {target->
         val action=if(target.tab) "Close tab" else "Close pane"
         ConfirmationDrawer("$action?",if(target.tab) "Cancel closing tab" else "Cancel closing pane",
@@ -1223,9 +1280,7 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
             onDismiss={renameTarget=null},hazeState=hazeState)
     }
     closeTarget?.let {target->
-        ConfirmationDrawer("Close session?","Cancel closing session",subject=target.session.label,
-            message="All tabs and panes in this session on ${target.server.label} will close, ending their running programs.",
-            confirmLabel="Close session",enabled=closing.isBlank(),hazeState=hazeState,onCancel={closeTarget=null},
+        SessionCloseSheet(target,enabled=closing.isBlank(),hazeState=hazeState,onCancel={closeTarget=null},
             onConfirm={closeTarget=null;onCloseSession(target)},nested=true)
     }
 

@@ -1,6 +1,9 @@
 package dev.shulhi.rex
 
 import android.graphics.Bitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.sp
@@ -262,6 +265,26 @@ class PaneChromeTest {
         ui.runOnIdle {assertEquals(listOf(PaneSplit.RIGHT.label,PaneSplit.BELOW.label,"float","dock","close"),actions)}
     }
 
+    @Test fun paneToolbarOpensPaneManagementInlineAndFromOverflow() {
+        var narrow by mutableStateOf(false)
+        var opened=0
+        ui.setContent {MaterialTheme {
+            Box(Modifier.size(320.dp,160.dp)) {
+                PaneCornerActions(Modifier.align(Alignment.TopEnd),paneWidth=if(narrow) 142.dp else 320.dp,
+                    enabled=true,onSplit={},onZoom={},onClose={},onManagePanes={opened++})
+            }
+        }}
+        val manage=ui.onNodeWithContentDescription("Manage panes")
+        val split=ui.onNodeWithContentDescription(PaneSplit.BELOW.label)
+        split.assertIsDisplayed()
+        manage.assertIsDisplayed().performClick()
+        ui.runOnIdle {assertEquals(1,opened);narrow=true}
+        manage.assertDoesNotExist()
+        ui.onNodeWithContentDescription("More pane actions").performClick()
+        ui.onNodeWithText("Manage panes").assertIsDisplayed().performClick()
+        ui.runOnIdle {assertEquals(2,opened)}
+    }
+
     @Test fun flushSideTabsKeepTheIconStackAndFooterActionsVisible() {
         val windows=listOf(
             WindowItem("tab","PDF preview",listOf(BlockItem("a","shell"),BlockItem("b","shell"))),
@@ -278,7 +301,7 @@ class PaneChromeTest {
                 TerminalTabRail(windows,"tab",true,{actions+=it},{programs},{0},TabBarPosition.LEFT,style,
                     paneWorking={true},paneProgress={if(it.id=="progress") TerminalProgress("indeterminate",null) else null},
                     tabAttention={if(it.id=="tab") unread.intValue else 0},onStyle={style=it},animateWorking=false,onNewTab={actions+="new tab"}) {
-                    TerminalActions(true,true,{actions+="activity"},{actions+="switcher"},vertical=style==TabRailStyle.ICONS,sidebarOrder=true) {
+                    TerminalActions(true,true,{actions+="activity"},{actions+="switcher"},vertical=style==TabRailStyle.ICONS,showSwitcher=false) {
                         TerminalKeyboardButton(true,true,keyboardVisible) {actions+="keyboard"}
                     }
                 }
@@ -307,15 +330,15 @@ class PaneChromeTest {
                 val collapse=ui.onNodeWithContentDescription("Show icons only").fetchSemanticsNode().boundsInRoot
                 val keyboard=ui.onNodeWithContentDescription("Show keyboard").fetchSemanticsNode().boundsInRoot
                 val activity=ui.onNodeWithContentDescription("Activity").fetchSemanticsNode().boundsInRoot
-                val switcher=ui.onNodeWithContentDescription("Tabs and panes").fetchSemanticsNode().boundsInRoot
-                assertTrue(keyboard.right<=activity.left && activity.right<=switcher.left)
+                ui.onNodeWithContentDescription("Tabs and panes").assertDoesNotExist()
+                assertTrue(keyboard.right<=activity.left)
                 assertEquals(railBounds.left+with(railDensity) {26.dp.toPx()},collapse.center.x,1f)
                 assertTrue(collapse.right<=keyboard.left)
                 assertEquals(collapse.center.y,keyboard.center.y,1f)
                 assertEquals(keyboard.center.y,activity.center.y,1f)
-                ui.onNodeWithTag("Activity button surface",useUnmergedTree=true)
-                    .assertWidthIsEqualTo(activityButtonDiameter)
-                assertEquals(with(railDensity) {6.dp.toPx()},railBounds.right-switcher.right,1f)
+                val activitySurface=ui.onNodeWithTag("Activity button surface",useUnmergedTree=true)
+                    .assertWidthIsEqualTo(activityButtonDiameter).fetchSemanticsNode().boundsInRoot
+                assertEquals(with(railDensity) {6.dp.toPx()},railBounds.right-activitySurface.right,1f)
             }
             newTab.performClick()
             val pixels=tab.captureToImage().toPixelMap()
@@ -334,7 +357,7 @@ class PaneChromeTest {
             val paintedTop=icon.top+with(railDensity) {3.5.dp.toPx()}
             assertTrue("The dot should overlap the icon's top-right edge",
                 dot.left<paintedRight && dot.right>paintedRight && dot.top<paintedTop && dot.bottom>paintedTop)
-            listOf("Show keyboard","Tabs and panes","Activity").forEach {description->
+            listOf("Show keyboard","Activity").forEach {description->
                 ui.onNodeWithContentDescription(description).assertIsDisplayed().assertWidthIsEqualTo(36.dp).performClick()
             }
             val bitmap=fixture.captureToImage().asAndroidBitmap()
@@ -371,7 +394,7 @@ class PaneChromeTest {
         ui.runOnIdle {keyboardVisible=false}
         expand.performClick()
         assertEquals(expandedToggle,collapse.fetchSemanticsNode().boundsInRoot)
-        ui.runOnIdle {assertEquals(List(2) {listOf("new tab","keyboard","switcher","activity")}.flatten(),actions)}
+        ui.runOnIdle {assertEquals(List(2) {listOf("new tab","keyboard","activity")}.flatten(),actions)}
     }
 
     @Test fun sidebarNewTabButtonMovesWithTheTabsWhenTheKeyboardCloses() {
@@ -406,34 +429,192 @@ class PaneChromeTest {
         ui.runOnIdle {assertEquals(1,created)}
     }
 
+    @Test fun sidebarSessionSwipeRenamesTheSessionOnItsOwnHost() {
+        val local=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
+        val remote=ServerProfile("remote","Shipyard","https://remote.example",ServerIcon.CLOUD)
+        val current=SessionTarget(local,SessionItem("shared","Local session"))
+        val other=SessionTarget(remote,SessionItem("shared","Remote session"))
+        var renaming by mutableStateOf<SessionTarget?>(null)
+        var saved: Pair<SessionTarget,String>?=null
+        val selections=mutableListOf<String>()
+        ui.setContent {MaterialTheme {
+            Box(Modifier.size(360.dp,480.dp)) {
+                TerminalTabRail(emptyList(),"",true,{}, {emptyList()},{0},TabBarPosition.LEFT,TabRailStyle.TITLES,
+                    sessions=TabRailSessions(listOf(current,other),current.key,{selections.add(it)},
+                        SessionTreeActions({}, {_,_->},renameSession={renaming=it}))) {}
+                renaming?.let {target->
+                    SessionRenameSheet(target,true,onSave={saved=target to it;renaming=null},
+                        onDismiss={renaming=null},hazeState=null)
+                }
+            }
+        }}
+        ui.onNodeWithContentDescription("Rename session").assertDoesNotExist()
+        ui.onNodeWithText("Remote session").swipeForSwitcherActions()
+        ui.onNodeWithContentDescription("Rename session").performClick()
+        ui.onNodeWithText("Rename session").assertIsDisplayed()
+        ui.onNode(hasSetTextAction() and hasText("Remote session")).performTextReplacement("Builds")
+        ui.onNodeWithText("Save").performClick()
+        ui.runOnIdle {
+            assertEquals(other to "Builds",saved)
+            assertTrue(selections.isEmpty())
+        }
+    }
+
+    @Test fun sidebarSessionSwipeConfirmsBeforeClosingTheSessionOnItsOwnHost() {
+        val local=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
+        val remote=ServerProfile("remote","Shipyard","https://remote.example",ServerIcon.CLOUD)
+        val current=SessionTarget(local,SessionItem("shared","Local session"))
+        val other=SessionTarget(remote,SessionItem("shared","Remote session"))
+        var confirming by mutableStateOf<SessionTarget?>(null)
+        val closed=mutableListOf<SessionTarget>()
+        ui.setContent {MaterialTheme {
+            Box(Modifier.size(360.dp,480.dp)) {
+                TerminalTabRail(emptyList(),"",true,{}, {emptyList()},{0},TabBarPosition.LEFT,TabRailStyle.TITLES,
+                    sessions=TabRailSessions(listOf(current,other),current.key,{},
+                        SessionTreeActions({}, {_,_->},renameSession={},closeSession={confirming=it}))) {}
+                confirming?.let {target->
+                    SessionCloseSheet(target,enabled=true,hazeState=null,onCancel={confirming=null},
+                        onConfirm={closed.add(target);confirming=null})
+                }
+            }
+        }}
+        fun revealClose() {
+            ui.onNodeWithText("Remote session").swipeForSwitcherActions()
+            ui.onNodeWithContentDescription("Close session").performClick()
+            ui.onNodeWithText("Close session?").assertIsDisplayed()
+            ui.onNodeWithText("All tabs and panes in this session on Shipyard",substring=true).assertIsDisplayed()
+        }
+        revealClose()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle {assertTrue(closed.isEmpty())}
+        revealClose()
+        ui.onNodeWithText("Close session").performClick()
+        ui.runOnIdle {assertEquals(listOf(other),closed)}
+    }
+
+    @Test fun sidebarHostActionsUseFrostAndKeepTheirExactHostTarget() {
+        val host=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
+        val target=SessionTarget(host,SessionItem("s","Work"))
+        var newSessionHost: ServerProfile?=null
+        var managed=0
+        ui.setContent {MaterialTheme {
+            Box(Modifier.size(360.dp,480.dp)) {
+                TerminalTabRail(emptyList(),"",true,{}, {emptyList()},{0},TabBarPosition.LEFT,TabRailStyle.TITLES,
+                    sessions=TabRailSessions(listOf(target),target.key,{},
+                        SessionTreeActions({}, {_,_->},newSession={newSessionHost=it},manageHosts={managed++}))) {}
+            }
+        }}
+        fun screenBounds(node: SemanticsNodeInteraction): androidx.compose.ui.geometry.Rect {
+            val semantics=node.fetchSemanticsNode()
+            val coords=semantics.layoutInfo.coordinates
+            return semantics.boundsInRoot.translate(coords.positionOnScreen()-coords.positionInRoot())
+        }
+        val options=ui.onNodeWithContentDescription("Options for MacBook")
+        val frost=ui.onNodeWithTag("Frosted host actions")
+        options.performClick()
+        val menuBounds=screenBounds(frost.assertIsDisplayed())
+        val railBounds=screenBounds(ui.onNodeWithContentDescription("Sessions and tabs"))
+        assertTrue("Host popup must stay over the sidebar",menuBounds.left>=railBounds.left)
+        assertEquals("The popup’s right edge should meet the sidebar’s right edge",railBounds.right,menuBounds.right,1f)
+        ui.onNodeWithText("New session").performClick()
+        frost.assertDoesNotExist()
+        options.performClick()
+        frost.assertIsDisplayed()
+        ui.onNodeWithText("Remote hosts").performClick()
+        ui.runOnIdle {
+            assertEquals(host,newSessionHost)
+            assertEquals(1,managed)
+        }
+    }
+
+    @Test fun heldSidebarTabMovesOnlyWithinItsOwnSession() {
+        val local=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
+        val remote=ServerProfile("remote","Shipyard","https://remote.example",ServerIcon.CLOUD)
+        val current=SessionTarget(local,SessionItem("s","Local session"))
+        var localOrder by mutableStateOf(listOf("Alpha","Beta"))
+        var remoteOrder by mutableStateOf(listOf("Gamma","Delta"))
+        val moves=mutableListOf<Triple<String,String,String?>>()
+        val opens=mutableListOf<String>()
+        ui.setContent {MaterialTheme {
+            val other=SessionTarget(remote,SessionItem("s","Remote session"),
+                tabItems=remoteOrder.map {SessionTab(it,it,"pane-$it")})
+            Box(Modifier.size(360.dp,480.dp)) {
+                TerminalTabRail(localOrder.map {WindowItem(it,it,emptyList())},"Alpha",true,{opens+=it},
+                    {listOf(ProgramIdentity.Terminal)},{0},TabBarPosition.LEFT,TabRailStyle.TITLES,
+                    onMove={id,before->
+                        moves+=Triple(current.key,id,before)
+                        localOrder=moveTabBefore(localOrder,id,before)!!
+                        true
+                    },
+                    sessions=TabRailSessions(listOf(current,other),current.key,{},
+                        SessionTreeActions({}, {_,tab->opens+=tab.id},moveTab={target,before->
+                            moves+=Triple(target.session.key,target.tab.id,before)
+                            remoteOrder=moveTabBefore(remoteOrder,target.tab.id,before)!!
+                            true
+                        }))) {}
+            }
+        }}
+        fun drag(from: String,to: String,offset: Float) {
+            val rail=ui.onNodeWithContentDescription("Sessions and tabs")
+            val start=ui.onNodeWithText(from).fetchSemanticsNode().boundsInRoot.center
+            val finish=ui.onNodeWithText(to).fetchSemanticsNode().boundsInRoot.center
+            val origin=rail.fetchSemanticsNode().boundsInRoot.topLeft
+            ui.mainClock.autoAdvance=false
+            rail.performTouchInput {down(start-origin)}
+            ui.mainClock.advanceTimeBy(700);ui.waitForIdle()
+            rail.performTouchInput {moveTo(finish-origin+Offset(0f,offset),200)}
+            ui.mainClock.advanceTimeBy(100);ui.waitForIdle()
+            rail.performTouchInput {up()}
+            ui.mainClock.advanceTimeBy(500)
+            ui.mainClock.autoAdvance=true
+        }
+        drag("Alpha","Beta",10f)
+        drag("Delta","Gamma",-10f)
+        drag("Delta","Alpha",-10f)
+        ui.runOnIdle {
+            assertEquals(listOf("Beta","Alpha"),localOrder)
+            assertEquals(listOf("Delta","Gamma"),remoteOrder)
+            assertEquals(listOf(Triple(current.key,"Alpha",null),Triple(sessionKey(remote.id,"s"),"Delta","Gamma")),moves)
+            assertTrue(opens.isEmpty())
+        }
+    }
+
     @Test fun expandedSidebarGroupsTabsAcrossWindowWidths() {
         val mac=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
         val remote=ServerProfile("remote","Shipyard","https://remote.example",ServerIcon.CLOUD)
-        val localSession=SessionTarget(mac,SessionItem("shared-id","Local work"))
+        val localSession=SessionTarget(mac,SessionItem("shared-id","Local work"),
+            tabItems=listOf(SessionTab("tab","Shell workspace","local-pane",blocks=listOf("local-pane"))))
         val offline=ServerProfile("offline","Spare host","https://offline.example",ServerIcon.CLOUD)
         val remoteTab=SessionTab("remote-tab","Terminal 2","remote-pane",
-            program=ProgramIdentity.resolve(listOf("python")),title="Remote build",directory="~/tools")
+            program=ProgramIdentity.resolve(listOf("python")),title="Remote build",directory="~/tools",blocks=listOf("remote-pane"))
         val remoteSession=SessionTarget(remote,SessionItem("shared-id","Remote work"),tabItems=listOf(remoteTab))
         var windowWidth by mutableIntStateOf(800)
         var currentHost by mutableStateOf(mac.id)
         val loaded=mutableListOf<String>()
         val opened=mutableListOf<Pair<String,String>>()
         val added=mutableListOf<String>()
+        var panesOpened=0
+        val swiped=mutableListOf<Pair<String,String>>()
         ui.setContent {MaterialTheme {
             var style by remember {mutableStateOf(TabRailStyle.TITLES)}
+            val navigation=rememberSidebarNavigationState()
             Row(Modifier.size(360.dp,480.dp)) {
-                TerminalTabRail(listOf(WindowItem("tab","Shell workspace",emptyList())),"tab",true,{},
+                key(currentHost) {TerminalTabRail(listOf(WindowItem("tab","Shell workspace",emptyList())),"tab",true,{},
                     {listOf(ProgramIdentity.resolve(listOf("fish")))},{0},TabBarPosition.LEFT,style,onStyle={style=it},
                     onNewTab={},windowWidthDp=windowWidth,wideWidth=224,animateWorking=false,onSwitchWorkspace={},
+                    onOpenPanes=if(style==TabRailStyle.TITLES) ({panesOpened++}) else null,
                     sessions=TabRailSessions(listOf(localSession,remoteSession),localSession.key,{},
                         SessionTreeActions({loaded+=it.key},{session,tab->opened+=session.key to tab.id},
-                            newTab={added+=it.key}),
+                            newTab={added+=it.key},tabActions={target->listOf(
+                                SwitcherRowAction("Rename tab",ChromeIcon.EDIT) {swiped+=target.session.key to "rename"},
+                                SwitcherRowAction("Close tab",ChromeIcon.CLOSE,destructive=true) {swiped+=target.session.key to "close"},
+                            )}),
                         activity=mapOf(remote to mapOf((remoteSession.session.id to remoteTab.id) to SidebarTabActivity(2,true,null))),
-                        hosts=listOf(mac,remote,offline),currentHost=currentHost)) {
-                    TerminalActions(true,true,{},{},vertical=style==TabRailStyle.ICONS,sidebarOrder=true) {
+                        hosts=listOf(mac,remote,offline),currentHost=currentHost,sidebarNavigation=navigation)) {
+                    TerminalActions(true,true,{},{},vertical=style==TabRailStyle.ICONS,showSwitcher=false) {
                         TerminalKeyboardButton(true,true,false) {}
                     }
-                }
+                }}
                 Box(Modifier.weight(1f).fillMaxSize().testTag("Terminal area"))
             }
         }}
@@ -442,7 +623,11 @@ class PaneChromeTest {
         for(width in listOf(800,600,400)) {
             ui.runOnIdle {windowWidth=width}
             val bounds=terminal.fetchSemanticsNode().boundsInRoot
-            ui.onNodeWithContentDescription("Sessions and tabs").assertIsDisplayed()
+            val list=ui.onNodeWithContentDescription("Sessions and tabs").assertIsDisplayed().fetchSemanticsNode()
+            val host=ui.onNodeWithText("MacBook").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val filter=ui.onNodeWithContentDescription("Filter hosts").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(host.top-list.boundsInRoot.top<=with(list.layoutInfo.density) {12.dp.toPx()})
+            assertTrue(list.boundsInRoot.bottom<=filter.top)
             val previous=ui.onNodeWithContentDescription("Switch to previous tab or session").fetchSemanticsNode().boundsInRoot
             val chevron=ui.onNodeWithContentDescription("Show icons only").fetchSemanticsNode().boundsInRoot
             if(width==800) {
@@ -455,7 +640,13 @@ class PaneChromeTest {
                 assertTrue(previous.bottom<=chevron.top)
             }
             ui.onNodeWithText("Local work").assertIsDisplayed()
-            currentTab.assertIsDisplayed()
+            currentTab.assertIsDisplayed().performTouchInput {longClick()}
+            ui.onNodeWithText("Panes").performClick()
+            currentTab.swipeForSwitcherActions()
+            ui.onNodeWithContentDescription("Rename tab").performClick()
+            val background=ui.onNodeWithContentDescription("Tab Remote build, Python, working")
+            background.swipeForSwitcherActions()
+            ui.onNodeWithContentDescription("Close tab").performClick()
             val tab=ui.onNodeWithText("Remote build",substring=true)
             tab.assertIsDisplayed()
             ui.onNodeWithContentDescription("Python",ignoreCase=true,useUnmergedTree=true).assertIsDisplayed()
@@ -472,6 +663,8 @@ class PaneChromeTest {
             assertEquals(List(4) {remoteSession.key},loaded)
             assertEquals(List(3) {remoteSession.key},added)
             assertEquals(List(3) {remoteSession.key to remoteTab.id},opened)
+            assertEquals(3,panesOpened)
+            assertEquals(List(3) {listOf(localSession.key to "rename",remoteSession.key to "close")}.flatten(),swiped)
         }
         ui.onNodeWithText("Spare host").assertIsDisplayed()
         val filter=ui.onNodeWithContentDescription("Filter hosts")
@@ -502,7 +695,14 @@ class PaneChromeTest {
         filter.performClick()
         ui.onNode(isPopup()).assertIsDisplayed()
         ui.onNode(hasText("Shipyard") and hasAnyAncestor(isPopup()),useUnmergedTree=true).performClick()
+        ui.runOnIdle {currentHost=remote.id}
+        search.assertTextContains("~/tools")
+        ui.onNodeWithText("No matches").assertIsDisplayed()
+        filter.performClick()
         ui.onNodeWithText("All hosts").performClick()
+        hierarchy.performScrollToNode(hasText("Remote build",substring=true))
+        ui.onNodeWithText("Remote build",substring=true).assertIsDisplayed()
+        ui.runOnIdle {currentHost=mac.id}
         ui.onNodeWithContentDescription("Clear sidebar search").performClick()
         search.performImeAction()
         hierarchy.performScrollToNode(hasContentDescription("Tab Shell workspace,",substring=true))

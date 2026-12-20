@@ -800,25 +800,21 @@ internal val activityButtonDiameter=41.dp
 
 @Composable internal fun TerminalActions(enabled: Boolean,activityEnabled: Boolean,
     onActivity: ()->Unit,onSwitcher: ()->Unit,attentionCount: Int=0,vertical: Boolean=false,
-    sidebarOrder: Boolean=false,keyboard: (@Composable ()->Unit)?=null) {
+    showSwitcher: Boolean=true,keyboard: (@Composable ()->Unit)?=null) {
     // The icon-only side rail stacks these actions.
     @Composable fun Group(content: @Composable ()->Unit)=
         if(vertical) Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {content()}
         else BoxWithConstraints {
-            val buttonCount=if(keyboard==null) 1 else 2
-            val spacing=if(constraints.hasBoundedWidth) with(LocalDensity.current) {
+            val buttonCount=(if(showSwitcher) 1 else 0)+(if(keyboard!=null) 1 else 0)
+            val spacing=if(buttonCount>0 && constraints.hasBoundedWidth) with(LocalDensity.current) {
                 val buttonWidth=36.dp.roundToPx()*buttonCount+activityButtonDiameter.roundToPx()
                 ((constraints.maxWidth-buttonWidth)/buttonCount).coerceIn(0,4.dp.roundToPx()).toDp()
             } else 4.dp
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(spacing)) {content()}
         }
-    val switcher: @Composable ()->Unit={
-        ChromeButton(ChromeIcon.SPLIT,"Tabs and panes",enabled,readable=activityEnabled,onClick=onSwitcher)
-    }
     Group {
         if(!vertical) keyboard?.invoke()
-        val switcherLast=sidebarOrder && !vertical
-        if(!switcherLast) switcher()
+        if(showSwitcher) ChromeButton(ChromeIcon.SPLIT,"Tabs and panes",enabled,readable=activityEnabled,onClick=onSwitcher)
         Box(Modifier.size(activityButtonDiameter).testTag("Activity button surface"),contentAlignment=Alignment.Center) {
             Box(Modifier.matchParentSize().clip(RoundedCornerShape(23.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled=activityEnabled,role=Role.Button,onClick=onActivity)
@@ -830,7 +826,6 @@ internal val activityButtonDiameter=41.dp
                 .background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(5.dp)).padding(1.dp)
                 .background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)).semantics {testTag="Activity unread dot"})
         }
-        if(switcherLast) switcher()
         if(vertical) keyboard?.invoke()
     }
 }

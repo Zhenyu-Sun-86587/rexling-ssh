@@ -15,12 +15,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.drop
@@ -40,6 +44,9 @@ internal data class SwitcherRowAction(
     actions: List<SwitcherRowAction>,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(12.dp),
+    actionHeight: Dp = 40.dp,
+    transparentAtRest: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val state = remember { AnchoredDraggableState(false) }
@@ -58,11 +65,17 @@ internal data class SwitcherRowAction(
         if ((!revealed || !canSwipe) && state.settledValue) state.animateTo(false)
     }
 
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-        .background(colors.surfaceVariant.copy(alpha = .35f)).anchoredDraggable(
+    Box(modifier.fillMaxWidth().clip(shape)
+        .drawBehind {
+            if (!transparentAtRest || (state.offset.takeUnless { it.isNaN() } ?: 0f) != 0f) {
+                drawRect(colors.surfaceVariant.copy(alpha = .35f))
+            }
+        }.anchoredDraggable(
         state, Orientation.Horizontal, enabled = canSwipe, flingBehavior = fling,
     )) {
-        Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.matchParentSize().then(if (transparentAtRest) Modifier.graphicsLayer {
+            alpha = if (state.offset.isNaN() || state.offset == 0f) 0f else 1f
+        } else Modifier), contentAlignment = Alignment.CenterEnd) {
             Row(
                 Modifier.width(46.dp * actions.size + islandGap + 12.dp).onSizeChanged { size ->
                     state.updateAnchors(DraggableAnchors {
@@ -77,19 +90,21 @@ internal data class SwitcherRowAction(
                 if (regular.isNotEmpty()) {
                     SwipeActionIsland(
                         regular, colors.primaryContainer, colors.onPrimaryContainer,
-                        visible, enabled, onReveal, Modifier.weight(regular.size.toFloat()),
+                        visible, enabled, onReveal, actionHeight, Modifier.weight(regular.size.toFloat()),
                     )
                 }
                 if (destructive.isNotEmpty()) {
                     SwipeActionIsland(
                         destructive, colors.errorContainer, colors.onErrorContainer,
-                        visible, enabled, onReveal, Modifier.weight(destructive.size.toFloat()),
+                        visible, enabled, onReveal, actionHeight, Modifier.weight(destructive.size.toFloat()),
                     )
                 }
             }
         }
         Box(Modifier.offset { IntOffset(state.offset.takeUnless { it.isNaN() }?.roundToInt() ?: 0, 0) }
-            .background(colors.surface)) {
+            .drawBehind {
+                if (!transparentAtRest || (state.offset.takeUnless { it.isNaN() } ?: 0f) != 0f) drawRect(colors.surface)
+            }) {
             content()
         }
     }
@@ -102,9 +117,10 @@ internal data class SwitcherRowAction(
     visible: Boolean,
     enabled: Boolean,
     onReveal: (Boolean) -> Unit,
+    height: Dp,
     modifier: Modifier,
 ) {
-    Row(modifier.height(40.dp).clip(RoundedCornerShape(percent = 50)).background(background)) {
+    Row(modifier.height(height).clip(RoundedCornerShape(percent = 50)).background(background)) {
         for (action in actions) {
             Box(
                 Modifier.weight(1f).fillMaxHeight()

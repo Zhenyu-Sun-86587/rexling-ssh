@@ -430,6 +430,8 @@ struct Actor {
     preview_task: Option<PreviewTask>,
     summary_task: Option<SummaryTask>,
     pending_tab_details: BTreeSet<String>,
+    sidebar_tab_task: Option<(u64,String,SummaryTask)>,
+    sidebar_tab_result: Value,
     pane_catalog_task: Option<SummaryTask>,
     pane_catalog: Value,
     activity_open: bool,
@@ -513,6 +515,8 @@ impl Actor {
             preview_task: None,
             summary_task: None,
             pending_tab_details: BTreeSet::new(),
+            sidebar_tab_task: None,
+            sidebar_tab_result: Value::Null,
             pane_catalog_task: None,
             pane_catalog: Value::Null,
             activity_open:false,monitoring:false,activity_task:None,activity_refresh:tokio::time::Instant::now(),
@@ -560,7 +564,7 @@ impl Actor {
                 "serverVersion":self.server_version, "supportsProgramResume":supports_program_resume, "programResume":resume.map(|watch|&watch.status),
                 "supportsUndoClose":self.phase=="connected" && self.supports_undo_close,
                 "undoClose":self.undo_close.as_ref().map(|close|json!({"serial":close.serial,"tab":close.tab})),
-                "selectedBlock":self.selected_block,"navigationId":self.navigation_id,"tabMoveId":self.tab_move_id,"paneMoveId":self.pane_move_id,"connectionEpoch":self.connection_epoch,"otherOwner":self.other_owner,"controlled":self.controlled,"creating":self.creating,"sessionDetails":self.session_details,"paneCatalog":self.pane_catalog,"paneCatalogLoading":self.pane_catalog_task.is_some(),"programs":self.programs,"directories":self.directories,"titles":self.titles,"working":self.working,"activityError":self.activity_error,"activityPartial":self.activity_partial,"activityLoading":(self.activity_open || self.monitoring) && (self.activity_task.is_some() || self.activity_full),"attentionCount":self.attention_count}).to_string();
+                "selectedBlock":self.selected_block,"navigationId":self.navigation_id,"tabMoveId":self.tab_move_id,"paneMoveId":self.pane_move_id,"connectionEpoch":self.connection_epoch,"otherOwner":self.other_owner,"controlled":self.controlled,"creating":self.creating,"sessionDetails":self.session_details,"sidebarTabResult":self.sidebar_tab_result,"paneCatalog":self.pane_catalog,"paneCatalogLoading":self.pane_catalog_task.is_some(),"programs":self.programs,"directories":self.directories,"titles":self.titles,"working":self.working,"activityError":self.activity_error,"activityPartial":self.activity_partial,"activityLoading":(self.activity_open || self.monitoring) && (self.activity_task.is_some() || self.activity_full),"attentionCount":self.attention_count}).to_string();
             shared
                 .pending_previews
                 .extend(std::mem::take(&mut self.preview_updates));
@@ -642,7 +646,7 @@ impl Actor {
                     // sliding locally and runs out of overscan rows while it waits for this frame.
                     if value["type"]=="scroll" {self.execute_command(value).await;if self.dirty {render_at=tokio::time::Instant::now();}continue;}
                     if matches!(value["type"].as_str(),Some("connect"|"retry"|"network"|"resume"|"activity")) {maintenance_at=tokio::time::Instant::now();}
-                    if value["type"]=="network" {
+                    if matches!(value["type"].as_str(),Some("network"|"edit_sidebar_tab")) {
                         self.execute_command(value).await;
                     } else if matches!(value["type"].as_str(),Some("monitor"|"connect"|"disconnect"|"pause"|"retry")) {
                         self.commands.clear();self.execute_command(value).await;
@@ -744,6 +748,24 @@ impl Actor {
                     self.preview_task=None;
                     if let Ok(frames)=result {
                         self.preview_updates.extend(frames.into_iter().filter(|(id,_)| minimized_pane(&self.windows,id).is_none()));
+                        self.publish();
+                    }
+                },
+                result=async {match &mut self.sidebar_tab_task {Some((_,_,task))=>task.await,None=>pending().await}}=>{
+                    if let Some((request,session,_))=self.sidebar_tab_task.take() {
+                        if let Ok(change)=&result {
+                            self.activity_full=true;
+                            if let (Some(before),Some(tabs))=(change["before"].as_str(),self.session_details.get_mut(&session).and_then(|detail| detail.get_mut("tabItems")).and_then(Value::as_array_mut))
+                                && let Some(from)=tabs.iter().position(|tab| tab["id"]==change["id"])
+                                && (before.is_empty() || tabs.iter().any(|tab| tab["id"]==before)) {
+                                let moved=tabs.remove(from);
+                                let destination=tabs.iter().position(|tab| tab["id"]==before).unwrap_or(tabs.len());
+                                tabs.insert(destination,moved);
+                            }
+                        }
+                        self.pending_tab_details.insert(session);
+                        self.start_tab_details();
+                        self.sidebar_tab_result=json!({"request":request,"error":result.err().map(|error|error.to_string()).unwrap_or_default()});
                         self.publish();
                     }
                 },
@@ -901,6 +923,9 @@ impl Actor {
         self.preview_task = None;
         self.summary_task = None;
         self.pending_tab_details.clear();
+        if let Some((request,_,_))=self.sidebar_tab_task.take() {
+            self.sidebar_tab_result=json!({"request":request,"error":"Connection interrupted. Check the tab before trying again."});
+        }
         self.pane_catalog_task = None;
         self.pane_catalog = Value::Null;
         self.activity_task=None;
@@ -937,6 +962,9 @@ impl Actor {
         self.preview_task = None;
         self.summary_task = None;
         self.pending_tab_details.clear();
+        if let Some((request,_,_))=self.sidebar_tab_task.take() {
+            self.sidebar_tab_result=json!({"request":request,"error":"Connection interrupted. Check the tab before trying again."});
+        }
         self.pane_catalog_task = None;
         self.activity_task=None;
         self.program_task = None;
@@ -1069,6 +1097,9 @@ impl Actor {
         self.program_task = None;
         self.summary_task = None;
         self.pending_tab_details.clear();
+        if let Some((request,_,_))=self.sidebar_tab_task.take() {
+            self.sidebar_tab_result=json!({"request":request,"error":"Connection interrupted. Check the tab before trying again."});
+        }
         self.preview_updates.clear();
         if let Ok(mut shared) = self.shared.lock() {
             shared.pending_previews.clear();
@@ -1458,7 +1489,13 @@ impl Actor {
             navigation.is_some_and(|id|id<self.latest_navigation.load(Ordering::Acquire)) {return;}
         let tab_move=if value["type"]=="move_tab" {value["requestId"].as_u64()} else {None};
         let pane_move=if value["type"]=="move_pane" {value["requestId"].as_u64()} else {None};
-        if let Err(error)=self.command(value).await {self.command_error(error,navigation,false);}
+        let sidebar_tab=if value["type"]=="edit_sidebar_tab" {value["requestId"].as_u64()} else {None};
+        if let Err(error)=self.command(value).await {
+            if let Some(request)=sidebar_tab {
+                self.sidebar_tab_result=json!({"request":request,"error":error.to_string()});
+                self.publish();
+            } else {self.command_error(error,navigation,false);}
+        }
         // Acknowledge failures too, so an optimistic order can roll back without retrying a mutation.
         if let Some(id)=tab_move {self.tab_move_id=id;self.publish();}
         if let Some(id)=pane_move {self.pane_move_id=id;self.publish();}
@@ -1570,7 +1607,7 @@ impl Actor {
         let kind=value["type"].as_str().context("command type missing")?;
         ensure!(!self.monitoring || matches!(kind,"monitor"|"connect"|"disconnect"|"network"|"retry"|"activity_seen"),"Background monitor is read-only");
         if self.background_disconnect_at.is_some() && !matches!(kind,
-            "connect"|"disconnect"|"network"|"pause"|"resume"|"retry"|"preview"|"theme"|"activity"|"activity_seen"|"mirror"|"mirror_obscured") {
+            "connect"|"disconnect"|"network"|"pause"|"resume"|"retry"|"preview"|"theme"|"activity"|"activity_seen"|"mirror"|"mirror_obscured"|"edit_sidebar_tab") {
             return Ok(());
         }
         match kind {
@@ -1713,6 +1750,21 @@ impl Actor {
                     self.publish();
                 } else if self.phase=="connected" && self.pane_catalog_task.is_none() {
                     self.pane_catalog_task=Some(pane_catalog_task(self.endpoint.clone().context("no server")?));
+                    self.publish();
+                }
+            }
+            "edit_sidebar_tab" => {
+                let request=value["requestId"].as_u64().context("tab action ID required")?;
+                let session=value["session"].as_str().unwrap_or("").to_owned();
+                let endpoint=self.endpoint.clone().filter(|_| self.phase=="connected" && !self.paused && !self.creating);
+                let valid=self.sessions.as_array().into_iter().flatten().any(|entry| entry["session_id"]==session);
+                if let Some(endpoint)=endpoint.filter(|_| valid && !session.is_empty() && self.sidebar_tab_task.is_none()) {
+                    self.sidebar_tab_task=Some((request,session,Box::pin(async move {
+                        tokio::time::timeout(Duration::from_secs(8),edit_sidebar_tab(endpoint,&value)).await
+                            .context("The tab request timed out. Check the tab before trying again.")?
+                    })));
+                } else {
+                    self.sidebar_tab_result=json!({"request":request,"error":"That tab is unavailable. Refresh the sidebar and try again."});
                     self.publish();
                 }
             }
@@ -2612,6 +2664,82 @@ fn program_task(endpoint: Endpoint, session: String, ids: Vec<String>) -> Progra
         .context("program metadata timed out")?
     })
 }
+fn tab_terminal_ids(window: &Value) -> Vec<&str> {
+    window["layers"].as_array().into_iter().flatten()
+        .flat_map(|layer| layer["blocks"].as_array().into_iter().flatten())
+        .filter(|block| block["creator_name"]=="com.superlogical.terminal")
+        .filter_map(|block| block["block_id"].as_str()).collect()
+}
+
+fn sidebar_tab_call(view: &Value,value: &Value) -> Result<(&'static str,Value)> {
+    let session=value["session"].as_str().context("session ID required")?;
+    let id=value["id"].as_str().filter(|id| !id.is_empty()).context("tab ID required")?;
+    let window=view["windows"].as_array().into_iter().flatten().find(|w| w["window_id"]==id)
+        .context("That tab is no longer available")?;
+    let mut args=json!({"session_id":session,"window_id":id});
+    if let Some(label)=value["label"].as_str() {
+        let label=label.trim();
+        ensure!(label.chars().count()<=128 && !label.chars().any(char::is_control),
+            "Use a single-line name of at most 128 characters");
+        args["label"]=json!(label);
+        Ok(("session.set_window_label",args))
+    } else if let Some(before)=value["before"].as_str() {
+        if !before.is_empty() {
+            ensure!(before!=id && view["windows"].as_array().into_iter().flatten().any(|w|w["window_id"]==before),
+                "The destination tab is no longer available");
+            args["before_window_id"]=json!(before);
+        }
+        Ok(("session.move_window",args))
+    } else {
+        ensure!(value["blocks"]==json!(tab_terminal_ids(window)),
+            "This tab changed while you were confirming. Review it before closing.");
+        Ok(("session.close_window",args))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn sidebar_tab_close_uses_the_requested_window_and_rejects_changed_panes() {
+    let terminal=|id: &str| json!({"block_id":id,"creator_name":"com.superlogical.terminal"});
+    let view=json!({"windows":[
+        {"window_id":"other","layers":[{"blocks":[terminal("different")]}]},
+        {"window_id":"w","layers":[{"blocks":[terminal("a")]},{"state":"minimized","blocks":[terminal("b")]}]}
+    ]});
+    let mut close=json!({"session":"s","id":"w","blocks":["a","b"]});
+    let (method,args)=sidebar_tab_call(&view,&close).unwrap();
+    assert_eq!(method,"session.close_window");
+    assert_eq!(args,json!({"session_id":"s","window_id":"w"}));
+    close["blocks"]=json!(["a"]);
+    assert!(sidebar_tab_call(&view,&close).is_err());
+    let (method,args)=sidebar_tab_call(&view,&json!({"session":"s","id":"w","label":" Build "})).unwrap();
+    assert_eq!(method,"session.set_window_label");
+    assert_eq!(args,json!({"session_id":"s","window_id":"w","label":"Build"}));
+    assert!(sidebar_tab_call(&view,&json!({"session":"s","id":"missing","label":"Build"})).is_err());
+    let (method,args)=sidebar_tab_call(&view,&json!({"session":"s","id":"w","before":"other"})).unwrap();
+    assert_eq!(method,"session.move_window");
+    assert_eq!(args,json!({"session_id":"s","window_id":"w","before_window_id":"other"}));
+    assert!(sidebar_tab_call(&view,&json!({"session":"s","id":"w","before":"missing"})).is_err());
+    assert!(sidebar_tab_call(&view,&json!({"session":"s","id":"w","before":"w"})).is_err());
+    let (_,args)=sidebar_tab_call(&view,&json!({"session":"s","id":"w","before":""})).unwrap();
+    assert_eq!(args,json!({"session_id":"s","window_id":"w"}));
+}
+
+async fn edit_sidebar_tab(endpoint: Endpoint,value: &Value) -> Result<Value> {
+    let session=value["session"].as_str().context("session ID required")?;
+    // Attach independently so a sidebar edit cannot switch the viewed session or take pane ownership.
+    let mut editor=Control::connect(endpoint,None,Trace::default()).await?;
+    let result=async {
+        let label=if value["blocks"].is_array() {"rex-android-close"} else {"rex-android-rename"};
+        editor.call("client.set_label",json!({"label":label})).await?;
+        let attached=editor.attach(session).await?;
+        let (method,args)=sidebar_tab_call(&attached["view"],value)?;
+        editor.call(method,args).await?;
+        Ok(json!({"id":value["id"],"before":value["before"]}))
+    }.await;
+    let _=editor.close().await;
+    result
+}
+
 fn summary_task(endpoint: Endpoint, sessions: Value, own: String, enrich_tabs: bool) -> SummaryTask {
     Box::pin(async move {
         tokio::time::timeout(Duration::from_secs(8), async {
@@ -2697,7 +2825,7 @@ fn summary_task(endpoint: Endpoint, sessions: Value, own: String, enrich_tabs: b
                             .filter_map(|block| Some((block["block_id"].as_str()?, block["label"].as_str())))
                             .min_by_key(|(id, _)| Some(*id) != focused);
                         let (block_id, fallback) = block.unwrap_or(("", None));
-                        Some(json!({"id":window_id,"label":window["label"],"block":block_id,"paneLabel":fallback}))
+                        Some(json!({"id":window_id,"label":window["label"],"block":block_id,"paneLabel":fallback,"blocks":tab_terminal_ids(window)}))
                     }).collect();
                     if enrich_tabs {
                         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);

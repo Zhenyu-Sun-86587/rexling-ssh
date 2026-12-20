@@ -519,6 +519,14 @@ internal class RexConnection(application: Application, private val scope: Corout
     internal fun refreshSessionTabs(session: String) {
         if(state.value.connected) command("sessions_info","session" to session)
     }
+    internal fun editSidebarTab(target: SidebarTabTarget,request: Long,action: Pair<String,Any>): Boolean {
+        val current=state.value
+        if(!foreground || !current.connected || current.creating || navigationRequest.pending) return false
+        val session=target.session.session.id
+        val tab=target.tab
+        if(current.sessions.none {it.id==session}) return false
+        return command("edit_sidebar_tab","requestId" to request,"session" to session,"id" to tab.id,action)
+    }
     internal fun requestPaneCatalog(open: Boolean) {command("pane_catalog","open" to open)}
     fun prefetchPanes(ids: List<String>) {
         if(state.value.connected && !state.value.creating) command("peek","session" to state.value.selectedSession,"ids" to org.json.JSONArray(ids))

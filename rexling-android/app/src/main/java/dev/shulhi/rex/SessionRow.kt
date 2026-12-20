@@ -15,6 +15,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+import dev.chrisbanes.haze.HazeState
+
+@Composable internal fun SessionCloseSheet(target: SessionTarget,enabled: Boolean,
+    hazeState: HazeState?,onCancel: ()->Unit,onConfirm: ()->Unit,nested: Boolean=false,error: String?=null) {
+    ConfirmationDrawer("Close session?","Cancel closing session",subject=target.session.label,
+        message="All tabs and panes in this session on ${target.server.label} will close, ending their running programs.",
+        confirmLabel="Close session",enabled=enabled,hazeState=hazeState,onCancel=onCancel,onConfirm=onConfirm,
+        nested=nested,error=error)
+}
+
 @Composable internal fun SessionRow(target: SessionTarget,active: Boolean,last: Boolean,closing: Boolean,
     onSelect: ()->Unit,onClose: ()->Unit,onRename: ()->Unit={},revealed: Boolean,onReveal: (Boolean)->Unit) {
     val actions=listOf(SwitcherRowAction("Rename session",ChromeIcon.EDIT,run=onRename),

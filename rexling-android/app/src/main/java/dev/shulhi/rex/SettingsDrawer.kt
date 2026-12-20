@@ -198,13 +198,14 @@ private val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
 
 @Composable internal fun ConfirmationDrawer(title: String,closeDescription: String,subject: String,message: String,
     confirmLabel: String,enabled: Boolean,hazeState: HazeState?,onCancel: ()->Unit,onConfirm: ()->Unit,
-    destructive: Boolean=true,nested: Boolean=false) {
+    destructive: Boolean=true,nested: Boolean=false,error: String?=null) {
     CompositionLocalProvider(LocalNestedDrawer provides (nested || LocalNestedDrawer.current)) {
         SettingsDrawer(title,closeDescription,onCancel,hazeState) {
             Column(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=4.dp,bottom=16.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(subject,style=SettingsType.paneTitle,maxLines=2,overflow=TextOverflow.Ellipsis)
                 Text(message,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                error?.let {Text(it,style=SettingsType.detail,color=MaterialTheme.colorScheme.error)}
                 DrawerActionRow(confirmLabel,enabled,onCancel,onConfirm,Modifier.padding(top=8.dp),destructive)
             }
         }

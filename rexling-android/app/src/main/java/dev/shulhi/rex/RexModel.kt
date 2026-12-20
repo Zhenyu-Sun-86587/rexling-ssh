@@ -479,6 +479,13 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
                     }
                     if(profile.id==pendingAlert?.serverId) tryOpenAlert()
                     updateActivity()
+                    sidebarTabPending?.takeIf {it.first==profile.id}?.let {(_,request)->
+                        val result=state.sidebarTabResult?.takeIf {it.request==request}
+                        if(result!=null || !state.connected) {
+                            sidebarTabError=result?.error ?: "Connection interrupted. Check the tab before trying again."
+                            sidebarTabPending=null
+                        }
+                    }
                     if(renamingSessionKey.isNotBlank() && profile.id==renameServerId) {
                         if(!state.creating && state.sessions.any {it.id==renameSessionId && it.label==renameLabel}) renamingSessionKey=""
                         else if(state.error.isNotBlank() || !state.connected || state.sessions.none {it.id==renameSessionId}) {
@@ -570,6 +577,57 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         connectServer(target.server.id)
         return client.createTabInSession(target.session.id)
     }
+    private var sidebarTabRequest=0L
+    private var sidebarTabPending: Pair<String,Long>?=null
+    internal var sidebarTabError by mutableStateOf("")
+
+    private fun cancelSidebarTabAction(server: String) {
+        if(sidebarTabPending?.first!=server) return
+        sidebarTabPending=null
+        sidebarTabError="Connection interrupted. Check the tab before trying again."
+    }
+
+    internal fun editSidebarTab(target: SidebarTabTarget,label: String?): Boolean {
+        val server=target.session.server
+        val client=connections[server.id]?.takeIf {it.savedEndpoint==server.endpoint} ?: return false
+        val latest=sessionTargets.firstOrNull {it.key==target.session.key && it.server.endpoint==server.endpoint}
+            ?.tabItems?.firstOrNull {it.id==target.tab.id} ?: return false
+        if(label==null && (target.tab.blocks==null || target.tab.blocks!=latest.blocks) ||
+            label!=null && terminalLabelError(label)!=null || sidebarTabPending!=null) return false
+        val state=client.state.value
+        if(server.id==activeServerId && target.session.session.id==state.selectedSession) {
+            if(label!=null) return client.editTerminal(state.selectedSession,latest.id,latest.id,"rename_tab",label)
+            if(!state.connected || state.creating || client.navigationRequest.pending) return false
+            client.closeTab(state.selectedSession,latest.id,target.tab.blocks.orEmpty())
+            return true
+        }
+        val action=if(label!=null) "label" to label else "blocks" to org.json.JSONArray(target.tab.blocks)
+        return sendSidebarTabAction(client,target,action)
+    }
+
+    internal fun moveSidebarTab(target: SidebarTabTarget,before: String?): Boolean {
+        val server=target.session.server
+        val client=connections[server.id]?.takeIf {it.savedEndpoint==server.endpoint} ?: return false
+        val latest=sessionTargets.firstOrNull {it.key==target.session.key && it.server.endpoint==server.endpoint}
+            ?.tabItems?.map {it.id} ?: return false
+        val order=moveTabBefore(latest,target.tab.id,before) ?: return false
+        if(order==latest) return false
+        if(server.id==activeServerId && client.state.value.selectedSession==target.session.session.id) {
+            return client.moveTab(target.tab.id,before)
+        }
+        return sendSidebarTabAction(client,target,"before" to before.orEmpty())
+    }
+
+    private fun sendSidebarTabAction(client: RexConnection,target: SidebarTabTarget,action: Pair<String,Any>): Boolean {
+        if(sidebarTabPending!=null) return false
+        val request=++sidebarTabRequest
+        if(!client.editSidebarTab(target,request,action)) return false
+        sidebarTabPending=target.session.server.id to request
+        return true
+    }
+
+    internal fun clearSessionActionError() {sessionActionError=""}
+
     internal fun renameSession(target: SessionTarget,label: String): Boolean {
         if(closingSessionKey.isNotBlank() || renamingSessionKey.isNotBlank()) return false
         sessionActionError=""
@@ -675,6 +733,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         if(old!=null && old.endpoint!=profile.endpoint) {
             PortForwards.forgetServer(getApplication(),old.id)
             images.forget(old.id)
+            cancelSidebarTabAction(old.id)
             connections.remove(old.id)?.let {it.releaseControl();it.disconnect();it.close()}
             observers.remove(old.id)?.cancel();serverStatuses=serverStatuses-old.id
             resetConnectionFeedback(old.id)
@@ -688,6 +747,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     }.exceptionOrNull()?.message
 
     fun disconnectServer(id: String) {
+        cancelSidebarTabAction(id)
         resetConnectionFeedback(id)
         networkChecks.remove(id)?.cancel()
         localNetworkBlocked=localNetworkBlocked-id
