@@ -46,6 +46,7 @@ import dev.chrisbanes.haze.HazeState
 private class DrawerPull(val start: ()->Unit,val move: (Float)->Unit,val finish: (Boolean)->Unit)
 private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
 internal val LocalNestedDrawer=staticCompositionLocalOf {false}
+private val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun DrawerSheet(onClose: ()->Unit,animated: Boolean=true,dismissEnabled: Boolean=true,
@@ -176,7 +177,36 @@ internal val LocalNestedDrawer=staticCompositionLocalOf {false}
                 headerActions()
                 if(showClose) ChromeButton(ChromeIcon.CLOSE,closeDescription,enabled=dismissEnabled,onClick=dismiss)
             }
-            content()
+            CompositionLocalProvider(LocalDrawerDismiss provides dismiss) {content()}
+        }
+    }
+}
+
+@Composable internal fun DrawerActionRow(confirmLabel: String,enabled: Boolean,onCancel: ()->Unit,onConfirm: ()->Unit,
+    modifier: Modifier=Modifier,destructive: Boolean=false) {
+    val cancel=LocalDrawerDismiss.current ?: onCancel
+    val colors=MaterialTheme.colorScheme
+    Row(modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick=cancel,modifier=Modifier.weight(1f)) {Text("Cancel")}
+        Button(onClick=onConfirm,enabled=enabled,modifier=Modifier.weight(1f),
+            colors=if(destructive) ButtonDefaults.buttonColors(containerColor=colors.error,contentColor=colors.onError)
+                else ButtonDefaults.buttonColors()) {
+            Text(confirmLabel)
+        }
+    }
+}
+
+@Composable internal fun ConfirmationDrawer(title: String,closeDescription: String,subject: String,message: String,
+    confirmLabel: String,enabled: Boolean,hazeState: HazeState?,onCancel: ()->Unit,onConfirm: ()->Unit,
+    destructive: Boolean=true,nested: Boolean=false) {
+    CompositionLocalProvider(LocalNestedDrawer provides (nested || LocalNestedDrawer.current)) {
+        SettingsDrawer(title,closeDescription,onCancel,hazeState) {
+            Column(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=4.dp,bottom=16.dp),
+                verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(subject,style=SettingsType.paneTitle,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(message,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                DrawerActionRow(confirmLabel,enabled,onCancel,onConfirm,Modifier.padding(top=8.dp),destructive)
+            }
         }
     }
 }

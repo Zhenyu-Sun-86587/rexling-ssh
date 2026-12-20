@@ -151,19 +151,23 @@ internal fun connectionFeedback(
             }
         }
         if(separateRetry) {
-            val localHaze=remember {dev.chrisbanes.haze.HazeState()}
-            OutlinedButton(
-                onClick=onRetry,
-                modifier=Modifier.heightIn(min=48.dp)
-                    .paneFrost(hazeState ?: localHaze,CircleShape,edge=false,tint=container,opacity=TopPillFrostOpacity),
-                shape=CircleShape,
-                border=BorderStroke(1.dp,ink.copy(alpha=.55f)),
-                colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),
-                contentPadding=PaddingValues(horizontal=12.dp),
-            ) {
-                Text("Retry",style=SettingsType.paneDetail)
-            }
+            FrostedNoticeButton("Retry",hazeState,container,ink,TopPillFrostOpacity,onRetry)
         }
+    }
+}
+
+@Composable internal fun FrostedNoticeButton(label: String,hazeState: dev.chrisbanes.haze.HazeState?,
+    container: Color,ink: Color,opacity: Float,onClick: ()->Unit) {
+    val localHaze=remember {dev.chrisbanes.haze.HazeState()}
+    OutlinedButton(
+        onClick=onClick,
+        modifier=Modifier.heightIn(min=48.dp).paneFrost(hazeState ?: localHaze,CircleShape,edge=false,tint=container,opacity=opacity),
+        shape=CircleShape,
+        border=BorderStroke(1.dp,ink.copy(alpha=.55f)),
+        colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),
+        contentPadding=PaddingValues(horizontal=12.dp),
+    ) {
+        Text(label,style=SettingsType.paneDetail)
     }
 }
 

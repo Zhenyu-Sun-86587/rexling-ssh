@@ -2,6 +2,7 @@ package dev.shulhi.rex
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -41,7 +42,7 @@ internal val NoticeCardShape=RoundedCornerShape(20.dp)
     val accent by animateColorAsState(if(success) green else scheme.primary,tween(200),label="Upload success ring")
     val titleColor by animateColorAsState(if(success) Color(0xff1e7143) else ink,tween(200),label="Upload success text")
     TransferNoticeSurface(modifier,hazeState ?: localHaze,container,ink,"File upload",
-        shape=if(failed) NoticeCardShape else CircleShape) {
+        shape=if(failed) NoticeCardShape else CircleShape,outline=accent.copy(alpha=.25f)) {
         Column(Modifier.animateContentSize(spring(dampingRatio=.9f,stiffness=500f),alignment=Alignment.BottomEnd)) {
             Row(Modifier.then(if(failed) Modifier.fillMaxWidth() else Modifier)
                 .padding(start=8.dp,end=if(success) 8.dp else 2.dp).heightIn(min=32.dp),
@@ -126,9 +127,9 @@ private fun uploadTextTransition() =
 /** Shared compact blue surface used by upload and forwarding notices. */
 @Composable internal fun TransferNoticeSurface(modifier: Modifier,hazeState: dev.chrisbanes.haze.HazeState?,
     container: Color=Color(0xffe5edff),ink: Color=Color(0xff202a3c),title: String?,
-    shape: Shape=CircleShape,opacity: Float?=null,edge: Boolean=false,content: @Composable ()->Unit) {
+    shape: Shape=CircleShape,opacity: Float?=null,edge: Boolean=false,outline: Color?=null,content: @Composable ()->Unit) {
     val localHaze=remember {dev.chrisbanes.haze.HazeState()}
     Surface(modifier.widthIn(max=280.dp).paneFrost(hazeState ?: localHaze,shape,edge=edge,tint=container,opacity=opacity)
         .then(if(title!=null) Modifier.semantics {paneTitle=title} else Modifier),
-        shape=shape,color=Color.Transparent,contentColor=ink,content=content)
+        shape=shape,color=Color.Transparent,contentColor=ink,border=outline?.let {BorderStroke(.5.dp,it)},content=content)
 }

@@ -111,7 +111,7 @@ internal fun MultiPaneLayout(
     bottomPaddingDp: Int = 6, navigationClearance: Dp = 0.dp,
     splits: List<PaneSplitLine> = emptyList(), zoomed: String = "",
     ime: WindowInsets = WindowInsets.ime, navigation: WindowInsets = WindowInsets.navigationBars,
-    headerHeightSaved: () -> Int = {0},headerOverlap: () -> Int = {0},
+    headerHeightSaved: () -> Int = {0},headerOverlap: () -> Int = {0},fitToKeyboard: Boolean=false,
     paneActionsEnabled: Boolean = true,
     floatingPanes: List<PanePlacement> = emptyList(),
     allowFloat: Boolean = false,
@@ -318,11 +318,14 @@ internal fun MultiPaneLayout(
                         // The parent releases its navigation clearance as imePadding consumes the inset.
                         val reclaimed=minOf(navigationClearance.roundToPx(),ime.getBottom(this))
                         val cover=(keyboardCoverage(ime,navigation,keyboardChrome,extendsUnderNavigation,headerHeightSaved)-reclaimed).coerceAtLeast(0)
-                        val fullHeight=visibleHeight+cover.toDp()
-                        (fullHeight*heightFraction-trim).coerceAtLeast(0.dp).roundToPx() -
-                            (height-trim).coerceAtLeast(0.dp).roundToPx()
+                        if(fitToKeyboard) 0 else {
+                            val fullHeight=visibleHeight+cover.toDp()
+                            (fullHeight*heightFraction-trim).coerceAtLeast(0.dp).roundToPx() -
+                                (height-trim).coerceAtLeast(0.dp).roundToPx()
+                        }
                     },topOcclusion={headerOverlap()-(paneInset+y+inset+1.5.dp).roundToPx()},pan=keyboardPan) {keyboardFocus.takeIf {live}},
                     update={view->
+                        view.keyboardViewportFitted=fitToKeyboard && live
                         if(floating && !retiring) floatingMotion?.trackView(pane.id,view)
                         imeHandoff.mount(pane,view)
                         view.onInputConnectionReady={if(live) imeHandoff.served(pane.id,view)}

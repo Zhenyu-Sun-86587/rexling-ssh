@@ -18,6 +18,7 @@ import android.view.MenuItem
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import androidx.core.view.doOnNextLayout
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.VelocityTracker
@@ -137,6 +138,22 @@ class TerminalView(context: Context) : View(context) {
     var onScroll: (Int) -> Unit = {}
     var onWheel: (Int,Int,Int,Int,Int) -> Unit = {lines,_,_,_,_->onScroll(lines)}
     internal var keyboardPan: TerminalImePanState?=null
+    private data class ResizePreview(val frame: TerminalScreen,val top: Int,val until: Long)
+    private var resizePreview: ResizePreview?=null
+    internal var keyboardViewportFitted=false
+        set(value) {
+            if(field==value) return
+            field=value
+            val previous=screen
+            val previewTimeout=350L
+            resizePreview=if(controlled && height>0 && selection==null && previous!=null &&
+                previous.images.isEmpty() && previous.hasText()) {
+                ResizePreview(previous,keyboardPan?.headerBottomPx ?: 0,android.os.SystemClock.uptimeMillis()+previewTimeout)
+            } else null
+            if(resizePreview!=null) postInvalidateDelayed(previewTimeout)
+        }
+    internal var preferTranscriptScroll=false
+    private var dragViewportFromHeader=false
     var onActivate: (Boolean) -> Unit = {}
     var onMouseClick: (Int,Int,Int,Int) -> Unit = {_,_,_,_->}
     internal var onSemanticCopy: ((TerminalScreen,Int,Int,Boolean)->Boolean)?=null
@@ -165,9 +182,10 @@ class TerminalView(context: Context) : View(context) {
         val cursor=inputCursorRow(frame)?.takeIf {it in 0 until frame.rows}
         if(cursor==null && !frame.alternateScreen && !frame.applicationScroll) return null
         val lastText=frame.lines.indexOfLast {cells->cells.any {cell->cell.width>0 && cell.text.any {it!='\u0000' && !it.isWhitespace()}}}
-        // A full-screen program can hide or park its cursor while filling the viewport.
-        // Pan to the last content row without treating it as a cursor or input target.
-        val row=cursor ?: lastText.takeIf {it>=0} ?: return null
+        // Some menus leave a hidden input anchor well below their rendered content.
+        val parked=frame.cursorY==null && cursor!=null && lastText>=0 && cursor>lastText+1 &&
+            !frame.isSemanticInputRow(cursor) && frame.lines[cursor].none {it.x==frame.cursorAnchorX && it.attributes and 8!=0}
+        val row=if(parked) lastText else cursor ?: lastText.takeIf {it>=0} ?: return null
         val bottom=insetTop+(row+1)*cellHeight+insetBottom
         return TerminalKeyboardFocus(insetTop+row*cellHeight,bottom,
             max(bottom,insetTop+(lastText+1)*cellHeight+insetBottom),fullScreen=frame.alternateScreen)
@@ -177,6 +195,7 @@ class TerminalView(context: Context) : View(context) {
     internal fun presentFrame(value: TerminalScreen?,token: String?=null) {setScreen(value,true);frameTraceToken=token}
     private fun setScreen(value: TerminalScreen?,onDisplayFrame: Boolean) {
         if(currentScreen===value) return
+        if(value==null) resizePreview=null
         if(value!=null && value!=currentScreen) awake.activity()
         val resetCursor=currentScreen?.let {it.cursorX!=value?.cursorX || it.cursorY!=value?.cursorY || it.cursorStyle!=value?.cursorStyle || it.cursorBlinking!=value?.cursorBlinking || it.scroll.below!=value?.scroll?.below} ?: true
         val columns=currentScreen?.columns;val rows=currentScreen?.rows;currentScreen=value;frameTraceToken=null
@@ -252,7 +271,10 @@ class TerminalView(context: Context) : View(context) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Int,String>,Float>?)=size>4096
     }
     internal var recordedRowCount=0;private set
-    private fun clearRows() {recordedOffset=null;recordedApplicationLines=null;recorded.forEach {it?.recording?.release()};recorded=arrayOfNulls(0);rowGeometry=""}
+    private fun clearRows() {
+        recordedOffset=null;recordedApplicationLines=null;applicationHeaderRows=emptyList()
+        recorded.forEach {it?.recording?.release()};recorded=arrayOfNulls(0);rowGeometry=""
+    }
     private fun advance(text: String,style: Int): Float=advances.getOrPut(style to text){paint.measureText(text)}
     private var cellWidth = 1f
     private var cellHeight = 1f
@@ -269,15 +291,40 @@ class TerminalView(context: Context) : View(context) {
     private var insetHorizontal = 0f
     private var insetTop = 0f
     private var insetBottom = 0f
+    private var headerGutter=0
+    private var applicationHeaderRows: List<List<TerminalCell>> = emptyList()
+    private var applicationHeaderVisible=false
+    internal var onApplicationHeaderScrollback: ((Boolean)->Unit)?=null
+    internal var drawUnderHeader=false
+        set(value) {
+            if(field==value) return
+            field=value
+            if(!value) applicationHeaderRows=emptyList()
+            invalidate()
+        }
+    private var headerLayoutPending=false
     internal var scrollbackBottomExtension = 0f
         set(value) {if(field!=value) {field=value;invalidate()}}
     private val contentWidth: Float get() = (width - insetHorizontal * 2).coerceAtLeast(1f)
     private val contentHeight: Float get() = (height - insetTop - insetBottom).coerceAtLeast(1f)
-    fun setTerminalPaddingDp(horizontal: Int, top: Int, bottom: Int) {
+    fun setTerminalPaddingDp(horizontal: Int, top: Int, bottom: Int,headerGutter: Int=0) {
         val density = resources.displayMetrics.density
         val h = (horizontal * density).roundToInt().toFloat()
-        val t = (top * density).roundToInt().toFloat()
+        val t = (top * density).roundToInt().toFloat()+headerGutter
         val b = (bottom * density).roundToInt().toFloat()
+        if(this.headerGutter!=headerGutter) {
+            this.headerGutter=headerGutter
+            if(!headerLayoutPending) {
+                headerLayoutPending=true
+                // Padding and view height change together. Report only the final grid.
+                doOnNextLayout {
+                    headerLayoutPending=false
+                    reportDimensions()
+                    reportCursorViewport()
+                }
+            }
+            requestLayout()
+        }
         if (h == insetHorizontal && t == insetTop && b == insetBottom) return
         insetHorizontal = h; insetTop = t; insetBottom = b
         configureRendering();clearRows();reportDimensions();reportCursorViewport(); invalidate()
@@ -306,6 +353,7 @@ class TerminalView(context: Context) : View(context) {
         clearRows();advances.clear()
     }
     private fun reportDimensions(force: Boolean=false) {
+        if(headerLayoutPending) return
         // Resize uses the requested font grid, never the temporary read-only fit.
         val next = max(1, floor(contentWidth / desiredCellWidth).toInt()) to max(1, floor(contentHeight / desiredCellHeight).toInt())
         if (width > 0 && height > 0 && (force || next != dimensions)) { dimensions = next; onDimensions(next.first, next.second) }
@@ -313,6 +361,7 @@ class TerminalView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {scrollMotion.reset();clearSelection();configureRendering();reportDimensions();reportCursorViewport()}
     override fun onDraw(canvas: Canvas) {
         val frame = selection?.frame ?: screen ?: return
+        if(drawResizePreview(canvas,frame)) return
         val saved = canvas.save()
         canvas.clipRect(0, 0, width, height)
         canvas.drawColor(palette.background)
@@ -337,13 +386,27 @@ class TerminalView(context: Context) : View(context) {
             }
         } else null
         val slide=slideFor(frame)
-        val extendScrollback=scrollbackBottomExtension>0f && frame.scroll.below>0L && selection==null && frame.images.isEmpty()
-        val drawingBottom=height-insetBottom+if(extendScrollback) minOf(insetBottom,scrollbackBottomExtension) else 0f
-        val clipScrollableRows=slide!=0f || extendScrollback
-        if(clipScrollableRows) {canvas.save();canvas.clipRect(0f,insetTop,width.toFloat(),drawingBottom);canvas.translate(0f,-slide)}
+        val inScrollback=frame.scroll.below>0L && selection==null && frame.images.isEmpty()
+        val headerHistory=if(drawUnderHeader && selection==null && frame.images.isEmpty()) {
+            if(frame.scrollsInApplication) applicationHeaderRows else frame.above
+        } else emptyList()
+        val showApplicationHeader=frame.scrollsInApplication && headerHistory.isNotEmpty()
+        if(applicationHeaderVisible!=showApplicationHeader) {
+            applicationHeaderVisible=showApplicationHeader
+            onApplicationHeaderScrollback?.invoke(showApplicationHeader)
+        }
+        val extendTop=drawUnderHeader && (inScrollback || showApplicationHeader)
+        val extendBottom=inScrollback && scrollbackBottomExtension>0f
+        val drawingTop=if(extendTop) 0f else insetTop
+        val drawingBottom=height-insetBottom+if(extendBottom) minOf(insetBottom,scrollbackBottomExtension) else 0f
+        val clipScrollableRows=slide!=0f || extendTop || extendBottom
+        if(clipScrollableRows) {canvas.save();canvas.clipRect(0f,drawingTop,width.toFloat(),drawingBottom);canvas.translate(0f,-slide)}
         if(frame.images.isEmpty()) {
-        if(slide<0f) frame.above.forEachIndexed {i,row->drawLooseRow(canvas,row,visibleColumns,insetTop-(frame.above.size-i)*cellHeight)}
-        if(slide>0f && !extendScrollback) frame.below.forEachIndexed {i,row->drawLooseRow(canvas,row,visibleColumns,insetTop+(visibleRows+i)*cellHeight)}
+        val preceding=if(extendTop) headerHistory else frame.above
+        if(slide<0f || extendTop) preceding.forEachIndexed {i,row->
+            drawLooseRow(canvas,row,visibleColumns,insetTop-(preceding.size-i)*cellHeight)
+        }
+        if(slide>0f && !extendBottom) frame.below.forEachIndexed {i,row->drawLooseRow(canvas,row,visibleColumns,insetTop+(visibleRows+i)*cellHeight)}
         for(y in 0 until visibleRows) {
             val cells=frame.lines[y]
             val cursor=paddingCursor.takeIf {y==anchorRow}
@@ -364,10 +427,15 @@ class TerminalView(context: Context) : View(context) {
                 }
                 row=RecordedRow(cells,recording,links,cursor?.x);recorded[y]=row;recordedRowCount++
             }
-            canvas.save();canvas.translate(0f,if(y==0) 0f else insetTop+y*cellHeight)
+            canvas.save()
+            if(y==0 && (extendTop || headerGutter>0)) {
+                val firstRowTop=if(extendTop) insetTop else headerGutter.toFloat()
+                canvas.clipRect(0f,firstRowTop,width.toFloat(),height.toFloat())
+            }
+            canvas.translate(0f,if(y==0) 0f else insetTop+y*cellHeight)
             row.recording.draw(canvas);canvas.restore()
         }
-        if(extendScrollback) {
+        if(extendBottom) {
             // Use the rows already carried for smooth scrolling. The PTY size and
             // hit-testing still stop above the overlay, where the live prompt rests.
             var y=visibleRows
@@ -389,7 +457,9 @@ class TerminalView(context: Context) : View(context) {
                     val origin=if(y==0) 0f else insetTop+y*cellHeight
                     val top=if(y==0) insetTop else 0f
                     val bottom=if(y==visibleRows-1) height-origin else top+cellHeight
-                    val save=canvas.save();canvas.translate(0f,origin)
+                    val save=canvas.save()
+                    if(y==0 && headerGutter>0) canvas.clipRect(0f,headerGutter.toFloat(),width.toFloat(),height.toFloat())
+                    canvas.translate(0f,origin)
                     drawRow(canvas,frame.lines[y],visibleColumns,top,bottom,pass,paddingCursor.takeIf {y==anchorRow})
                     if(pass==2) {
                         canvas.save();canvas.clipRect(insetHorizontal,top,width-insetHorizontal,top+cellHeight)
@@ -451,6 +521,29 @@ class TerminalView(context: Context) : View(context) {
         if(token!=null) android.os.Trace.endSection()
         android.os.Trace.endSection()
     }
+    private fun TerminalScreen.hasText(): Boolean =
+        lines.any {row->row.any {it.width>0 && it.text.any {ch->ch!='\u0000' && !ch.isWhitespace()}}}
+
+    private fun drawResizePreview(canvas: Canvas,frame: TerminalScreen): Boolean {
+        val preview=resizePreview ?: return false
+        if(android.os.SystemClock.uptimeMillis()>=preview.until || !controlled || selection!=null ||
+            (frame!==preview.frame && frame.columns==dimensions.first && frame.rows==dimensions.second &&
+                (frame.images.isNotEmpty() || frame.hasText()))) {
+            resizePreview=null
+            return false
+        }
+        val saved=canvas.save()
+        canvas.clipRect(0,0,width,height)
+        canvas.drawColor(palette.background)
+        val columns=minOf(preview.frame.columns,ceil(contentWidth/cellWidth).toInt())
+        val first=floor((preview.top-insetTop)/cellHeight).toInt().coerceAtLeast(0)
+        val end=ceil((preview.top+height-insetTop)/cellHeight).toInt().coerceAtMost(preview.frame.lines.size)
+        for(row in first until end) {
+            drawLooseRow(canvas,preview.frame.lines[row],columns,insetTop+row*cellHeight-preview.top)
+        }
+        canvas.restoreToCount(saved)
+        return true
+    }
     /** Rows compare by content only; a row that moved is the same drawing. */
     private fun sameCells(a: List<TerminalCell>,b: List<TerminalCell>): Boolean {
         if(a===b) return true
@@ -470,6 +563,13 @@ class TerminalView(context: Context) : View(context) {
         val previousApplicationLines=recordedApplicationLines
         recordedOffset=frame.scroll.offset
         recordedApplicationLines=frame.lines.takeIf {frame.scrollsInApplication && frame.images.isEmpty()}
+        if(drawUnderHeader && previousApplicationLines!==recordedApplicationLines) {
+            val next=recordedApplicationLines
+            applicationHeaderRows=if(previousApplicationLines!=null && next!=null &&
+                android.os.SystemClock.uptimeMillis()<reuseApplicationRowsUntil) {
+                movedHeaderRows(previousApplicationLines,next)
+            } else emptyList()
+        }
         if(previous==null || recorded.size!=visibleRows || visibleRows<4) return
         val distance=frame.scroll.offset-previous
         if(distance==0L) {
@@ -489,6 +589,18 @@ class TerminalView(context: Context) : View(context) {
         next[0]=recorded[0];next[visibleRows-1]=recorded[visibleRows-1];used[0]=true;used[visibleRows-1]=true
         for(y in recorded.indices) if(!used[y]) recorded[y]?.recording?.release()
         recorded=next
+    }
+    // Only use rows that we can verify moved out of the program's top edge after a wheel event.
+    private fun movedHeaderRows(previous: List<List<TerminalCell>>,next: List<List<TerminalCell>>): List<List<TerminalCell>> {
+        if(previous.size!=next.size || previous.size<8) return emptyList()
+        if((0..3).all {sameCells(previous[it],next[it])}) return applicationHeaderRows
+        for(shift in 1..4) {
+            if((0..3).all {sameCells(previous[it+shift],next[it])} && next.take(4).any {row->
+                    row.any {cell->cell.text.isNotBlank()}
+                }) return (applicationHeaderRows+previous.take(shift)).takeLast(4)
+            if((0..3).all {sameCells(previous[it],next[it+shift])}) return applicationHeaderRows.dropLast(shift)
+        }
+        return emptyList()
     }
     /** A full-screen program moves content without changing Ghostty's history offset. */
     private fun reuseApplicationRows(frame: TerminalScreen,visibleRows: Int) {
@@ -626,12 +738,28 @@ class TerminalView(context: Context) : View(context) {
     }
     private fun dragScroll(pixels: Float) {
         val frame=screen ?: return
-        // Scrollback can reveal earlier text on its own. Application wheel events cannot expose
-        // the clipped part of this terminal view, so give the local viewport first use of the drag.
-        val remaining=if(pixels>0 || frame.scroll.offset==0L || frame.scrollsInApplication)
-            keyboardPan?.consumeDrag(pixels) ?: pixels else pixels
+        val pan=keyboardPan
+        if(dragViewportFromHeader && pan!=null) {
+            pan.consumeDrag(pixels)
+            draggedKeyboardViewport=true
+            return
+        }
+        val transcript=pan!=null && preferTranscriptScroll && (
+            frame.scroll.available>0 || frame.scrollsInApplication && hasTranscriptPrompt(frame)
+        )
+        // Menus and editors may need a drag to reveal rows clipped by the keyboard.
+        val remaining=if(pan!=null && !transcript && (pixels>0 || frame.scroll.offset==0L || frame.scrollsInApplication))
+            pan.consumeDrag(pixels) else pixels
         if(remaining!=pixels) draggedKeyboardViewport=true
         if(remaining!=0f) scrollByPixels(remaining)
+    }
+    private fun hasTranscriptPrompt(frame: TerminalScreen): Boolean {
+        if(!frame.alternateScreen || frame.cursorY!=null) return true
+        // An alternate-screen startup menu can leave its hidden input anchor far below its content.
+        val anchor=frame.cursorAnchorY ?: return false
+        return (anchor-1..anchor+2).any {row->
+            frame.lines.getOrNull(row)?.any {it.width>0 && it.text.isNotBlank()}==true
+        }
     }
     internal fun launchCursor(): LaunchCursor? {
         if (!interactive || !isAttachedToWindow || !isShown || selection != null) return null
@@ -805,6 +933,8 @@ class TerminalView(context: Context) : View(context) {
         if(selectionTouch || selection!=null) return selectionEvent(event)
         if(event.actionMasked==MotionEvent.ACTION_DOWN) {
             touchVelocity?.recycle();touchVelocity=VelocityTracker.obtain();draggedKeyboardViewport=false
+            val edgeHeight=32f*resources.displayMetrics.density
+            dragViewportFromHeader=!fromMouse && preferTranscriptScroll && keyboardPan?.canDragFromHeaderEdge(event.y,edgeHeight)==true
         }
         val sample=MotionEvent.obtain(event)
         sample.offsetLocation(event.rawX-event.x,event.rawY-event.y)

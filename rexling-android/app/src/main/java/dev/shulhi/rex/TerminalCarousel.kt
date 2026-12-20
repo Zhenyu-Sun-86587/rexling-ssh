@@ -53,7 +53,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
     onView: (TerminalView)->Unit,modifier: Modifier=Modifier,bindLiveView: ((String,TerminalView)->Boolean)?=null,
     onMouseClick: (Int,Int,Int,Int)->Unit={_,_,_,_->},mouseTarget: ()->String={""},onImage: (android.net.Uri,()->Unit)->Boolean={_,release->release();false},onPaste: ()->Boolean={false},imageTarget: ()->String=mouseTarget,bottomControlsInset: androidx.compose.ui.unit.Dp=0.dp,paneLayout: List<PanePlacement> = emptyList(),titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),hazeState: HazeState?=null,captureBackdrop: Boolean=false,imeEnterSubmits: Boolean=false,keyboardChrome: ()->Int={0},squareCorners: Boolean=false,extendsUnderNavigation: Boolean=false,
     navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null,
-    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS) {
+    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS,scrollbackHeaderPx: Int=0,drawUnderHeader: Boolean=false,fitToKeyboard: Boolean=false) {
     val switchLayout=remember(paneLayout,blocks) {paneLayout.filter {p->blocks.any {it.id==p.id}}.sortedBy {it.layer}}
     val hasMinimap=blocks.all {b->switchLayout.any {it.id==b.id}}
     val localHaze=remember {HazeState()}
@@ -138,7 +138,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                 (frame?.scroll?.below ?: 0)>0
             }
         }
-        val scrollbackBottomExtension=if(showProgramIndicator && !keyboardOpen) with(density) {paneIndicatorStripHeight.toPx()} else 0f
+        val scrollbackBottomExtension=if(showProgramIndicator) with(density) {paneIndicatorStripHeight.toPx()} else 0f
         val pages=offsets.map {offset->blocks[Math.floorMod(index+offset,blocks.size)] to offset}
         val retained=imeHandoff.retainFor(pages.map {it.first})
         val minimizing=floatingMotion?.minimizing?.takeIf {snapshot->
@@ -194,8 +194,9 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                         Box(Modifier.fillMaxSize()) {
                             if(frame!=null) AndroidView(
                                 factory={TerminalView(it)},modifier=Modifier.fillMaxSize().terminalImeViewport(imeInsets,navigationInsets,keyboardChrome,
-                                    extendsUnderNavigation,headerHeightSaved,headerOverlap,pan=keyboardPan) {keyboardFocus}.clipToBounds(),
+                                    extendsUnderNavigation,headerHeightSaved,headerOverlap,pan=keyboardPan,fitToKeyboard=fitToKeyboard) {keyboardFocus}.clipToBounds(),
                                 update={view ->
+                                    view.keyboardViewportFitted=fitToKeyboard && center && block.id==liveBlock
                                     view.keepAwakeMode=if(center) keepAwake else KeepScreenAwake.SYSTEM
                                     if(trackFloating) floatingMotion?.trackView(block.id,view)
                                     imeHandoff.mount(block,view)
@@ -208,7 +209,9 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                                     }
                                     view.onDimensions=if(center && block.id==liveBlock) onDimensions else {_,_->}
                                     val bottomPadding=if(bottomControlsInset>0.dp || blocks.size>1) 28 else 6
-                                    view.setTerminalPaddingDp(12,8,bottomPadding+navigationClearance.value.roundToInt())
+                                    val bottomClearance=if(fitToKeyboard) 0 else navigationClearance.value.roundToInt()
+                                    view.setTerminalPaddingDp(12,8,bottomPadding+bottomClearance,headerGutter=scrollbackHeaderPx)
+                                    view.drawUnderHeader=drawUnderHeader && center
                                     view.scrollbackBottomExtension=scrollbackBottomExtension
                                     view.palette=palette;view.textSp=fontSize
                                     if(outgoing!=null) {

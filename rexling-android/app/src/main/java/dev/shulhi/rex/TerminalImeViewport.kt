@@ -2,6 +2,7 @@ package dev.shulhi.rex
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,13 +30,18 @@ internal class TerminalImePanState {
     private fun currentOffset(top: Float)=manualOffset?.coerceIn(top,dragBottom) ?: offset.toFloat()
     internal val headerBottomPx: Int get() {
         val occlusion=previousOcclusion.coerceAtLeast(0)
-        if(occlusion==0) return 0
         val current=currentOffset(-occlusion.toFloat()).roundToInt()
         return (current+occlusion).coerceAtLeast(0)
+    }
+    internal fun canDragFromHeaderEdge(y: Float,edgeHeight: Float): Boolean {
+        val edge=headerBottomPx.toFloat()
+        if(previousCoverage<=0 || (edge==0f && manualOffset==null)) return false
+        return y>=edge && y<edge+edgeHeight
     }
 
     fun position(focus: TerminalKeyboardFocus?,visibleHeight: Int,covered: Int,topOcclusion: Int=0): Int {
         if(focus!=null) lastFocus=focus
+        val contentFits=focus!=null && focus.contentBottom<=visibleHeight-topOcclusion
         if(visibleHeight!=previousHeight || covered!=previousCoverage || topOcclusion!=previousOcclusion) {
             previousHeight=visibleHeight
             previousCoverage=covered
@@ -45,13 +51,13 @@ internal class TerminalImePanState {
             // Keep short output below the header. For longer output, only move when the cursor
             // leaves the visible viewport, because status lines can change the content heuristic.
             offset=when {
-                topOcclusion>0 && focus.contentBottom<=visibleHeight-topOcclusion->-topOcclusion
+                contentFits->-topOcclusion
                 focus.top<offset+topOcclusion->floor(focus.top).toInt()-topOcclusion
                 focus.cursorBottom>offset+visibleHeight->ceil(focus.cursorBottom-visibleHeight).toInt()
                 else->offset
             }.coerceIn(-topOcclusion,covered)
         }
-        if(covered==0 && topOcclusion==0) followCursor()
+        if(contentFits || covered==0 && topOcclusion==0) followCursor()
         return currentOffset(-topOcclusion.toFloat()).roundToInt()
     }
 
@@ -83,9 +89,22 @@ private fun androidx.compose.ui.unit.Density.keyboardCover(ime: WindowInsets,nav
 @Composable
 internal fun Modifier.terminalImeViewport(ime: WindowInsets,navigation: WindowInsets,keyboardChrome: ()->Int={0},
     extendsUnderNavigation: Boolean=false,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},
-    pan: TerminalImePanState=remember {TerminalImePanState()},focus: ()->TerminalKeyboardFocus?): Modifier {
-    return stableTerminalViewport(coverage={keyboardCoverage(ime,navigation,keyboardChrome,extendsUnderNavigation,headerHeightSaved)},
+    pan: TerminalImePanState=remember {TerminalImePanState()},fitToKeyboard: Boolean=false,focus: ()->TerminalKeyboardFocus?): Modifier {
+    return stableTerminalViewport(coverage={
+        if(fitToKeyboard) 0 else keyboardCoverage(ime,navigation,keyboardChrome,extendsUnderNavigation,headerHeightSaved)
+    },
         topOcclusion={headerOverlap()},pan=pan,focus=focus)
+}
+
+/** Keep the full grid during the inset animation, then let the terminal claim the visible grid. */
+@Composable internal fun keyboardViewportFits(ime: WindowInsets,target: WindowInsets): Boolean {
+    val density=androidx.compose.ui.platform.LocalDensity.current
+    return remember(ime,target,density) {
+        derivedStateOf {
+            val bottom=ime.getBottom(density)
+            bottom>0 && bottom==target.getBottom(density)
+        }
+    }.value
 }
 
 internal fun androidx.compose.ui.unit.Density.keyboardCoverage(

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
@@ -66,7 +67,7 @@ import java.net.URI
 }
 
 @Composable internal fun ServersSheet(model: RexModel,requestLocalNetwork: LocalNetworkRequest,
-    hazeState: dev.chrisbanes.haze.HazeState?=null,onDismiss: ()->Unit) {
+    hazeState: HazeState?=null,onDismiss: ()->Unit) {
     var editingId by rememberSaveable {mutableStateOf<String?>(null)}
     var editor by rememberSaveable {mutableStateOf(false)}
     var revealedServer by remember {mutableStateOf<String?>(null)}
@@ -97,7 +98,7 @@ import java.net.URI
                     onSelect={onDismiss();model.connectServer(server.id,onPermissionRequired={requestLocalNetwork({}, {})})},
                     onEdit={editingId=server.id;editor=true},
                     onDisconnect={model.disconnectServer(server.id)},
-                    onRemove={model.forgetServer(server.id)},
+                    onRemove={model.forgetServer(server.id)},hazeState=hazeState,
                 )
             }
         }
@@ -106,7 +107,7 @@ import java.net.URI
         val server=model.servers.firstOrNull {it.id==editingId}
         ServerEditor(server,onClose={editor=false},status=model.serverStatuses[server?.id] ?: ServerStatus(),
             onRemove=server?.let {profile->{model.forgetServer(profile.id)}},requestLocalNetwork=requestLocalNetwork,
-            onSave={label,endpoint,icon->model.saveServer(server?.id,label,endpoint,icon)})
+            hazeState=hazeState,onSave={label,endpoint,icon->model.saveServer(server?.id,label,endpoint,icon)})
     }
 }
 
@@ -115,6 +116,7 @@ import java.net.URI
     revealed: Boolean,onReveal: (Boolean)->Unit,
     onSelect: ()->Unit,onEdit: ()->Unit,onDisconnect: ()->Unit,onRemove: ()->Unit,
     feedback: ConnectionFeedback?=connectionFeedback(status.phase,null,status.error),onRetry: (() -> Unit)?=null,
+    hazeState: HazeState?=null,
 ) {
     var confirmation by remember(server.id) {mutableStateOf<ServerConfirmation?>(null)}
     val actions=buildList {
@@ -194,7 +196,7 @@ import java.net.URI
         }
     }
     confirmation?.let {action->
-        ServerConfirmationDialog(server,action,onCancel={confirmation=null},onConfirm={
+        ServerConfirmationSheet(server,action,hazeState,onCancel={confirmation=null},onConfirm={
             confirmation=null
             when(action) {
                 ServerConfirmation.DISCONNECT -> onDisconnect()
@@ -212,7 +214,7 @@ import java.net.URI
 @Composable internal fun ServerEditor(
     server: ServerProfile?,onClose: ()->Unit,status: ServerStatus=ServerStatus(),
     onRemove: (() -> Unit)?=null,requestLocalNetwork: LocalNetworkRequest={_,denied->denied()},
-    scanOnOpen: Boolean=false,onSave: (String,String,ServerIcon)->String?,
+    scanOnOpen: Boolean=false,hazeState: HazeState?=null,onSave: (String,String,ServerIcon)->String?,
 ) {
     val networkStatus by NetworkSettings.status.collectAsState()
     val tailnetConnected=networkStatus.optJSONObject("tailscale")?.optString("BackendState")=="Running"
@@ -410,7 +412,7 @@ import java.net.URI
         }
     }
     if(confirmRemove && onRemove!=null && server!=null) {
-        ServerConfirmationDialog(server,ServerConfirmation.REMOVE,onCancel={confirmRemove=false},
+        ServerConfirmationSheet(server,ServerConfirmation.REMOVE,hazeState,onCancel={confirmRemove=false},
             onConfirm={confirmRemove=false;onRemove();onClose()})
     }
 }
@@ -462,16 +464,14 @@ import java.net.URI
 
 private enum class ServerConfirmation(val label: String) { DISCONNECT("Disconnect"), REMOVE("Remove") }
 
-@Composable private fun ServerConfirmationDialog(
-    server: ServerProfile,action: ServerConfirmation,onCancel: ()->Unit,onConfirm: ()->Unit,
+@Composable private fun ServerConfirmationSheet(
+    server: ServerProfile,action: ServerConfirmation,hazeState: HazeState?,onCancel: ()->Unit,onConfirm: ()->Unit,
 ) {
-    AlertDialog(onDismissRequest=onCancel,title={Text("${action.label} host?")},
-        text={Text(when(action) {
-            ServerConfirmation.DISCONNECT -> "Disconnect from “${server.label}” on this phone?"
-            ServerConfirmation.REMOVE -> "Remove “${server.label}” from this phone?"
-        })},
-        confirmButton={TextButton(onClick=onConfirm) {
-            Text(action.label,color=if(action==ServerConfirmation.REMOVE) MaterialTheme.colorScheme.error else LocalContentColor.current)
-        }},
-        dismissButton={TextButton(onClick=onCancel) {Text("Cancel")}})
+    ConfirmationDrawer("${action.label} host?",
+        if(action==ServerConfirmation.REMOVE) "Cancel removing host" else "Cancel disconnecting host",
+        subject=server.label,message=when(action) {
+            ServerConfirmation.DISCONNECT -> "Disconnect this phone from the host. Its sessions keep running."
+            ServerConfirmation.REMOVE -> "Remove this host from the saved list on this phone."
+        },confirmLabel=action.label,enabled=true,hazeState=hazeState,onCancel=onCancel,onConfirm=onConfirm,
+        destructive=action==ServerConfirmation.REMOVE,nested=true)
 }

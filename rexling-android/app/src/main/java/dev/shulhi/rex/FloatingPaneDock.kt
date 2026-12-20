@@ -246,9 +246,9 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
             },contentAlignment=Alignment.Center) {
             TransferNoticeSurface(Modifier.size(dockWidth,dockHeight).onPlaced {onDockBounds(it.boundsInWindow())}
                 .graphicsLayer {scaleX=tapScale.value;scaleY=tapScale.value}
-                .shadow(4.dp,CircleShape,clip=false).background(scheme.surface,CircleShape)
+                .shadow(4.dp,CircleShape,clip=false)
                 .border(if(active!=null) 1.dp else .5.dp,if(active!=null) scheme.primary else scheme.outlineVariant,CircleShape)
-                .testTag("Floating dock capsule"),hazeState=haze,container=scheme.surface,title=null) {
+                .testTag("Floating dock capsule"),hazeState=haze,container=scheme.surfaceVariant,title=null,opacity=.58f) {
                 Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.width(dockIconWidth).fillMaxHeight(),contentAlignment=Alignment.Center) {
                         val index=panes.indexOfFirst {it.id==active}.coerceAtLeast(0)

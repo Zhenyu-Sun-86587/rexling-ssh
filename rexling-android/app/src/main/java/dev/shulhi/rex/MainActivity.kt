@@ -61,8 +61,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -301,7 +303,6 @@ private enum class WorkspaceDrawer {
     val terminalHaze=remember {HazeState()}
     val workspaceHaze=remember {HazeState()}
     val headerHaze=remember {HazeState()}
-    var floatingBackdrop by remember {mutableStateOf(false)}
     var wheelBackdrop by remember {mutableStateOf(false)}
     var ownerBackdrop by remember {mutableStateOf(false)}
     val palette=LocalTerminalPalette.current
@@ -370,6 +371,7 @@ private enum class WorkspaceDrawer {
     DisposableEffect(client) {onDispose {model.setVisibleActivityPanes(null)}}
     val keyboardDensity=LocalDensity.current
     val keyboardInsets=WindowInsets.ime
+    @OptIn(ExperimentalLayoutApi::class) val fitKeyboardViewport=keyboardViewportFits(keyboardInsets,WindowInsets.imeAnimationTarget)
     val keyboardVisible by remember(keyboardInsets,keyboardDensity) {derivedStateOf {keyboardInsets.getBottom(keyboardDensity)>0}}
     // Follow where the keyboard is heading, not its animated inset: the inset stays above zero until
     // the hide animation ends, which left the toolbar showing after the keyboard was gone.
@@ -410,12 +412,9 @@ private enum class WorkspaceDrawer {
     val blocks=window?.blocks ?: if(state.phase=="preview") listOf(BlockItem("preview","Terminal")) else emptyList()
     val compactHeaderMode=model.compactHeaderMode
     val keyboardHeader=compactHeaderMode!=CompactHeaderMode.NEVER && blocks.isNotEmpty()
-    val captureHeaderBackdrop=keyboardHeader && keyboardVisible
     // The header is measured before the weighted workspace in the same layout pass.
     val headerHeightSaved=remember {intArrayOf(0)}
-    val headerOverlap=remember {intArrayOf(0)}
     val currentHeaderSavings: ()->Int={if(keyboardHeader) headerHeightSaved[0] else 0}
-    val currentHeaderOverlap: ()->Int={if(keyboardHeader) headerOverlap[0] else 0}
     val requested=window?.layout?.firstOrNull {it.id==displayedBlock}
     val visibleBlocks=window?.visiblePanes() ?: blocks
     val chosen=displayedBlock.takeUnless {it.isBlank() || requested?.minimized==true}
@@ -426,6 +425,12 @@ private enum class WorkspaceDrawer {
     val showAllFloating=model.minimizeFloatingPanes || (allowFloatingOverlay && tiles!=null)
     val floating=window?.floatingPanes(minimizedOnly=!showAllFloating).orEmpty()
     val carouselBlocks=window?.carouselPanes(model.minimizeFloatingPanes,chosen) ?: blocks
+    // Only keyboard-closed scrollback extends behind the header.
+    val singlePaneHeader=keyboardHeader && tiles==null && carouselBlocks.isNotEmpty()
+    val scrollbackHeaderPx=if(singlePaneHeader && !keyboardShown && !keyboardVisible) {
+        with(LocalDensity.current) {24.dp.roundToPx()}
+    } else 0
+    val workspaceHeaderOverlap: ()->Int={scrollbackHeaderPx}
     val singlePane=if(window!=null && tiles==null && ready) carouselBlocks.firstOrNull {it.id==chosen} else null
     var showSinglePaneActions by remember(displayedSession,window?.id,singlePane?.id) {mutableStateOf(false)}
     LaunchedEffect(showSinglePaneActions) {
@@ -466,9 +471,18 @@ private enum class WorkspaceDrawer {
     val linkServer=model.activeServer
     var routeChoice by remember(currentSessionKey,chosen,linkServer.endpoint) {mutableStateOf<ForwardLink?>(null)}
     val paneObscured=routeChoice!=null || drawer!=null || model.activityVisible || closeTarget!=null || dockFloatingPane!=null
+    val undoClose=state.undoClose?.takeIf {ready && !paneObscured && it.serial!=dismissedUndo}
     val zoomed=window?.zoomed.orEmpty()
     val activityPaneIds=remember(chosen,tiles,floatingOverlay,zoomed) {activityPaneCandidates(chosen,tiles,floatingOverlay,zoomed)}
+    val liveBlock=state.selectedBlock.ifBlank {if(state.phase=="preview") "preview" else ""}
     val display=client.displayLayout.collectAsState()
+    val headerScrollback by remember(client,display,chosen,liveBlock) {
+        derivedStateOf {
+            if(chosen==liveBlock) display.value.below else (client.paneFrames[chosen]?.scroll?.below ?: 0)>0
+        }
+    }
+    var applicationHeaderScrollback by remember(displayedSession,chosen,singlePaneHeader) {mutableStateOf(false)}
+    val scrollbackHaze=scrollbackHeaderPx>0 && (headerScrollback || applicationHeaderScrollback)
     // Frame contents change far more often than which panes have something on screen.
     val visibleActivityBlocks by remember(client,display,activityPaneIds,ready,paneObscured,state.selectedBlock) {
         derivedStateOf<Set<String>>(structuralEqualityPolicy()) {
@@ -516,7 +530,6 @@ private enum class WorkspaceDrawer {
     BackHandler(enabled=ready && !paneObscured && activeFloating?.layerId?.isNotBlank()==true) {
         activeFloating?.let {minimizeFloating(it.id)}
     }
-    val liveBlock=state.selectedBlock.ifBlank {if(state.phase=="preview") "preview" else ""}
     val canRevealCursor=!showConnectionNotice && (ready || state.phase=="preview") && chosen.isNotBlank() && chosen==liveBlock
     SideEffect {if(!canRevealCursor) onLaunchTerminal(null)}
     val incomingTabFrameReady={
@@ -594,7 +607,7 @@ private enum class WorkspaceDrawer {
     val chosenBlock=blocks.firstOrNull {it.id==chosen}
     val paneTitle=if(model.servers.isEmpty()) stringResource(R.string.app_name) else
         (state.programs[chosen] ?: ProgramIdentity.Loading).paneTitle(chosenBlock?.label.orEmpty(),state.titles[chosen].orEmpty())
-    val workspaceBackdrop=rememberBackdropCapture(drawer!=null || model.activityVisible || dockFloatingPane!=null)
+    val workspaceBackdrop=rememberBackdropCapture(drawer!=null || model.activityVisible || dockFloatingPane!=null || closeTarget!=null)
     val sidebarDrawerVisible=compactSidebar && sidebarOpen && blocks.isNotEmpty()
     if((workspaceBackdrop || sidebarDrawerVisible) && tiles!=null) DisposableEffect(client) {
         client.setMirrorObscured(true)
@@ -641,7 +654,7 @@ private enum class WorkspaceDrawer {
             onNewTab={sidebarOpen=false;client.createTab()},windowWidthDp=tabWidth.second,
             onSwitchWorkspace=switchWorkspace?.let {switch->{if(ready) {sidebarOpen=false;switch()}}},
             sessions=TabRailSessions(model.sessionTargets,currentSessionKey,model::selectSessionTarget),
-            headerOverlap=currentHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
+            headerOverlap=workspaceHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
             drawerWidth=drawerWidth,drawerHeader={
                 SidebarSessionHeader(model.activeServer,sessionLabel) {sidebarOpen=false;pushDrawer(WorkspaceDrawer.SESSIONS)}
             },wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
@@ -660,13 +673,15 @@ private enum class WorkspaceDrawer {
                 serverIcons=model.sessionTargets.associate {it.key to it.server.icon}+(currentSessionKey to model.activeServer.icon),
                 working=chosen in state.workingBlocks,title=paneTitle,directory=state.directories[chosen].orEmpty(),collapseForIme=keyboardInsets.takeIf {keyboardHeader},
                 alwaysCompact=compactHeaderMode==CompactHeaderMode.ALWAYS,
-                onHeaderHeightSaved={headerHeightSaved[0]=it},headerHaze=headerHaze.takeIf {captureHeaderBackdrop},onHeaderOverlap={headerOverlap[0]=it},
-                iconSlotWidth=headerIconSlot,topCutout=topCutout,modifier=Modifier.zIndex(1f),statusBarInsets=headerStatusInsets,menu={
+                onHeaderHeightSaved={headerHeightSaved[0]=it},headerHaze=headerHaze.takeIf {scrollbackHaze},
+                iconSlotWidth=headerIconSlot,topCutout=topCutout,modifier=Modifier.zIndex(1f)
+                    .then(if(scrollbackHeaderPx>0 && !scrollbackHaze) Modifier.background(MaterialTheme.colorScheme.background) else Modifier),
+                statusBarInsets=headerStatusInsets,scrollbackHaze=scrollbackHaze,menu={
                     ChromeButton(ChromeIcon.MORE,"Terminal menu") {pushDrawer(WorkspaceDrawer.ACTIONS)}
                 })
             Box(Modifier.weight(1f).fillMaxWidth()
-                .then(if(keyboardHeader) Modifier.underWorkspaceHeader(currentHeaderOverlap) else Modifier)
-                .then(if(captureHeaderBackdrop) Modifier.hazeSource(headerHaze) else Modifier)) {
+                .then(if(scrollbackHeaderPx>0) Modifier.underWorkspaceHeader(workspaceHeaderOverlap) else Modifier)
+                .then(if(scrollbackHaze) Modifier.hazeSource(headerHaze) else Modifier)) {
                 Column(Modifier.fillMaxSize()) {
                     if(model.servers.isEmpty() || (!connectionRequested && state.phase=="disconnected" && !client.hasScreen)) {
                         Surface(Modifier.padding(12.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface) {
@@ -709,12 +724,15 @@ private enum class WorkspaceDrawer {
                                 })) {
                         val onView: (TerminalView)->Unit={view->
                             terminalView=view
+                            view.onApplicationHeaderScrollback=if(singlePaneHeader) ({visible->
+                                if(view===terminalView) applicationHeaderScrollback=visible
+                            }) else null
                             if(canRevealCursor) onLaunchTerminal(view)
                             view.onPaneControlsTap=if(singlePane==null) null else tap@{x,y->
                                 val coordinates=paneCoordinates[0]?.takeIf {it.isAttached} ?: return@tap false
                                 view.getLocationInWindow(viewLocation)
                                 val point=coordinates.windowToLocal(Offset(viewLocation[0]+x,viewLocation[1]+y))
-                                val top=currentHeaderOverlap().toFloat()
+                                val top=workspaceHeaderOverlap().toFloat()
                                 val fromEnd=if(rightCorner) coordinates.size.width-point.x else point.x
                                 val inCorner=fromEnd>=0 && fromEnd<cornerSize && point.y>=top && point.y<top+cornerSize
                                 if(inCorner) showSinglePaneActions=true
@@ -734,7 +752,8 @@ private enum class WorkspaceDrawer {
                                     ?: PortForwards.tapRoute(linkServer.endpoint,link))
                             }
                         }
-                        val captureTerminal=floatingBackdrop || wheelBackdrop || ownerBackdrop || showConnectionNotice || model.images.state!=null
+                        val captureTerminal=floating.isNotEmpty() || wheelBackdrop || ownerBackdrop || showConnectionNotice ||
+                            model.images.state!=null || undoClose!=null
                         if(carouselBlocks.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
                             Text("Floating panes minimized",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -743,7 +762,7 @@ private enum class WorkspaceDrawer {
                             fontSize,onFocus={id,grid->client.selectBlock(id,grid,keepTiled=true)},
                             onView=onView,onImage=imageCommit,onPaste=::pasteClipboard,imeEnterSubmits=model.enterSubmits,
                             keyboardChrome={if(model.toolbarWithKeyboardOnly) toolbarHeight[0] else 0},
-                            headerHeightSaved=currentHeaderSavings,headerOverlap=currentHeaderOverlap,
+                            headerHeightSaved=currentHeaderSavings,fitToKeyboard=fitKeyboardViewport,
                             extendsUnderNavigation=extendUnderNav,hazeState=terminalHaze,captureBackdrop=captureTerminal,
                             bottomPaddingDp=if(floating.isNotEmpty()) 28 else 6,navigationClearance=tiledNavigationClearance,
                             splits=window.splits,zoomed=window.zoomed,paneActionsEnabled=ready,
@@ -757,15 +776,15 @@ private enum class WorkspaceDrawer {
                             Modifier.fillMaxSize().then(terminalReveal),floatingDock=floating.isNotEmpty(),paneLayout=window?.layout.orEmpty(),titles=state.titles,directories=state.directories,
                             hazeState=terminalHaze,captureBackdrop=captureTerminal,onImage=imageCommit,onPaste=::pasteClipboard,imeEnterSubmits=model.enterSubmits,
                             keyboardChrome={if(model.toolbarWithKeyboardOnly) toolbarHeight[0] else 0},
-                            headerHeightSaved=currentHeaderSavings,headerOverlap=currentHeaderOverlap,
+                            headerHeightSaved=currentHeaderSavings,fitToKeyboard=fitKeyboardViewport,
                             squareCorners=squarePaneCorners,extendsUnderNavigation=extendUnderNav,
                             navigationClearance=singlePaneNavigationClearance,bottomOverlayInset=bottomOverlayInset,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,
-                            paneIndicatorStyle=model.paneIndicatorStyle)
+                            paneIndicatorStyle=model.paneIndicatorStyle,scrollbackHeaderPx=scrollbackHeaderPx)
                         if(showSinglePaneActions && window!=null && singlePane!=null) {
                             val placement=window.layout.firstOrNull {it.id==singlePane.id}
                             val tiledCount=window.layout.count {!it.floating}
                             PaneCornerActions(
-                                Modifier.align(Alignment.TopEnd).offset {IntOffset(0,currentHeaderOverlap())}.padding(6.dp),
+                                Modifier.align(Alignment.TopEnd).offset {IntOffset(0,workspaceHeaderOverlap())}.padding(6.dp),
                                 enabled=true,onSplit={showSinglePaneActions=false;client.createPane(it,singlePane.id)},
                                 onFloat=if(placement?.floating==false && tiledCount>1) ({
                                     showSinglePaneActions=false
@@ -776,9 +795,9 @@ private enum class WorkspaceDrawer {
                             )
                         }
                         if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,
-                            Modifier.align(Alignment.TopCenter).offset {IntOffset(0,currentHeaderOverlap())}.padding(8.dp),
+                            Modifier.align(Alignment.TopCenter).offset {IntOffset(0,workspaceHeaderOverlap())}.padding(8.dp),
                             hazeState=terminalHaze)
-                        val belowPaneControls=if(showSinglePaneActions) Modifier.offset {IntOffset(0,currentHeaderOverlap()+46.dp.roundToPx())} else Modifier
+                        val belowPaneControls=if(showSinglePaneActions) Modifier.offset {IntOffset(0,workspaceHeaderOverlap()+46.dp.roundToPx())} else Modifier
                         OtherOwnerNotice(chosen,state.otherOwner && !controlled,ready,client.screenDimensions,{client.takeControl()},
                             Modifier.align(Alignment.TopEnd).then(belowPaneControls)
                                 .padding(top=10.dp,end=if(singlePane!=null && !showSinglePaneActions) 54.dp else 10.dp),
@@ -795,8 +814,8 @@ private enum class WorkspaceDrawer {
                         }
                         if(floating.isNotEmpty()) FloatingPaneDock(floating,activeFloating?.id,state.programs,state.titles,ready,
                             ::restoreFloating,{activeFloating?.let {minimizeFloating(it.id)}},Modifier.matchParentSize().padding(bottom=bottomOverlayInset),
-                            directories=state.directories,hazeState=terminalHaze,onExpandedChange={floatingBackdrop=it},onDockBounds={floatingMotion.dockBounds=it},
-                            position=model.floatingDockPosition,onMove=model::moveFloatingDock,unread=activityBadges.panes,topOcclusion=currentHeaderOverlap)
+                            directories=state.directories,hazeState=terminalHaze,onDockBounds={floatingMotion.dockBounds=it},
+                            position=model.floatingDockPosition,onMove=model::moveFloatingDock,unread=activityBadges.panes,topOcclusion=workspaceHeaderOverlap)
                         }
                         if(tabLayout.position==TabBarPosition.RIGHT) tabRail(null)
                     } else Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp),contentAlignment=Alignment.Center) {
@@ -815,17 +834,29 @@ private enum class WorkspaceDrawer {
                 }
                 model.images.state?.let {status->ImageUploadOverlay(status,model.images::retry,model.images::cancel,
                     modifier=Modifier.align(Alignment.BottomEnd).padding(horizontal=16.dp).padding(bottom=if(state.connected) if(floating.isNotEmpty()) 152.dp else 112.dp else 16.dp),retryable=model.images.retryable,hazeState=terminalHaze)}
-                state.undoClose?.takeIf {ready && !paneObscured && it.serial!=dismissedUndo}?.let {close->
-                    Snackbar(
-                        modifier=Modifier.align(Alignment.BottomCenter).widthIn(max=380.dp).padding(horizontal=12.dp)
+                undoClose?.let {close->
+                    val colors=MaterialTheme.colorScheme
+                    val opacity=.58f
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp)
                             .padding(bottom=if(tabLayout.side) 62.dp else 110.dp),
-                        action={TextButton(onClick={client.undoClose(close.serial)},
-                            colors=ButtonDefaults.textButtonColors(contentColor=SnackbarDefaults.actionColor)) {Text("Undo")}},
-                        dismissAction={IconButton(onClick={dismissedUndo=close.serial},
-                            modifier=Modifier.semantics {contentDescription="Dismiss Undo"}) {
-                            ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(18.dp),LocalContentColor.current)
-                        }},
-                    ) {Text(if(close.tab) "Tab closed" else "Pane closed")}
+                        horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically,
+                    ) {
+                        TransferNoticeSurface(
+                            Modifier.weight(1f,fill=false).semantics {liveRegion=LiveRegionMode.Polite},
+                            terminalHaze,container=colors.surfaceVariant,ink=colors.onSurface,title=null,opacity=opacity,edge=true,
+                        ) {
+                            Row(Modifier.padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Text(if(close.tab) "Tab closed" else "Pane closed",Modifier.weight(1f,fill=false),style=UploadPillText)
+                                IconButton(onClick={dismissedUndo=close.serial},modifier=Modifier.semantics {contentDescription="Dismiss Undo"}) {
+                                    ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(18.dp),colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        FrostedNoticeButton("Undo",terminalHaze,colors.surfaceVariant,colors.onSurface,opacity) {
+                            client.undoClose(close.serial)
+                        }
+                    }
                 }
                 // Loading feedback must not resize the terminal grid during navigation.
                 if((state.creating || navigation.pending) && !LocalLaunchCursorVisible.current)
@@ -934,7 +965,7 @@ private enum class WorkspaceDrawer {
             }
             if(drawer==WorkspaceDrawer.SERVERS) ServersSheet(model,requestLocalNetwork,hazeState=workspaceHaze){popDrawer()}
             if(drawer==WorkspaceDrawer.ADD_SERVER || drawer==WorkspaceDrawer.SCAN_SERVER)
-                ServerEditor(null,onClose=::popDrawer,requestLocalNetwork=requestLocalNetwork,scanOnOpen=drawer==WorkspaceDrawer.SCAN_SERVER,
+                ServerEditor(null,onClose=::popDrawer,requestLocalNetwork=requestLocalNetwork,scanOnOpen=drawer==WorkspaceDrawer.SCAN_SERVER,hazeState=workspaceHaze,
                 onSave={label,url,icon->model.saveServer(null,label,url,icon)})
             // One drawer for sessions, tabs and panes; each entry point opens it on its own page.
             if(drawer in setOf(WorkspaceDrawer.SESSIONS,WorkspaceDrawer.TABS,WorkspaceDrawer.PANES)) {
@@ -958,7 +989,7 @@ private enum class WorkspaceDrawer {
                     onBack=if(allPanesOpen.value) ({allPanesOpen.value=false}) else null) {
                     SessionsPage(model.sessionTargets,currentSessionKey,model.lastSessionKey,ready,model.closingSessionKey.ifBlank {model.renamingSessionKey},model.sessionActionError,model::closeSession,model::renameSession,
                         onSelect={closeDrawers();model.selectSessionTarget(it)},onNew={pushDrawer(WorkspaceDrawer.NEW_SESSION)},
-                        allPanesOpen=allPanesOpen,
+                        allPanesOpen=allPanesOpen,hazeState=workspaceHaze,
                         allPanes={back->
                             DisposableEffect(model) {
                                 model.showPaneCatalog(true)
@@ -972,7 +1003,7 @@ private enum class WorkspaceDrawer {
             }
             if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze) {popDrawer()}
             if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {popDrawer()}
-            if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionDialog(model.activeServer.label,ready,{name->client.createSession(name).also {if(it) closeDrawers()}},::popDrawer)
+            if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionSheet(model.activeServer.label,ready,client::createSession,::popDrawer,::closeDrawers,workspaceHaze)
         }
     }
     dockFloatingPane?.let {id->
@@ -986,14 +1017,16 @@ private enum class WorkspaceDrawer {
         if(window?.layout?.any {it.id==dockFloatingPane && it.floating && !it.minimized}!=true) dockFloatingPane=null
     }
     closeTarget?.let {target->
-        AlertDialog(onDismissRequest={closeTarget=null},title={Text(if(target.tab) "Close tab?" else "Close pane?")},
-            text={Text(if(state.supportsUndoClose) "Close “${target.label}”? Rex can keep the running programs available briefly for Undo."
-                else if(target.tab) "Close “${target.label}”? This ends every program in its ${target.blocks.size} pane${if(target.blocks.size==1) "" else "s"}."
-                else "Close “${target.label}”? This ends the program running in this pane.")},
-            confirmButton={TextButton(enabled=ready,onClick={closeTarget=null
+        val action=if(target.tab) "Close tab" else "Close pane"
+        ConfirmationDrawer("$action?",if(target.tab) "Cancel closing tab" else "Cancel closing pane",
+            subject=target.label,message=when {
+                state.supportsUndoClose -> "You can undo this for a short time from the terminal."
+                target.tab -> "This ends every program in the tab’s ${target.blocks.size} ${if(target.blocks.size==1) "pane" else "panes"}."
+                else -> "This ends the program running in this pane."
+            },confirmLabel=action,enabled=ready,hazeState=workspaceHaze,onCancel={closeTarget=null},onConfirm={
+                closeTarget=null
                 if(target.tab) client.closeTab(target.session,target.id,target.blocks) else client.closePane(target.session,target.id)
-            }) {Text("Close",color=MaterialTheme.colorScheme.error)}},
-            dismissButton={TextButton(onClick={closeTarget=null}) {Text("Cancel")}})
+            })
     }
 
 }
@@ -1135,7 +1168,7 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
 /** Sessions grouped by server, with search, New session, rename and close. A page of [TabPaneSwitcher]. */
 @Composable internal fun SessionsPage(targets: List<SessionTarget>,current: String,last: String,canCreate: Boolean,closing: String,error: String,onCloseSession: (SessionTarget)->Unit,onRenameSession: (SessionTarget,String)->Boolean,onSelect: (String)->Unit,onNew: ()->Unit,
     allPanes: (@Composable (onBack: ()->Unit)->Unit)?=null,
-    allPanesOpen: MutableState<Boolean> = rememberSaveable {mutableStateOf(false)}) {
+    allPanesOpen: MutableState<Boolean> = rememberSaveable {mutableStateOf(false)},hazeState: HazeState?=null) {
     var search by rememberSaveable {mutableStateOf("")}
     if(allPanesOpen.value && allPanes!=null) {
         allPanes {allPanesOpen.value=false}
@@ -1177,14 +1210,14 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
         if(error.isNotBlank()) Text(error,Modifier.padding(horizontal=16.dp,vertical=4.dp),color=scheme.error,style=SettingsType.paneDetail)
     }
     renameTarget?.let {target->
-        SessionRenameDialog(target,closing.isBlank(),onSave={label->if(onRenameSession(target,label)) renameTarget=null},onDismiss={renameTarget=null})
+        SessionRenameSheet(target,closing.isBlank(),onSave={label->if(onRenameSession(target,label)) renameTarget=null},
+            onDismiss={renameTarget=null},hazeState=hazeState)
     }
     closeTarget?.let {target->
-        AlertDialog(onDismissRequest={closeTarget=null},title={Text("Close session?")},
-            text={Text("Close “${target.session.label}” on ${target.server.label}? All its tabs and panes will close, ending the programs running in them.")},
-            confirmButton={TextButton(onClick={closeTarget=null;onCloseSession(target)},enabled=closing.isBlank()) {
-                Text("Close session",color=MaterialTheme.colorScheme.error)
-            }},dismissButton={TextButton(onClick={closeTarget=null}){Text("Cancel")}})
+        ConfirmationDrawer("Close session?","Cancel closing session",subject=target.session.label,
+            message="All tabs and panes in this session on ${target.server.label} will close, ending their running programs.",
+            confirmLabel="Close session",enabled=closing.isBlank(),hazeState=hazeState,onCancel={closeTarget=null},
+            onConfirm={closeTarget=null;onCloseSession(target)},nested=true)
     }
 
 }
@@ -1194,14 +1227,14 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
     onInput: (String)->Unit,onScroll: (Int)->Unit,onWheel: (Int,Int,Int,Int,Int)->Unit,onActivate: (Boolean)->Unit,onBottom: ()->Unit,onDimensions: (Int,Int)->Unit,
     onSelect: (String)->Unit,onPanes: ()->Unit,onView: (TerminalView)->Unit,modifier: Modifier=Modifier,
     floatingDock: Boolean=false,paneLayout: List<PanePlacement> = emptyList(),titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),hazeState: HazeState?=null,captureBackdrop: Boolean=false,onImage: (android.net.Uri,()->Unit)->Boolean={_,release->release();false},onPaste: ()->Boolean={false},imeEnterSubmits: Boolean=false,keyboardChrome: ()->Int={0},squareCorners: Boolean=false,extendsUnderNavigation: Boolean=false,
-    navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},headerOverlap: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null,
-    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS) {
+    navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null,
+    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS,scrollbackHeaderPx: Int=0,fitToKeyboard: Boolean=false) {
     val layout by client.displayLayout.collectAsState()
     val screen=client.screenForLayout(layout)
     TerminalCarousel(blocks,chosen,liveBlock,screen,{client.paneFrames[it]},programs,controlled,fontSize,
         onInput,onScroll,onWheel,onActivate,onBottom,onDimensions,onSelect,onPanes,onView,modifier,client::bindTerminalView,onMouseClick=client::click,mouseTarget=client::keyTarget,onImage=onImage,onPaste=onPaste,imageTarget=client::imageInputTarget,bottomControlsInset=if(floatingDock) 56.dp else 0.dp,paneLayout=paneLayout,titles=titles,directories=directories,hazeState=hazeState,captureBackdrop=captureBackdrop,imeEnterSubmits=imeEnterSubmits,keyboardChrome=keyboardChrome,squareCorners=squareCorners,extendsUnderNavigation=extendsUnderNavigation,
-        navigationClearance=navigationClearance,bottomOverlayInset=bottomOverlayInset,headerHeightSaved=headerHeightSaved,headerOverlap=headerOverlap,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,
-        paneIndicatorStyle=paneIndicatorStyle)
+        navigationClearance=navigationClearance,bottomOverlayInset=bottomOverlayInset,headerHeightSaved=headerHeightSaved,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,
+        paneIndicatorStyle=paneIndicatorStyle,scrollbackHeaderPx=scrollbackHeaderPx,drawUnderHeader=scrollbackHeaderPx>0,fitToKeyboard=fitToKeyboard)
 }
 
 @Composable private fun BackgroundAlertsDialog(model: RexModel,hazeState: HazeState?=null,onClose: ()->Unit) {

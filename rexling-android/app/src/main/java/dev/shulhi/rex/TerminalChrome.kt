@@ -372,7 +372,7 @@ internal enum class CompactHeaderMode(val label: String) {
     serverIcons: Map<String,ServerIcon> = emptyMap(), collapseForIme: WindowInsets?=null, onHeaderHeightSaved: (Int)->Unit={},
     headerHaze: HazeState?=null,onHeaderOverlap: ((Int)->Unit)?=null,iconSlotWidth: androidx.compose.ui.unit.Dp=HeaderIconSlotWidth,
     topCutout: IntRect?=null,alwaysCompact: Boolean=false,directory: String="",
-    modifier: Modifier=Modifier,statusBarInsets: WindowInsets?=null,menu: @Composable ()->Unit) {
+    modifier: Modifier=Modifier,statusBarInsets: WindowInsets?=null,scrollbackHaze: Boolean=false,menu: @Composable ()->Unit) {
     val program=programs.getOrNull(paneIndex) ?: ProgramIdentity.Terminal
     val paneTitle=title.ifBlank {program.title}
     val scheme=MaterialTheme.colorScheme
@@ -499,7 +499,7 @@ internal enum class CompactHeaderMode(val label: String) {
         }
     }}
     val compact: @Composable ()->Unit={
-        val frost=headerHaze?.takeIf {statusBarInsets==null}
+        val frost=headerHaze?.takeIf {statusBarInsets==null && !scrollbackHaze}
             ?.let {Modifier.paneFrost(it,RectangleShape,edge=false,opacity=.66f,blur=16.dp)} ?: Modifier
         SessionHeaderRow(frost.testTag("Compact session header"),topCutout,menu) {
             val session=sessions.getOrNull(selectedIndex)?.label.orEmpty()
@@ -516,8 +516,11 @@ internal enum class CompactHeaderMode(val label: String) {
         }
     }
     val divider=scheme.outlineVariant.copy(alpha=.65f)
-    val edgeFrost=headerHaze?.takeIf {statusBarInsets!=null}
-        ?.let {Modifier.paneFrost(it,RectangleShape,edge=false,opacity=.76f,blur=16.dp)} ?: Modifier
+    val edgeFrost=headerHaze?.takeIf {statusBarInsets!=null || scrollbackHaze}
+        ?.let {
+            Modifier.paneFrost(it,RectangleShape,edge=false,
+                opacity=if(scrollbackHaze) .55f else .76f,blur=if(scrollbackHaze) 10.dp else 16.dp)
+        } ?: Modifier
     val topPadding=statusBarInsets?.let {Modifier.windowInsetsPadding(it)} ?: Modifier
     Box(modifier.fillMaxWidth().then(edgeFrost).drawWithContent {
         drawContent()

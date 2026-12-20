@@ -68,7 +68,7 @@ class TerminalEditActionsTest {
     @Test fun rejectedRenameKeepsTheInputAndSupportsResetToAutomatic() {
         val target=TerminalRenameTarget("w","a",false,"My pane");var accept=false;var closed=0;var value=""
         ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
-            TerminalRenameDialog(target,true,{value=it;accept}) {closed++}
+            TerminalRenameSheet(target,true,{value=it;accept},{closed++},hazeState=null)
         }}
         ui.onNodeWithText("Save").performClick()
         ui.onNode(hasSetTextAction()).assertTextContains("My pane")

@@ -293,17 +293,17 @@ class TerminalImeViewportTest {
             }
         }
     }
-    @Test fun realKeyboardDoesNotResizeTheTerminalAndTopPromptStaysPut() {
+    @Test fun realKeyboardFitsTheVisibleGridAndKeepsTheFirstRowBelowTheHeader() {
         val dimensions=mutableListOf<Pair<Int,Int>>();lateinit var view: TerminalView
         var visibleHeight=0;var viewportTop=0f;var cursorBottom by mutableStateOf<TerminalKeyboardFocus?>(null)
         var headerHeightSaved=0
-        var headerOverlap=0
         var statusBarHeight=0
         var menuTop=0f
         val appSurface=Color.Magenta
         val toolbarSurfaces=mutableListOf<Color>()
         ui.setContent {MaterialTheme(colorScheme=lightColorScheme(surface=appSurface)) {
             val ime=WindowInsets.ime;val navigation=WindowInsets.navigationBars
+            @OptIn(ExperimentalLayoutApi::class) val fit=keyboardViewportFits(ime,WindowInsets.imeAnimationTarget)
             val statusBar=WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
             statusBarHeight=statusBar.getTop(LocalDensity.current)
             Column(Modifier.fillMaxSize()
@@ -311,14 +311,14 @@ class TerminalImeViewportTest {
                 .imePadding()) {
                 SessionHeader(listOf(SessionItem("a","alpha · Mac")),"a",true,true,emptyList(),0,
                     onSessions={},onSelect={},onLast={},title="Terminal",collapseForIme=ime,
-                    onHeaderHeightSaved={headerHeightSaved=it},onHeaderOverlap={headerOverlap=it},
+                    onHeaderHeightSaved={headerHeightSaved=it},
                     statusBarInsets=statusBar,menu={
                         Spacer(Modifier.size(24.dp).onGloballyPositioned {menuTop=it.positionInWindow().y})
                     })
-                Box(Modifier.weight(1f).fillMaxWidth().underWorkspaceHeader {headerOverlap}.clipToBounds()
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()
                     .onSizeChanged {visibleHeight=it.height}.onGloballyPositioned {viewportTop=it.positionInWindow().y}) {
                     AndroidView(factory={TerminalView(it).also {v->view=v;attach(v,dimensions,true);v.controlled=true;v.onKeyboardFocus={cursorBottom=it}}},
-                        modifier=Modifier.fillMaxSize().terminalImeViewport(ime,navigation,headerHeightSaved={headerHeightSaved},headerOverlap={headerOverlap}) {cursorBottom},
+                        modifier=Modifier.fillMaxSize().terminalImeViewport(ime,navigation,headerHeightSaved={headerHeightSaved},fitToKeyboard=fit) {cursorBottom},
                         update={cursorBottom=it.keyboardFocus})
                 }
                 KeyboardToolbarTheme(true) {
@@ -336,17 +336,17 @@ class TerminalImeViewportTest {
         fun waitForKeyboard(height: Int) {
             ui.waitUntil(7000) {
                 ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime())==true &&
-                    headerOverlap>0 && visibleHeight in 1 until height
+                    visibleHeight in 1 until height && visibleHeight==view.height
             }
             ui.waitForIdle()
         }
-        fun hideKeyboard() {
+        fun hideKeyboard(height: Int) {
             ui.runOnIdle {view.hideKeyboard()}
-            ui.waitUntil(7000) {ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime())==false && headerOverlap==0}
+            ui.waitUntil(7000) {ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime())==false && view.height==height}
             ui.waitForIdle()
         }
-        ui.waitForIdle();var height=0;var count=0
-        ui.runOnIdle {height=view.height;count=dimensions.size;view.keyboard()}
+        ui.waitForIdle();var height=0;var initialGrid=0 to 0
+        ui.runOnIdle {height=view.height;initialGrid=dimensions.last();view.keyboard()}
         try {
             waitForKeyboard(height)
             if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.S) {
@@ -362,29 +362,27 @@ class TerminalImeViewportTest {
             }
             ui.runOnIdle {
                 assertTrue("Keyboard should reduce the visible viewport",visibleHeight<height)
-                assertTrue("The terminal should extend to the top of the status bar",viewportTop<=1f)
+                assertTrue("The terminal starts below the top bar",viewportTop>menuTop)
                 assertTrue("The header controls stay below the status bar",menuTop>=statusBarHeight)
                 assertTrue("The fixture has a status bar inset",statusBarHeight>0)
-                assertEquals(height,view.height);assertEquals(count,dimensions.size)
+                assertEquals(visibleHeight,view.height)
+                assertEquals(initialGrid.first,dimensions.last().first)
+                assertTrue("Rex reports fewer rows with the keyboard open",dimensions.last().second<initialGrid.second)
                 val position=IntArray(2);view.getLocationInWindow(position)
                 assertEquals("The first row, including output above the cursor, must stay clear of the glass",
-                    viewportTop+headerOverlap,position[1].toFloat(),1f)
+                    viewportTop,position[1].toFloat(),1f)
             }
-            hideKeyboard()
             ui.runOnIdle {
-                val grid=view.screen!!;view.screen=grid.copy(cursorY=grid.rows-4)
-                view.keyboard()
+                val grid=view.screen!!
+                view.screen=grid.copy(cursorY=grid.rows-2)
             }
-            waitForKeyboard(height)
             ui.runOnIdle {
-                assertTrue("Bottom prompt must move above the keyboard",terminalImePan(cursorBottom,visibleHeight,height-visibleHeight)>0)
                 val position=IntArray(2);view.getLocationInWindow(position)
-                assertTrue("The actual cursor must be above the controls",position[1]+cursorBottom!!.cursorBottom<=viewportTop+visibleHeight+1)
-                assertTrue("Prompt footer and status lines must also be visible",position[1]+cursorBottom!!.contentBottom<=viewportTop+visibleHeight+1)
-                assertTrue("Only enough of the pane should move",position[1]<viewportTop)
+                assertEquals(viewportTop,position[1].toFloat(),1f)
+                assertTrue("The bottom prompt stays above the keyboard",position[1]+cursorBottom!!.cursorBottom<=viewportTop+visibleHeight+1)
             }
-            hideKeyboard()
-            ui.runOnIdle {assertEquals(height,view.height);assertEquals(count,dimensions.size)}
+            hideKeyboard(height)
+            ui.runOnIdle {assertEquals(initialGrid,dimensions.last())}
         } finally {ui.runOnIdle {view.hideKeyboard()}}
     }
     @Test fun cursorlessFullScreenOutputPansWithoutResizingTheTerminal() {
@@ -441,47 +439,42 @@ class TerminalImeViewportTest {
         ui.waitForIdle();ui.runOnIdle {assertEquals(count,sizes.size)}
     }
 
-    @Test fun draggingAnImePannedMenuRevealsItsClippedRowsWithoutResizing() {
+    @Test fun shortMenuWithParkedCursorReturnsToTheTopWithoutResizing() {
         var covered by mutableIntStateOf(0)
         var focus by mutableStateOf<TerminalKeyboardFocus?>(null)
         val sizes=mutableListOf<Pair<Int,Int>>()
         lateinit var view: TerminalView
         var viewportTop=0f
-        var wheelLines=0
-        val headerOverlap=32
-        val pan=TerminalImePanState()
-        fun terminalTop(): Int = IntArray(2).also {view.getLocationInWindow(it)}[1]
+        fun terminalTop(): Int=IntArray(2).also {view.getLocationInWindow(it)}[1]
         ui.setContent {
             val height=480.dp-with(LocalDensity.current) {covered.toDp()}
             Box(Modifier.width(320.dp).height(height).clipToBounds()
                 .onGloballyPositioned {viewportTop=it.positionInWindow().y}) {
                 AndroidView(factory={TerminalView(it).also {terminal->
                     view=terminal
-                    terminal.allowHiddenCursorInput=ProgramIdentity.resolve(listOf("codex")).supportsHiddenCursorInput
+                    terminal.allowHiddenCursorInput=true
                     terminal.onKeyboardFocus={focus=it}
-                    terminal.keyboardPan=pan
-                    terminal.onWheel={lines,_,_,_,_->wheelLines+=lines}
                     terminal.onDimensions={cols,rows->
                         sizes+=cols to rows
-                        val menu=listOf("Update available","1. Update now","2. Skip","3. Skip until next version")
-                        val cells=menu.mapIndexed {index,text->TerminalCell(0,index+1,text,-1,0,0,1)}
-                        terminal.screen=TerminalScreen(cols,rows,null,null,-1,0,cells,inputFlags=7,cursorAnchorX=2,cursorAnchorY=rows-2)
+                        terminal.screen=TerminalScreen(cols,rows,null,null,-1,0,listOf(
+                            TerminalCell(0,rows-2,"Prompt at the bottom",-1,0,0,1)
+                        ),inputFlags=7,cursorAnchorX=2,cursorAnchorY=rows-2)
                     }
-                }},modifier=Modifier.fillMaxSize().terminalImeViewport(WindowInsets(bottom=covered),WindowInsets(0,0,0,0),
-                    headerOverlap={if(covered>0) headerOverlap else 0},pan=pan) {focus})
+                }},modifier=Modifier.fillMaxSize().terminalImeViewport(WindowInsets(bottom=covered),WindowInsets(0,0,0,0)) {focus})
             }
         }
         val count=ui.runOnIdle {sizes.size}
         ui.runOnIdle {covered=280}
-        val automaticTop=ui.runOnIdle {terminalTop().also {assertTrue(it<viewportTop)}}
-        val distance=(viewportTop+headerOverlap-automaticTop).toInt()
-        ui.runOnIdle {dragTerminal(view,distance)}
-        ui.runOnIdle {assertEquals(viewportTop+headerOverlap,terminalTop().toFloat(),1f)}
-        ui.runOnIdle {dragTerminal(view,-distance)}
         ui.runOnIdle {
-            assertEquals(automaticTop,terminalTop())
+            assertTrue(terminalTop()<viewportTop)
+            val grid=view.screen!!
+            val labels=listOf("Choose a directory","1. Use session directory","2. Use current directory","Enter continue")
+            val cells=labels.mapIndexed {row,label->TerminalCell(0,row,label,-1,0,0,1)}
+            view.screen=grid.copy(cells=cells,lines=List(grid.rows) {row->cells.filter {it.y==row}})
+        }
+        ui.runOnIdle {
+            assertEquals(viewportTop,terminalTop().toFloat(),1f)
             assertEquals(count,sizes.size)
-            assertEquals(0,wheelLines)
         }
     }
 

@@ -239,9 +239,9 @@ private enum class SwitcherPage(val label: String) { SESSIONS("Sessions"), TABS(
     }
     rename?.let {target->
         val available=windows.firstOrNull {it.id==target.window}?.let {target.tab || it.blocks.any {b->b.id==target.id}}==true
-        TerminalRenameDialog(target,enabled && available,onSave={label->
+        TerminalRenameSheet(target,enabled && available,onSave={label->
             if(target.tab) onRenameTab(target.id,label) else onRenamePane(target.window,target.id,label)
-        },onClose={rename=null})
+        },onClose={rename=null},hazeState=hazeState)
     }
     dock?.let {(window,id)->
         val tab=windows.firstOrNull {it.id==window}
