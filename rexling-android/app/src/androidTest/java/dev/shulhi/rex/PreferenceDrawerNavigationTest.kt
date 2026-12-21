@@ -38,7 +38,13 @@ class PreferenceDrawerNavigationTest {
             ui.onNodeWithText("About Rexling").assertIsDisplayed()
 
             ui.onNodeWithContentDescription("Close preferences").performClick()
-            ui.onNodeWithContentDescription("Close terminal menu").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Close terminal menu").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Terminal menu").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Terminal menu").performClick()
+            ui.onNodeWithContentDescription("Preferences").performClick()
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            ui.waitUntil(5_000) {ui.onNodeWithContentDescription("Terminal menu").isDisplayed()}
+            ui.onNodeWithContentDescription("Close terminal menu").assertDoesNotExist()
         }
     }
 }

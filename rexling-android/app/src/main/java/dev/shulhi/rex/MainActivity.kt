@@ -945,7 +945,10 @@ private enum class WorkspaceDrawer {
                     ),
                     showProgramResume=showProgramResume,
                     programResume=state.programResume,
-                    onPreferences={pushDrawer(WorkspaceDrawer.PREFERENCES)},
+                    onPreferences={
+                        closeDrawers()
+                        pushDrawer(WorkspaceDrawer.PREFERENCES)
+                    },
                     onClosePane=chosenBlock?.takeIf {ready}?.let {block-> {closeTarget=closePaneTarget(block)} },
                     onDismiss=::popDrawer,
                     hazeState=workspaceHaze,
