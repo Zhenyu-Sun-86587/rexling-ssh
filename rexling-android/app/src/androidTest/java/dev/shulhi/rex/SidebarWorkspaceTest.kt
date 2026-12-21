@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -29,8 +28,6 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -104,32 +101,31 @@ class SidebarWorkspaceTest {
             green.green-magenta.green>.04f && magenta.red-green.red>.04f)
     }
 
-    @Test fun activeTabTintStaysStableWhenWorkspaceBackdropChanges() {
+    @Test fun activeTabRowShowsTheSameDrawerGlassAsInactiveTabs() {
         val workspaceColor=mutableStateOf(Color.Gray)
         ui.setContent {
             RexTheme(true,ThemeCatalog.defaults[0]) {
-                val workspaceHaze=remember {HazeState()}
                 SidebarWorkspace(TabBarPosition.LEFT,true,{},drawer={width->
-                    TerminalTabRail(listOf(WindowItem("tab","fish",listOf(BlockItem("pane","fish")))),
-                        "tab",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.TITLES,
-                        drawerWidth=width,hazeState=workspaceHaze) {}
+                    val tabs=listOf("fish","bash").map {WindowItem(it,it,listOf(BlockItem(it,it)))}
+                    TerminalTabRail(tabs,"fish",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.TITLES,
+                        drawerWidth=width) {}
                 }) {
-                    Box(Modifier.fillMaxSize().hazeSource(workspaceHaze).background(workspaceColor.value))
+                    Box(Modifier.fillMaxSize().background(workspaceColor.value))
                 }
             }
         }
-        val tab=ui.onNodeWithContentDescription("Tab fish,",substring=true)
-        fun highlightColor(): Color {
+        fun rowColor(title: String): Color {
+            val tab=ui.onNodeWithContentDescription("Tab $title,",substring=true)
             val pixels=tab.captureToImage().toPixelMap()
             return pixels[(pixels.width*.8f).toInt(),pixels.height/2]
         }
-        val grayBackdrop=highlightColor()
+        val grayBackdrop=rowColor("fish")
+        assertEquals(rowColor("bash"),grayBackdrop)
         ui.runOnIdle {workspaceColor.value=Color.Black}
-        val darkBackdrop=highlightColor()
-        assertTrue("Active tab tint changed with the workspace: $grayBackdrop to $darkBackdrop",
-            kotlin.math.abs(grayBackdrop.red-darkBackdrop.red)<.02f &&
-            kotlin.math.abs(grayBackdrop.green-darkBackdrop.green)<.02f &&
-            kotlin.math.abs(grayBackdrop.blue-darkBackdrop.blue)<.02f)
+        val darkBackdrop=rowColor("fish")
+        assertEquals(rowColor("bash"),darkBackdrop)
+        assertTrue("Both rows should show the changing drawer glass: $grayBackdrop to $darkBackdrop",
+            grayBackdrop.red>darkBackdrop.red+.04f)
     }
 
     @Test fun darkSessionHeaderUsesTheThemeForegroundAndOpensSessions() {

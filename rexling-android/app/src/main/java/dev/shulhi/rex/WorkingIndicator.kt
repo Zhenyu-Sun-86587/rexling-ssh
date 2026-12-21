@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -36,7 +37,11 @@ internal const val MarkerWarpMs = 230
 internal fun workingBarBrightness(phase: Float): Float = (.725-.275*cos(phase*2*PI)).toFloat()
 
 /** Vertical markers fill upward; horizontal markers fill across the tab. */
-internal fun DrawScope.drawTabMarker(color: Color,origin: Offset,size: Size,percent: Int?,brightness: Float,vertical: Boolean=false) {
+internal fun DrawScope.drawTabMarker(
+    color: Color,origin: Offset,size: Size,percent: Int?,brightness: Float,vertical: Boolean=false,
+    rimFrame: Rect?=Rect(Offset.Zero,this.size),rimOnBothSides: Boolean=false,
+) {
+    rimFrame?.let {drawTabMarkerRim(color,brightness,it,vertical,rimOnBothSides)}
     if(percent!=null) drawRoundRect(color.copy(alpha=.18f),origin,size,CornerRadius(size.minDimension/2f))
     val fraction=(percent ?: 100).coerceIn(0,100)/100f
     if(fraction==0f) return
@@ -45,6 +50,28 @@ internal fun DrawScope.drawTabMarker(color: Color,origin: Offset,size: Size,perc
     drawRoundRect(color.copy(alpha=brightness),start,fill,CornerRadius(fill.minDimension/2f))
 }
 
+
+private fun DrawScope.drawTabMarkerRim(color: Color,brightness: Float,frame: Rect,vertical: Boolean,bothSides: Boolean) {
+    if(frame.isEmpty) return
+    val stroke=1.dp.toPx()
+    val tint=color.copy(alpha=.42f*brightness)
+    val fade=color.copy(alpha=0f)
+    if(vertical) {
+        val rim=Brush.verticalGradient(0f to fade,.22f to tint,.78f to tint,1f to fade,
+            startY=frame.top,endY=frame.bottom)
+        val leadingX=if(layoutDirection==LayoutDirection.Ltr) frame.left+stroke else frame.right-stroke
+        drawLine(rim,Offset(leadingX,frame.top),Offset(leadingX,frame.bottom),strokeWidth=stroke)
+        if(bothSides) {
+            val trailingX=frame.left+frame.right-leadingX
+            drawLine(rim,Offset(trailingX,frame.top),Offset(trailingX,frame.bottom),strokeWidth=stroke)
+        }
+    } else {
+        val rim=Brush.horizontalGradient(0f to fade,.22f to tint,.78f to tint,1f to fade,
+            startX=frame.left,endX=frame.right)
+        val y=frame.bottom-stroke
+        drawLine(rim,Offset(frame.left,y),Offset(frame.right,y),strokeWidth=stroke)
+    }
+}
 
 internal fun Density.tabMarkerBounds(
     size: Size,layoutDirection: LayoutDirection,vertical: Boolean,leading: Dp=5.dp,
@@ -72,7 +99,9 @@ internal fun Density.tabMarkerBounds(
 /** Draw one shared marker while its leading and trailing edges travel between items. */
 internal class TabMarkerWarp(initial: String,private val vertical: Boolean) {
     private val progress=Animatable(1f)
-    private val anchors=mutableStateMapOf<String,Rect>()
+    private data class Anchor(val marker: Rect,val row: Rect)
+
+    private val anchors=mutableStateMapOf<String,Anchor>()
     private var list: LayoutCoordinates?=null
     private var settled by mutableStateOf(initial)
     private var movingTo by mutableStateOf(initial)
@@ -100,15 +129,16 @@ internal class TabMarkerWarp(initial: String,private val vertical: Boolean) {
             val bounds=viewport.localBoundingBoxOf(item,clipBounds=false)
             val marker=density.tabMarkerBounds(bounds.size,direction,vertical,leading).translate(bounds.topLeft)
             if(marker.overlaps(Rect(Offset.Zero,Size(viewport.size.width.toFloat(),viewport.size.height.toFloat()))))
-                anchors[id]=marker
+                anchors[id]=Anchor(marker,bounds)
             else anchors.remove(id)
         }
 
     fun forget(id: String) {anchors.remove(id)}
 
-    fun overlay(selected: String,color: Color,percent: Int?): Modifier = Modifier.onPlaced {list=it}.drawWithContent {
+    fun overlay(selected: String,color: Color,percent: Int?,rimOnBothSides: Boolean=false): Modifier = Modifier.onPlaced {list=it}.drawWithContent {
         drawContent()
-        val target=anchors[selected]
+        val anchor=anchors[selected]
+        val target=anchor?.marker
         if(stationary(selected)) {
             lastDrawn=target
         } else {
@@ -119,7 +149,11 @@ internal class TabMarkerWarp(initial: String,private val vertical: Boolean) {
             }
             if(marker!=null) {
                 lastDrawn=marker
-                clipRect {drawTabMarker(color,marker.topLeft,marker.size,percent,1f,vertical)}
+                val rimFrame=anchor?.let {
+                    Rect(marker.left+it.row.left-it.marker.left,marker.top+it.row.top-it.marker.top,
+                        marker.right+it.row.right-it.marker.right,marker.bottom+it.row.bottom-it.marker.bottom)
+                }
+                clipRect {drawTabMarker(color,marker.topLeft,marker.size,percent,1f,vertical,rimFrame,rimOnBothSides)}
             }
         }
     }

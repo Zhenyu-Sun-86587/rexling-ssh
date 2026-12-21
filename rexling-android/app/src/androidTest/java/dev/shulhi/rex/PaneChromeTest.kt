@@ -89,27 +89,40 @@ class PaneChromeTest {
         assertEquals(collapsed,glass())
     }
 
-    @Test fun collapsedActiveTabKeepsTheRailGlassVisible() {
-        val backdrop=mutableStateOf(Color.Black)
+    @Test fun collapsedActiveTabUsesAnAccentRimWithoutHighlightingTheRow() =
+        activeTabUsesAnAccentRimWithoutHighlightingTheRow(TabRailStyle.ICONS)
+
+    @Test fun expandedActiveTabUsesAnAccentRimWithoutHighlightingTheRow() =
+        activeTabUsesAnAccentRimWithoutHighlightingTheRow(TabRailStyle.TITLES)
+
+    private fun activeTabUsesAnAccentRimWithoutHighlightingTheRow(style: TabRailStyle) {
         ui.setContent {
-            MaterialTheme(colorScheme=lightColorScheme(surface=Color.White,background=backdrop.value)) {
+            MaterialTheme(colorScheme=lightColorScheme(surface=Color.White,background=Color.White,primary=Color.Blue)) {
                 val haze=remember {HazeState()}
+                val tabs=listOf("fish","bash").map {WindowItem(it,it,listOf(BlockItem(it,it)))}
                 Box(Modifier.size(220.dp,300.dp)) {
-                    TerminalTabRail(listOf(WindowItem("tab","fish",listOf(BlockItem("pane","fish")))),
-                        "tab",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.ICONS,hazeState=haze) {}
+                    TerminalTabRail(tabs,"fish",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,style,hazeState=haze) {}
                 }
             }
         }
-        val tab=ui.onNodeWithContentDescription("Tab fish,",substring=true)
-        fun fill(): Color {
-            val pixels=tab.captureToImage().toPixelMap()
-            return pixels[(pixels.width*.82f).toInt(),pixels.height/6]
-        }
-        val darkBackdrop=fill()
-        ui.runOnIdle {backdrop.value=Color.White}
-        val lightBackdrop=fill()
-        assertTrue("The selected tab should show the rail’s changing backdrop: $darkBackdrop to $lightBackdrop",
-            lightBackdrop.red>darkBackdrop.red+.20f)
+        val active=ui.onNodeWithContentDescription("Tab fish,",substring=true).captureToImage().toPixelMap()
+        val inactive=ui.onNodeWithContentDescription("Tab bash,",substring=true).captureToImage().toPixelMap()
+        val x=(active.width*.82f).toInt()
+        assertEquals(inactive[x,inactive.height/6],active[x,active.height/6])
+
+        val inset=with(ui.density) {1.dp.roundToPx()}
+        val center=active.height/2
+        val startingRim=active[inset,center]
+        assertTrue("The selected tab should have an accent beside its marker: $startingRim",
+            startingRim.blue>startingRim.red+.15f && startingRim.red<inactive[inset,center].red-.15f)
+
+        val endingEdge=active.width-inset
+        val endingRim=active[endingEdge,center]
+        val backdrop=inactive[endingEdge,center]
+        if(style==TabRailStyle.ICONS) {
+            assertTrue("The collapsed tab should also have an accent on its right edge: $endingRim",
+                endingRim.blue>endingRim.red+.15f && endingRim.red<backdrop.red-.15f)
+        } else assertEquals("The expanded tab’s right edge should match the rail",backdrop,endingRim)
     }
 
     private fun inlineSidebarKeepsGlassAtRest(style: TabRailStyle) {
@@ -475,7 +488,7 @@ class PaneChromeTest {
             }
             newTab.performClick()
             val pixels=tab.captureToImage().toPixelMap()
-            val markerX=with(railDensity) {6.5.dp.toPx()}.toInt()
+            val markerX=with(railDensity) {(if(mode=="titles") 8.dp else 6.5.dp).toPx()}.toInt()
             val rowCenter=pixels.height/2
             assertNotEquals("The selected tab should have an inset marker",pixels[1,rowCenter],pixels[markerX,rowCenter])
             val edgeBase=pixels[1,pixels.height-3]

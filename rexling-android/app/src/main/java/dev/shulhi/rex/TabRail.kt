@@ -399,7 +399,7 @@ private const val sidebarTransitionMillis=180
         if(drawerWidth!=null) drawerHeader?.invoke()
         LazyColumn(Modifier.weight(1f).fillMaxWidth()
             .semantics {contentDescription=if(hierarchy!=null) "Sessions and tabs" else "Tabs"}
-            .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent))
+            .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent,rimOnBothSides=collapsed))
             .pointerInput(activeKeys,remoteGroupByKey.keys,remoteGroups.map {it.keys.toList()}) {
                 if(activeKeys.isNotEmpty() || remoteGroupByKey.isNotEmpty()) detectTabDrag(
                     start={point->
@@ -479,34 +479,14 @@ private const val sidebarTransitionMillis=180
                         hierarchy.actions.tabActions(SidebarTabTarget(currentTarget,it))
                     }.orEmpty() else emptyList()
                     val tabContent: @Composable ()->Unit={
-                        val tabShape=if(hierarchy!=null) shape else RectangleShape
-                        val tabHighlight=if(active && !collapsed) remember {HazeState()} else null
                         Box(Modifier.fillMaxWidth().height(if(hierarchy!=null) 38.dp else if(titles) 44.dp else 48.dp)) {
-                            if(tabHighlight!=null) {
-                                // Keep the tab glass independent of which terminal layout is capturing a backdrop.
-                                Box(Modifier.matchParentSize().hazeSource(tabHighlight)
-                                    .background(scheme.surfaceVariant,tabShape))
-                                Box(Modifier.matchParentSize()
-                                    .paneSelectionFrost(tabHighlight,tabShape))
-                            } else if(active && collapsed) {
-                                // Tint the existing rail glass so the terminal still shows through the selected row.
-                                Box(Modifier.matchParentSize()
-                                    .background(scheme.onSurface.copy(alpha=if(darkRail) .10f else .06f)))
-                            } else if(hierarchy!=null) {
+                            if(hierarchy!=null) {
                                 Box(Modifier.matchParentSize().background(scheme.surfaceVariant.copy(alpha=.42f)))
                             }
                             Row(Modifier.fillMaxSize()
                                 .then(markerWarp.item(w.id,density,direction,leading=markerInset))
                                 .drawWithContent {
                                     drawContent()
-                                    if(active && collapsed) {
-                                        val stroke=.75.dp.toPx()
-                                        val rimColor=if(darkRail) Color.White.copy(alpha=.28f) else scheme.onSurface.copy(alpha=.16f)
-                                        val rim=Brush.verticalGradient(listOf(Color.Transparent,rimColor,Color.Transparent))
-                                        for(x in listOf(stroke/2,size.width-stroke/2)) {
-                                            drawLine(rim,Offset(x,0f),Offset(x,size.height),strokeWidth=stroke)
-                                        }
-                                    }
                                     if(hierarchy!=null && row<visible.lastIndex) {
                                         val stroke=.5.dp.toPx()
                                         drawLine(divider,Offset(48.dp.toPx(),size.height-stroke/2),
@@ -515,7 +495,8 @@ private const val sidebarTransitionMillis=180
                                     if(showMarker && (!active || markerWarp.stationary(selectedId))) {
                                         val bounds=tabMarkerBounds(size,layoutDirection,vertical=true,leading=markerInset)
                                         val brightness=if(breathe) workingBarBrightness(workPhase.value) else 1f
-                                        drawTabMarker(indicator,bounds.topLeft,bounds.size,progress?.percent,brightness,vertical=true)
+                                        drawTabMarker(indicator,bounds.topLeft,bounds.size,progress?.percent,vertical=true,
+                                            brightness=brightness,rimOnBothSides=collapsed)
                                     }
                                 }
                                 .semantics(mergeDescendants=true) {contentDescription="Tab $title, ${program.label}"+(progress?.let {", ${it.description}"} ?: if(busy) ", working" else "")}
