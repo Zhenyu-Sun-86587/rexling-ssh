@@ -734,7 +734,8 @@ private enum class WorkspaceDrawer {
                         if(tabLayout.position==TabBarPosition.LEFT) tabRail(null)
                         val paneCoordinates=remember {arrayOfNulls<LayoutCoordinates>(1)}
                         val viewLocation=remember {IntArray(2)}
-                        val cornerSize=with(keyboardDensity) {44.dp.toPx()}
+                        val paneCornerSize=44.dp
+                        val cornerSize=with(keyboardDensity) {paneCornerSize.toPx()}
                         val rightCorner=LocalLayoutDirection.current==LayoutDirection.Ltr
                         Box(Modifier.weight(1f).fillMaxHeight()
                             .windowInsetsPadding(WindowInsets(bottom=tiledNavigationClearance))
@@ -776,7 +777,7 @@ private enum class WorkspaceDrawer {
                             }
                         }
                         val captureTerminal=floating.isNotEmpty() || wheelBackdrop || ownerBackdrop || showConnectionNotice ||
-                            model.images.state!=null || undoClose!=null
+                            model.images.state!=null || undoClose!=null || showSinglePaneActions
                         if(carouselBlocks.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
                             Text("Floating panes minimized",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -809,7 +810,8 @@ private enum class WorkspaceDrawer {
                             val tiledCount=window.layout.count {!it.floating}
                             PaneCornerActions(
                                 Modifier.align(Alignment.TopEnd).offset {IntOffset(0,workspaceHeaderOverlap())}.padding(6.dp),
-                                enabled=true,onSplit={showSinglePaneActions=false;client.createPane(it,singlePane.id)},
+                                enabled=true,hazeState=terminalHaze,
+                                onSplit={showSinglePaneActions=false;client.createPane(it,singlePane.id)},
                                 onFloat=if(placement?.floating==false && tiledCount>1) ({
                                     showSinglePaneActions=false
                                     client.editTerminal(displayedSession,window.id,singlePane.id,"float_pane")
@@ -821,10 +823,8 @@ private enum class WorkspaceDrawer {
                         if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,
                             Modifier.align(Alignment.TopCenter).offset {IntOffset(0,workspaceHeaderOverlap())}.padding(8.dp),
                             hazeState=terminalHaze)
-                        val belowPaneControls=if(showSinglePaneActions) Modifier.offset {IntOffset(0,workspaceHeaderOverlap()+46.dp.roundToPx())} else Modifier
                         OtherOwnerNotice(chosen,state.otherOwner && !controlled,ready,client.screenDimensions,{client.takeControl()},
-                            Modifier.align(Alignment.TopEnd).then(belowPaneControls)
-                                .padding(top=10.dp,end=if(singlePane!=null && !showSinglePaneActions) 54.dp else 10.dp),
+                            otherOwnerNoticePosition(workspaceHeaderOverlap,if(showSinglePaneActions && singlePane!=null) paneCornerSize else 0.dp),
                             hazeState=terminalHaze,onVisibleChange={ownerBackdrop=it})
                         if(model.neovimShortcutsEnabled && ready && chosen==liveBlock && chosen !in state.cachedPrograms && state.programs[chosen]?.kind==ProgramKind.NEOVIM && model.neovimShortcuts.isNotEmpty()) {
                             NeovimShortcutButton(model.neovimShortcuts,keyTarget,controlled,

@@ -7,13 +7,14 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -213,7 +214,9 @@ internal fun MultiPaneLayout(
     // a thin accent outline on the focused one.
     val shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     val paneInset=2.dp
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().then(if(captureBackdrop) Modifier.hazeSource(hazeState) else Modifier)
+    val captureFloatingGrip=selectedFloat!=null && selectedFloat.id==menuFor
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()
+        .then(if(captureBackdrop || captureFloatingGrip) Modifier.hazeSource(hazeState) else Modifier)
         .background(scheme.background).padding(paneInset)) {
         val visibleHeight=maxHeight
         val canAdjustFloat=paneActionsEnabled && selectedFloat?.layerId?.isNotBlank()==true && originalBounds!=null && zoomedFloat==null
@@ -293,7 +296,9 @@ internal fun MultiPaneLayout(
                 val paneWaiting=pane.id in waiting || paneFrame==null && pane.id!=liveBlock
                 val showScrollToLatest=!retiring && if(active) live && display?.below==true
                     else !paneWaiting && (paneFrame?.scroll?.below ?: 0)>0
-                val scrollHaze=remember {HazeState()}
+                val paneHaze=remember {HazeState()}
+                val isZoomed=pane.id==zoomed
+                val showActions=menuFor==pane.id
                 var keyboardFocus by remember { mutableStateOf<TerminalKeyboardFocus?>(null) }
                 val keyboardPan=remember(live) {TerminalImePanState()}
                 val focusPane: (()->Unit)?=if(!active && !retiring) ({onFocus(pane.id,sizes[pane.id])}) else null
@@ -310,7 +315,7 @@ internal fun MultiPaneLayout(
                 AndroidView(
                     factory={TerminalView(it)},
                     modifier=Modifier.fillMaxSize().clipToBounds()
-                        .then(if(showScrollToLatest) Modifier.hazeSource(scrollHaze) else Modifier)
+                        .then(if(showScrollToLatest || isZoomed || showActions) Modifier.hazeSource(paneHaze) else Modifier)
                         .then(if(focusPane!=null) Modifier.semantics {
                         contentDescription="Focus pane"
                         role=Role.Button
@@ -372,19 +377,17 @@ internal fun MultiPaneLayout(
                         if(paneFrame==null) OpeningTerminalLabel(scheme.onSurfaceVariant,label,mirrored=true)
                         else Text("Reconnecting…",label,color=scheme.onSurfaceVariant,fontSize=11.sp)
                     } else if(showScrollToLatest) {
-                        ScrollToLatestButton(scrollHaze,Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                        ScrollToLatestButton(paneHaze,Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             onClick={client.scrollMirror(session,window,pane.id,0,bottom=true)})
                     }
                 } else {
                     if(showScrollToLatest) {
-                        ScrollToLatestButton(scrollHaze,Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                        ScrollToLatestButton(paneHaze,Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             launchDestination=true,onClick=client::scrollToBottom)
                     } else if(paneFrame==null && (!live || display?.hasScreen!=true)) {
                         OpeningTerminalLabel(scheme.onSurfaceVariant,Modifier.align(Alignment.Center))
                     }
                 }
-                val isZoomed=pane.id==zoomed
-                val showActions=menuFor==pane.id
                 if(isZoomed || showActions) {
                     val splitPane: (PaneSplit)->Unit={split->
                         menuFor=null
@@ -397,7 +400,7 @@ internal fun MultiPaneLayout(
                     }
                     PaneCornerActions(
                         Modifier.align(Alignment.TopEnd).padding(6.dp),
-                        zoomed=isZoomed,paneWidth=width-inset*2,
+                        zoomed=isZoomed,paneWidth=width-inset*2,hazeState=paneHaze,
                         enabled=paneActionsEnabled && !moving,
                         onSplit=splitPane,onZoom=zoomPane,
                         onFloat=if(allowFloat && !floating) ({menuFor=null;onFloat(pane.id)}) else null,
@@ -408,7 +411,7 @@ internal fun MultiPaneLayout(
                     )
                     if(floating && canAdjustFloat) {
                         FloatingLayerGrip(
-                            ChromeIcon.MOVE,"Move floating pane",Modifier.align(Alignment.TopStart).padding(6.dp),
+                            ChromeIcon.MOVE,"Move floating pane",Modifier.align(Alignment.TopStart).padding(6.dp),paneHaze,
                             onAdjust={adjustFloat(it,false)},onFinish={finishFloatAdjustment()},onCancel={cancelFloatAdjustment()},
                         )
                     } else if(!floating && !isZoomed && paneActionsEnabled && shownTiles.size>1) {
@@ -420,7 +423,7 @@ internal fun MultiPaneLayout(
                                 true
                             }
                         }
-                        PaneActionPill(Modifier.align(Alignment.TopStart).padding(6.dp),active=moveSource) {
+                        PaneActionPill(Modifier.align(Alignment.TopStart).padding(6.dp),paneHaze,active=moveSource) {
                             Box(Modifier.size(36.dp)
                                 .onGloballyPositioned {handleCoordinates[0]=it}
                                 .semantics {
@@ -475,7 +478,7 @@ internal fun MultiPaneLayout(
             FloatingLayerGrip(
                 ChromeIcon.RESIZE,"Resize floating pane",
                 Modifier.offset(maxWidth*(layerBounds.x+layerBounds.width)-grip-5.dp,gripTop).zIndex(layerZ(resizePane.layer)+2f),
-                onAdjust={adjustFloat(it,true)},onFinish={finishFloatAdjustment()},onCancel={cancelFloatAdjustment()},
+                haze=hazeState,onAdjust={adjustFloat(it,true)},onFinish={finishFloatAdjustment()},onCancel={cancelFloatAdjustment()},
             )
         }
         // Pane borders: drag the grip in the gap and the panes reflow with it; on release Rex moves the
@@ -530,8 +533,10 @@ internal fun PaneCornerActions(
     modifier: Modifier,zoomed: Boolean=false,paneWidth: Dp?=null,enabled: Boolean,
     onSplit: (PaneSplit)->Unit,onZoom: (()->Unit)?=null,
     onFloat: (()->Unit)?=null,onDock: (()->Unit)?=null,onMinimize: (()->Unit)?=null,onClose: (()->Unit)?=null,
-    onManagePanes: (()->Unit)?=null,
+    onManagePanes: (()->Unit)?=null,hazeState: HazeState?=null,
 ) {
+    val localHaze=remember {HazeState()}
+    val haze=hazeState ?: localHaze
     val actions=buildList {
         if(!zoomed) {
             add(PaneCornerAction(ChromeIcon.SPLIT_RIGHT,PaneSplit.RIGHT.label) {onSplit(PaneSplit.RIGHT)})
@@ -549,10 +554,13 @@ internal fun PaneCornerActions(
         // Leave room for the move handle on narrow tiles.
         var expanded by remember {mutableStateOf(false)}
         Box(modifier) {
-            PaneActionPill(Modifier) {
+            PaneActionPill(Modifier,haze) {
                 ChromeButton(ChromeIcon.MORE,"More pane actions",enabled=enabled) {expanded=true}
             }
-            DropdownMenu(expanded=expanded && enabled,onDismissRequest={expanded=false}) {
+            val menuShape=RoundedCornerShape(16.dp)
+            DropdownMenu(expanded=expanded && enabled,onDismissRequest={expanded=false},
+                modifier=Modifier.paneFrost(haze,menuShape,opacity=.60f),shape=menuShape,
+                containerColor=Color.Transparent,tonalElevation=0.dp) {
                 for(action in actions) {
                     TerminalMenuItem(action.label,action.icon,destructive=action.icon==ChromeIcon.CLOSE,
                         onClick={expanded=false;action.run()})
@@ -560,7 +568,7 @@ internal fun PaneCornerActions(
             }
         }
     } else {
-        PaneActionPill(modifier) {
+        PaneActionPill(modifier,haze) {
             for(action in actions) {
                 ChromeButton(action.icon,action.label,enabled=enabled,onClick=action.run)
             }
@@ -570,12 +578,12 @@ internal fun PaneCornerActions(
 
 private data class PaneCornerAction(val icon: ChromeIcon,val label: String,val run: ()->Unit)
 
-@Composable private fun FloatingLayerGrip(icon: ChromeIcon,label: String,modifier: Modifier,
+@Composable private fun FloatingLayerGrip(icon: ChromeIcon,label: String,modifier: Modifier,haze: HazeState,
     onAdjust: (Offset)->Unit,onFinish: ()->Unit,onCancel: ()->Unit) {
     val adjust by rememberUpdatedState(onAdjust)
     val finish by rememberUpdatedState(onFinish)
     val cancel by rememberUpdatedState(onCancel)
-    PaneActionPill(modifier) {
+    PaneActionPill(modifier,haze) {
         Box(Modifier.size(36.dp)
             .semantics {contentDescription=label}
             .pointerInput(Unit) {
@@ -588,13 +596,9 @@ private data class PaneCornerAction(val icon: ChromeIcon,val label: String,val r
 }
 
 /** Pane controls float over the terminal without changing its grid. */
-@Composable private fun PaneActionPill(modifier: Modifier,active: Boolean=false,content: @Composable RowScope.()->Unit) {
-    val scheme=MaterialTheme.colorScheme
-    val pill=androidx.compose.foundation.shape.RoundedCornerShape(50)
-    val surface=if(active) scheme.primaryContainer else scheme.surface
-    Row(modifier.clip(pill).background(surface.copy(alpha=.92f))
-        .border(1.dp,scheme.outline.copy(alpha=.3f),pill).padding(horizontal=4.dp,vertical=2.dp),
-        verticalAlignment=Alignment.CenterVertically,content=content)
+@Composable private fun PaneActionPill(modifier: Modifier,haze: HazeState,active: Boolean=false,content: @Composable RowScope.()->Unit) {
+    Row(modifier.paneFrost(haze,CircleShape,active=active,opacity=if(active) .62f else .55f,blur=16.dp)
+        .padding(horizontal=4.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically,content=content)
 }
 
 /**

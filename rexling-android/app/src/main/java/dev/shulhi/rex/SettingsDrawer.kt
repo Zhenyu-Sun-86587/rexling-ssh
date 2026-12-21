@@ -153,12 +153,10 @@ private val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
 @Composable internal fun SettingsDrawer(title: String,closeDescription: String,onClose: ()->Unit,
     hazeState: HazeState?=null,onBack: (() -> Unit)?=null,fixed: Boolean=false,backDescription: String="Back to appearance",
     subtitle: String?=null,surfaceColor: Color=Color.Transparent,showClose: Boolean=true,dismissEnabled: Boolean=true,headerActions: @Composable RowScope.()->Unit={},content: @Composable ColumnScope.()->Unit) {
-    val localHaze=remember {HazeState()}
     val shape=BottomSheetDefaults.ExpandedShape
     // Built outside the sheet on purpose: drawerFrost redraws when its host window draws, and inside the
     // sheet that host is the sheet's own window, which then redraws itself every frame while open.
-    val frost=if(!fixed) Modifier.drawerFrost(hazeState,shape)
-        else Modifier.paneFrost(hazeState ?: localHaze,shape,edge=false,opacity=DrawerFrostOpacity,blur=24.dp)
+    val frost=Modifier.drawerFrost(hazeState,shape,tagged=!fixed)
     val surface=if(surfaceColor==Color.Transparent) frost else Modifier.background(surfaceColor,shape).then(frost)
     DrawerSheet(onClose,animated=!fixed,dismissEnabled=dismissEnabled,onNavigateUp=onBack) {dismiss->
         Column(surface.fillMaxWidth()

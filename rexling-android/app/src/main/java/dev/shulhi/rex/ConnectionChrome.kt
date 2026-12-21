@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.*
@@ -22,6 +23,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -95,15 +98,28 @@ internal fun connectionFeedback(
     val detail=feedback.detail ?: "Input paused".takeIf {kind==ConnectionNoticeKind.RECONNECTING}
     val scheme=MaterialTheme.colorScheme
     val failed=kind.failed
-    val container=if(failed) scheme.errorContainer else scheme.primaryContainer
-    val ink=if(failed) scheme.onErrorContainer else scheme.onPrimaryContainer
     val separateRetry=host==null && failed
     val floatingPill=host==null && !permissionRequired
+    val darkPill=floatingPill && LocalTerminalPalette.current.dark
+    val container=when {
+        darkPill->scheme.surface
+        failed->scheme.errorContainer
+        host!=null->scheme.surface
+        else->scheme.primaryContainer
+    }
+    val ink=when {
+        darkPill->scheme.onSurface
+        failed->scheme.onErrorContainer
+        host!=null->scheme.onSurface
+        else->scheme.onPrimaryContainer
+    }
+    val pillOpacity=if(darkPill) .81f else TopPillFrostOpacity
+    val accentInk=if(darkPill) lerp(scheme.primary,ink,.35f) else ink
+    val detailInk=ink.copy(alpha=if(darkPill) .94f else .8f)
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         val bubble=if(separateRetry) Modifier.weight(1f,fill=false) else Modifier
-        TransferNoticeSurface(bubble.semantics {liveRegion=LiveRegionMode.Polite},hazeState,
-            container=container,ink=ink,title=null,shape=if(floatingPill) CircleShape else NoticeCardShape,
-            opacity=TopPillFrostOpacity.takeIf {floatingPill},edge=floatingPill) {
+        val announce=bubble.semantics {liveRegion=LiveRegionMode.Polite}
+        val notice: @Composable ()->Unit={
             val width=if(host==null) Modifier.width(IntrinsicSize.Max) else Modifier.width(260.dp)
             Column(
                 width.padding(horizontal=16.dp,vertical=12.dp),
@@ -114,17 +130,17 @@ internal fun connectionFeedback(
                     val inputPaused=kind==ConnectionNoticeKind.RECONNECTING && feedback.detail==null
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
                         verticalAlignment=if(inputPaused) Alignment.CenterVertically else Alignment.Top) {
-                        if(kind.working) ConnectionLoadingCursor(ink)
+                        if(kind.working) ConnectionLoadingCursor(accentInk)
                         if(inputPaused) {
                             Text(buildAnnotatedString {
                                 withStyle(SpanStyle(fontWeight=FontWeight.Bold)) {append(kind.title)}
-                                withStyle(SpanStyle(fontWeight=FontWeight.Normal,color=ink.copy(alpha=.8f))) {
+                                withStyle(SpanStyle(fontWeight=FontWeight.Normal,color=detailInk)) {
                                     append(" · Input paused")
                                 }
                             },Modifier.weight(1f,fill=false),style=UploadPillText,maxLines=1,overflow=TextOverflow.Ellipsis)
                         } else Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                             Text(kind.title,style=UploadPillText)
-                            if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f))
+                            if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=detailInk)
                         }
                     }
                 } else {
@@ -132,7 +148,7 @@ internal fun connectionFeedback(
                         if(kind.working) ConnectionLoadingCursor(ink)
                         Text(kind.title,style=UploadPillText,textAlign=TextAlign.Center)
                     }
-                    if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f),
+                    if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=detailInk,
                         textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
                     val hostInk=ink.copy(alpha=.68f)
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
@@ -151,8 +167,12 @@ internal fun connectionFeedback(
                 }
             }
         }
+        if(host==null) TransferNoticeSurface(announce,hazeState,
+            container=container,ink=ink,title=null,shape=if(floatingPill) CircleShape else NoticeCardShape,
+            opacity=pillOpacity.takeIf {floatingPill},edge=floatingPill,content=notice)
+        else Surface(announce.widthIn(max=280.dp),shape=NoticeCardShape,color=container,contentColor=ink,content=notice)
         if(separateRetry) {
-            FrostedNoticeButton("Retry",hazeState,container,ink,TopPillFrostOpacity,onRetry)
+            FrostedNoticeButton("Retry",hazeState,container,accentInk,pillOpacity,onRetry)
         }
     }
 }
@@ -223,6 +243,11 @@ internal fun connectionFeedback(
     }
 }
 
+internal fun BoxScope.otherOwnerNoticePosition(headerOverlap: ()->Int,cornerClearance: Dp): Modifier =
+    Modifier.align(Alignment.TopEnd)
+        .offset {IntOffset(0,headerOverlap())}
+        .padding(top=cornerClearance+6.dp,end=10.dp)
+
 @Composable internal fun OtherOwnerNotice(block: String,otherOwner: Boolean,ready: Boolean,dimensions: Pair<Int,Int>?,onTake: ()->Unit,modifier: Modifier=Modifier,hazeState: dev.chrisbanes.haze.HazeState?=null,onVisibleChange: (Boolean)->Unit={}) {
     var visible by remember(block) {mutableStateOf(false)}
     LaunchedEffect(block,otherOwner,ready) {visible=false;if(otherOwner && ready) {delay(350);visible=true}}
@@ -231,10 +256,13 @@ internal fun connectionFeedback(
     val localHaze=remember {dev.chrisbanes.haze.HazeState()}
     LaunchedEffect(showing) {notify(showing)}
     DisposableEffect(Unit) {onDispose {notify(false)}}
-    if(showing) Row(modifier.paneFrost(hazeState ?: localHaze,CircleShape,edge=false).padding(start=11.dp,end=8.dp),
+    val colors=MaterialTheme.colorScheme
+    val tint=lerp(colors.surface,colors.onSurface,.12f)
+    if(showing) Row(modifier.paneFrost(hazeState ?: localHaze,CircleShape,edge=false,tint=tint,opacity=.55f)
+        .padding(start=11.dp,end=8.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-        Text("Sized by another client"+(dimensions?.let {" · ${it.first}×${it.second}"} ?: ""),fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Take over",Modifier.clickable(onClick=onTake).padding(vertical=9.dp),fontSize=10.sp,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.primary)
+        Text("Sized by another client"+(dimensions?.let {" · ${it.first}×${it.second}"} ?: ""),fontSize=10.sp,color=colors.onSurface)
+        Text("Take over",Modifier.clickable(onClick=onTake).padding(vertical=9.dp),fontSize=10.sp,fontWeight=FontWeight.SemiBold,color=colors.primary)
     }
 }
 @Composable internal fun OwnershipMenuItem(controlled: Boolean,enabled: Boolean,onClick: ()->Unit) {

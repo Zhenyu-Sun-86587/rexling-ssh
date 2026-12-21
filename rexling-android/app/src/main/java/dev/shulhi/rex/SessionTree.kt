@@ -153,9 +153,7 @@ internal fun LazyListScope.sessionTree(
     val ink=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=if(enabled) 1f else .38f)
     Box(Modifier.size(32.dp).clip(CircleShape).clickable(enabled=enabled,role=Role.Button,onClick=onAdd)
         .semantics {contentDescription="New tab in ${target.session.label}"},contentAlignment=Alignment.Center) {
-        Box(Modifier.size(18.dp).border(1.dp,ink,CircleShape),contentAlignment=Alignment.Center) {
-            ChromeSymbol(ChromeIcon.ADD,Modifier.size(12.dp),ink)
-        }
+        ChromeSymbol(ChromeIcon.ADD,Modifier.size(16.dp),ink)
     }
 }
 
@@ -175,10 +173,11 @@ internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
     },modifier,style=sidebarTabTitleStyle,color=color,maxLines=1,overflow=TextOverflow.Ellipsis)
 }
 
-@Composable internal fun SidebarTabIcon(id: String,programs: List<ProgramIdentity>,focus: Int,unread: Int,background: Color) {
+@Composable internal fun SidebarTabIcon(id: String,programs: List<ProgramIdentity>,focus: Int,unread: Int,background: Color,
+    frontOutline: Color?=null) {
     val primary=MaterialTheme.colorScheme.primary
     Box(Modifier.semantics {testTag="Tab program icon $id"},contentAlignment=Alignment.Center) {
-        ProgramStack(programs.map {if(it.pending) ProgramIdentity.Terminal else it},focus,fixedSlot=true)
+        ProgramStack(programs.map {if(it.pending) ProgramIdentity.Terminal else it},focus,fixedSlot=true,frontOutline=frontOutline)
         if(unread>0) {
             val inset=(36.dp-programStackPaintedWidth(programs.size))/2
             Box(Modifier.align(Alignment.TopEnd).offset(x=4.dp-inset,y=(-2).dp).size(10.dp)

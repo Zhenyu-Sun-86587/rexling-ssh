@@ -1,9 +1,25 @@
 package dev.shulhi.rex
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -20,12 +36,86 @@ class ConnectionChromeTest {
         ui.onNodeWithText("Take over").performClick();ui.runOnIdle {assertTrue(capture);assertEquals(1,takes);other.value=false}
         ui.mainClock.advanceTimeByFrame();ui.onNodeWithText("Take over").assertDoesNotExist();ui.runOnIdle {assertFalse(capture)}
     }
+    @Test fun takeoverNoticeStaysBelowAnOverlappingHeaderAndAtTheRightEdge() {
+        val overlap=with(ui.density) {24.dp.roundToPx()}
+        val headerGap=with(ui.density) {6.dp.toPx()}
+        val cornerClearance=mutableStateOf(0.dp)
+        val endGap=with(ui.density) {10.dp.toPx()}
+        ui.setContent {MaterialTheme {
+            Column {
+                Box(Modifier.size(310.dp,56.dp).testTag("Header"))
+                Box(Modifier.size(310.dp,160.dp).underWorkspaceHeader {overlap}) {
+                    OtherOwnerNotice("b",true,true,67 to 25,{},
+                        modifier=otherOwnerNoticePosition({overlap},cornerClearance.value).testTag("Takeover pill"))
+                }
+            }
+        }}
+        ui.mainClock.advanceTimeBy(450)
+        val header=ui.onNodeWithTag("Header").fetchSemanticsNode().boundsInRoot
+        val pill=ui.onNodeWithTag("Takeover pill").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(header.bottom+headerGap,pill.top,1f)
+        assertEquals(header.right-endGap,pill.right,1f)
+        ui.runOnIdle {cornerClearance.value=44.dp}
+        val belowControls=ui.onNodeWithTag("Takeover pill").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(pill.top+with(ui.density) {44.dp.toPx()},belowControls.top,1f)
+        assertEquals(pill.right,belowControls.right,1f)
+    }
     @Test fun cancelledOwnershipNoticeDoesNotResurrectAfterItsDelay() {
         val other=mutableStateOf(true)
         ui.setContent {MaterialTheme {OtherOwnerNotice("b",other.value,true,67 to 25,{})}}
         ui.mainClock.autoAdvance=false;ui.mainClock.advanceTimeBy(100);ui.runOnIdle {other.value=false}
         ui.mainClock.advanceTimeBy(1000);ui.onNodeWithText("Take over").assertDoesNotExist()
     }
+    @Test fun darkReconnectPillUsesTheThemeForeground() {
+        var foreground=Color.Unspecified
+        ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
+            foreground=MaterialTheme.colorScheme.onSurface
+            ConnectionNotice(ConnectionFeedback(ConnectionNoticeKind.RECONNECTING),{})
+        }}
+        val layouts=mutableListOf<TextLayoutResult>()
+        ui.onNodeWithText("Reconnecting… · Input paused").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
+        val layout=layouts.single().layoutInput
+        assertEquals(foreground,layout.style.color)
+        assertEquals(foreground.copy(alpha=.94f),layout.text.spanStyles.last().item.color)
+    }
+
+    @Test fun darkConnectionFailureUsesBrightTextAndAnAccentRetry() {
+        var foreground=Color.Unspecified
+        var retryInk=Color.Unspecified
+        var retries=0
+        ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
+            val colors=MaterialTheme.colorScheme
+            foreground=colors.onSurface
+            retryInk=lerp(colors.primary,foreground,.35f)
+            ConnectionNotice(ConnectionFeedback(ConnectionNoticeKind.FAILED),{retries++})
+        }}
+        for((label,expected) in listOf("Connection failed" to foreground,"Retry" to retryInk)) {
+            val layouts=mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(label).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
+            assertEquals(expected,layouts.single().layoutInput.style.color)
+        }
+        ui.onNodeWithText("Retry").performClick()
+        ui.runOnIdle {assertEquals(1,retries)}
+    }
+
+    @Test fun centeredReconnectCardKeepsItsSolidFillOverColoredTerminalContent() {
+        var container=Color.Unspecified
+        ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
+            container=MaterialTheme.colorScheme.surface
+            val haze=remember {HazeState()}
+            Box(Modifier.size(320.dp,180.dp)) {
+                Box(Modifier.fillMaxSize().hazeSource(haze).background(Color.Green))
+                ConnectionNotice(ConnectionFeedback(ConnectionNoticeKind.RECONNECTING),{},
+                    modifier=Modifier.align(Alignment.Center).testTag("Centered connection card"),
+                    hazeState=haze,host=ServerProfile("mac","Mac","https://mac.example"))
+            }
+        }}
+        val card=ui.onNodeWithTag("Centered connection card").assertIsDisplayed().captureToImage().toPixelMap()
+        assertEquals(container,card[card.width/4,6])
+    }
+
     @Test fun reconnectNoticeMakesPausedInputAndRetryExplicit() {
         val feedback=mutableStateOf(ConnectionFeedback(ConnectionNoticeKind.OFFLINE,"Your phone is offline."));var retries=0
         ui.setContent {MaterialTheme {ConnectionNotice(feedback.value,{retries++})}}

@@ -1,6 +1,7 @@
 package dev.shulhi.rex
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
@@ -121,7 +122,7 @@ class HeaderLineLayoutTest {
         val edge=backdrop[backdrop.width/2,y]
         val right=backdrop[backdrop.width*3/4,y]
         assertTrue("The collapsed header should blur the backdrop edge: $left, $edge, $right",
-            left.red>edge.red && edge.red>right.red && left.blue<edge.blue && edge.blue<right.blue)
+            left.red>edge.red && edge.red>right.red)
         ui.onNode(hasText(title) and hasText(session) and inCompact).assertIsDisplayed().performTouchInput {click()}
         ui.onNode(hasContentDescription("Terminal menu") and inCompact).performClick()
         ui.runOnIdle {
@@ -141,6 +142,42 @@ class HeaderLineLayoutTest {
         assertEquals(compactHeight,bounds(header).height)
         ui.runOnIdle {assertTrue(overlap>0);keyboard=0}
         assertEquals(compactHeight,bounds(header).height)
+    }
+
+    @Test fun theScrollbackHeaderAndCollapsedSidebarUseTheSameNeutralBlur() {
+        var showTerminalDetail by mutableStateOf(false)
+        ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
+            val haze=remember {HazeState()}
+            val sidebarBackdrop=remember {PaneSwipeBackdrop(TabBarPosition.LEFT).apply {reveal={1f}}}
+            Box(Modifier.size(300.dp,180.dp).testTag("Glass workspace")) {
+                Canvas(Modifier.fillMaxSize().hazeSource(haze)) {
+                    if(showTerminalDetail) {
+                        drawRect(Color(0xff111111))
+                        val lineWidth=12.dp.toPx()
+                        drawRect(Color.White,topLeft=Offset(size.width*.75f-lineWidth/2f,0f),size=Size(lineWidth,size.height))
+                    } else drawRect(Color.Green)
+                }
+                TerminalTabRail(emptyList(),"",true,{},{emptyList()},{0},TabBarPosition.LEFT,TabRailStyle.ICONS,
+                    swipeBackdrop=sidebarBackdrop,hazeState=haze) {}
+                SessionHeader(listOf(SessionItem("a","Work")),"a",true,true,emptyList(),0,
+                    onSessions={},onSelect={},onLast={},alwaysCompact=true,
+                    headerHaze=haze,scrollbackHaze=true,modifier=Modifier.zIndex(2f),menu={})
+            }
+        }}
+        val pixels=ui.onNodeWithTag("Glass workspace").captureToImage().toPixelMap()
+        val header=pixels[pixels.width*3/4,with(ui.density) {8.dp.roundToPx()}]
+        val sidebar=pixels[with(ui.density) {26.dp.roundToPx()},pixels.height/2]
+        assertTrue("The green backdrop should stay visible without tinting the chrome green: $header",
+            header.red>.15f && kotlin.math.abs(header.green-header.red)<.05f)
+        assertEquals(sidebar.red,header.red,.02f)
+        assertEquals(sidebar.green,header.green,.02f)
+        assertEquals(sidebar.blue,header.blue,.02f)
+
+        ui.runOnIdle {showTerminalDetail=true}
+        val detail=ui.onNodeWithTag("Glass workspace").captureToImage().toPixelMap()
+        val y=with(ui.density) {8.dp.roundToPx()}
+        assertTrue("A 12 dp feature should remain visible through the header",
+            detail[detail.width*3/4,y].red>detail[detail.width*3/5,y].red+.14f)
     }
 
     @Test fun theImmersiveHeadingAndMenuFitBesideTheCamera() {

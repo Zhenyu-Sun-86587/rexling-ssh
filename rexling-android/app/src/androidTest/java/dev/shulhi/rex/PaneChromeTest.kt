@@ -5,7 +5,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,7 +20,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clipToBounds
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,13 +45,13 @@ class PaneChromeTest {
     private val selected=mutableListOf<String>()
     private var opened=0
     private var scrolledToLatest=0
-    private fun carousel(initial: String="a",count: Int=3,history: Boolean=false,titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),colored: Boolean=false) {
+    private fun carousel(initial: String="a",count: Int=3,history: Boolean=false,titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),colored: Boolean=false,dark: Boolean=false) {
         val blocks=listOf(BlockItem("a","shell"),BlockItem("b","shell"),BlockItem("c","shell")).take(count)
         val cells=if(colored) (0 until 60).flatMap {y->(0 until 80).map {x->TerminalCell(x,y,"",-1,if(x%2==0) 0xffff0000.toInt() else 0xff0000ff.toInt(),0,1)}} else emptyList()
         val screen=TerminalScreen(if(colored) 80 else 20,if(colored) 60 else 10,null,null,-1,0,cells,if(history) TerminalScroll(80,10,10) else TerminalScroll())
         ui.setContent {
             var selected by remember {mutableStateOf(initial)}
-            MaterialTheme {
+            MaterialTheme(colorScheme=if(dark) darkColorScheme() else MaterialTheme.colorScheme) {
                 TerminalCarousel(blocks,selected,selected,screen,{screen},
                     mapOf("a" to ProgramIdentity(ProgramKind.TERMINAL,"fish"),
                         "b" to ProgramIdentity(ProgramKind.CODEX,"Codex"),"c" to ProgramIdentity(ProgramKind.NEOVIM,"Neovim")),
@@ -58,30 +63,105 @@ class PaneChromeTest {
     @Test fun swipingDrawsBehindLeftSidebar() = swipeBehindSidebar(TabBarPosition.LEFT)
     @Test fun swipingDrawsBehindRightSidebar() = swipeBehindSidebar(TabBarPosition.RIGHT)
 
-    private fun swipeBehindSidebar(side: TabBarPosition) {
+    @Test fun darkSidebarLetsTheTerminalThroughWithoutLosingItsDarkTint() = swipeBehindSidebar(TabBarPosition.LEFT,dark=true)
+
+    @Test fun expandedInlineSidebarKeepsGlassAtRest() = inlineSidebarKeepsGlassAtRest(TabRailStyle.TITLES)
+
+    @Test fun collapsedInlineSidebarKeepsGlassAtRest() = inlineSidebarKeepsGlassAtRest(TabRailStyle.ICONS)
+
+    @Test fun darkSidebarUsesTheSameGlassWhenExpanded() {
+        val style=mutableStateOf(TabRailStyle.ICONS)
+        ui.setContent {
+            MaterialTheme(colorScheme=darkColorScheme(background=Color.Magenta)) {
+                val haze=remember {HazeState()}
+                Box(Modifier.size(220.dp,300.dp).testTag("Dark sidebar")) {
+                    TerminalTabRail(emptyList(),"",true,{},{emptyList()},{0},TabBarPosition.LEFT,style.value,
+                        windowWidthDp=900,hazeState=haze) {}
+                }
+            }
+        }
+        fun glass(): Color {
+            val pixels=ui.onNodeWithTag("Dark sidebar").captureToImage().toPixelMap()
+            return pixels[pixels.width/8,pixels.height/4]
+        }
+        val collapsed=glass()
+        ui.runOnIdle {style.value=TabRailStyle.TITLES}
+        assertEquals(collapsed,glass())
+    }
+
+    @Test fun collapsedActiveTabKeepsTheRailGlassVisible() {
+        val backdrop=mutableStateOf(Color.Black)
+        ui.setContent {
+            MaterialTheme(colorScheme=lightColorScheme(surface=Color.White,background=backdrop.value)) {
+                val haze=remember {HazeState()}
+                Box(Modifier.size(220.dp,300.dp)) {
+                    TerminalTabRail(listOf(WindowItem("tab","fish",listOf(BlockItem("pane","fish")))),
+                        "tab",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.ICONS,hazeState=haze) {}
+                }
+            }
+        }
+        val tab=ui.onNodeWithContentDescription("Tab fish,",substring=true)
+        fun fill(): Color {
+            val pixels=tab.captureToImage().toPixelMap()
+            return pixels[(pixels.width*.82f).toInt(),pixels.height/6]
+        }
+        val darkBackdrop=fill()
+        ui.runOnIdle {backdrop.value=Color.White}
+        val lightBackdrop=fill()
+        assertTrue("The selected tab should show the rail’s changing backdrop: $darkBackdrop to $lightBackdrop",
+            lightBackdrop.red>darkBackdrop.red+.20f)
+    }
+
+    private fun inlineSidebarKeepsGlassAtRest(style: TabRailStyle) {
+        val backdrop=if(style==TabRailStyle.ICONS) Color.Black else Color.Magenta
+        ui.setContent {
+            MaterialTheme(colorScheme=lightColorScheme(surface=Color.White,background=backdrop)) {
+                val haze=remember {HazeState()}
+                Box(Modifier.size(220.dp,300.dp).testTag("Resting sidebar")) {
+                    TerminalTabRail(emptyList(),"",true,{},{emptyList()},{0},TabBarPosition.LEFT,style,
+                        windowWidthDp=900,hazeState=haze) {}
+                }
+            }
+        }
+        val pixels=ui.onNodeWithTag("Resting sidebar").captureToImage().toPixelMap()
+        val glass=pixels[pixels.width/8,pixels.height/4]
+        if(style==TabRailStyle.ICONS) {
+            assertTrue("The collapsed glass should show the dark backdrop through the white tint: $glass",
+                glass.red in 0.25f..0.85f && kotlin.math.abs(glass.red-glass.blue)<.02f)
+        } else {
+            assertTrue("The expanded glass should show the backdrop color through the white tint: $glass",
+                glass.red>glass.green+.10f && glass.blue>glass.green+.10f)
+        }
+    }
+
+    private fun swipeBehindSidebar(side: TabBarPosition,dark: Boolean=false) {
         val blocks=listOf(BlockItem("a","shell"),BlockItem("b","shell"))
         val screen=TerminalScreen(20,10,null,null,-1,0,emptyList())
         ui.setContent {
-            MaterialTheme {
-                val backdrop=remember {PaneSwipeBackdrop(side)}
-                val haze=remember {HazeState()}
-                val rail: @Composable ()->Unit={
-                    TerminalTabRail(emptyList(),"",true,{},{emptyList()},{0},side,TabRailStyle.ICONS,
-                        swipeBackdrop=backdrop,hazeState=haze) {}
-                }
-                Row(Modifier.size(300.dp,400.dp).clipToBounds().testTag("swipe workspace")) {
-                    if(side==TabBarPosition.LEFT) rail()
-                    TerminalCarousel(blocks,"a","a",screen,{screen},emptyMap(),false,10f,
-                        {},{},{_,_,_,_,_->},{},{},{_,_->},{},{},{terminal=it},
-                        Modifier.weight(1f),squareCorners=true,hazeState=haze,swipeBackdrop=backdrop)
-                    if(side==TabBarPosition.RIGHT) rail()
+            val palette=if(dark) TerminalPalette.Dark.copy(background=Color(0xffff9d32).toArgb()) else TerminalPalette.Dark
+            CompositionLocalProvider(LocalTerminalPalette provides palette) {
+                MaterialTheme(colorScheme=if(dark) darkColorScheme(background=Color(0xff173c90)) else MaterialTheme.colorScheme) {
+                    val backdrop=remember {PaneSwipeBackdrop(side)}
+                    val haze=remember {HazeState()}
+                    val rail: @Composable ()->Unit={
+                        TerminalTabRail(emptyList(),"",true,{},{emptyList()},{0},side,TabRailStyle.ICONS,
+                            swipeBackdrop=backdrop,hazeState=haze) {}
+                    }
+                    Row(Modifier.size(300.dp,400.dp).clipToBounds().testTag("swipe workspace")) {
+                        if(side==TabBarPosition.LEFT) rail()
+                        TerminalCarousel(blocks,"a","a",screen,{screen},emptyMap(),false,10f,
+                            {},{},{_,_,_,_,_->},{},{},{_,_->},{},{},{terminal=it},
+                            Modifier.weight(1f),squareCorners=true,hazeState=haze,swipeBackdrop=backdrop)
+                        if(side==TabBarPosition.RIGHT) rail()
+                    }
                 }
             }
         }
         val workspace=ui.onNodeWithTag("swipe workspace")
-        fun railPixel(): androidx.compose.ui.graphics.Color {
+        fun railPixel(outerEdge: Boolean=false): Color {
             val pixels=workspace.captureToImage().toPixelMap()
-            val x=if(side==TabBarPosition.LEFT) pixels.width/12 else pixels.width-pixels.width/12
+            val inset=if(outerEdge) 0 else pixels.width/12
+            val x=if(side==TabBarPosition.LEFT) inset else pixels.width-1-inset
             return pixels[x,pixels.height/4]
         }
         val resting=railPixel()
@@ -89,7 +169,14 @@ class PaneChromeTest {
         val dx=width*.45f*if(side==TabBarPosition.LEFT) -1 else 1
         ui.runOnIdle {terminal.onPaneDrag?.invoke(dx,true)}
         val moving=railPixel()
-        assertTrue("The rail should show the dark terminal behind its surface",resting.red-moving.red>.1f)
+        if(dark) {
+            assertTrue("The glass should pick up light from the moving terminal: $resting to $moving",
+                moving.red>resting.red+.02f)
+            assertTrue("The tint should remain dark and neutral: $moving",maxOf(moving.red,moving.green,moving.blue)<.35f &&
+                kotlin.math.abs(moving.red-moving.green)<.05f)
+            val outerEdge=railPixel(outerEdge=true)
+            assertTrue("The screen edge should remain dark during the swipe: $outerEdge",outerEdge.red<resting.red+.04f)
+        } else assertTrue("The rail should show the dark terminal behind its surface",resting.red-moving.red>.1f)
         ui.runOnIdle {
             assertEquals(width,terminal.width)
             terminal.onPaneDrag?.invoke(0f,false)
@@ -218,6 +305,19 @@ class PaneChromeTest {
         }
     }
 
+    @Test fun darkPaneSwitchCaptionUsesTheBrightForegroundForBothLines() {
+        carousel(initial="b",titles=mapOf("b" to "Glass title"),directories=mapOf("b" to "/tmp/glass"),dark=true)
+        ui.runOnIdle {terminal.onPaneDrag?.invoke(0f,true)}
+        ui.mainClock.advanceTimeBy(120)
+        for(label in listOf("Glass title","/tmp/glass")) {
+            val layouts=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            ui.onNodeWithText(label).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {get->
+                assertTrue(get(layouts))
+            }
+            assertEquals(darkColorScheme().onSurface,layouts.single().layoutInput.style.color)
+        }
+    }
+
     @Test fun captionUsesZeroLetterSpacingAndBlursTheAndroidTerminalBehindIt() {
         carousel(initial="b",titles=mapOf("b" to "Glass title"),directories=mapOf("b" to "/tmp/glass"),colored=true)
         ui.runOnIdle {terminal.onPaneDrag?.invoke(0f,true)};ui.mainClock.advanceTimeBy(120)
@@ -238,12 +338,38 @@ class PaneChromeTest {
         File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"pane-frosted-caption.png").outputStream().use {image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG,100,it)}
     }
 
+    @Test fun theProgramIndicatorHighlightsOnlyTheActiveGlassSegment() {
+        var selected by mutableIntStateOf(0)
+        ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
+            val haze=remember {HazeState()}
+            Box(Modifier.size(240.dp,100.dp)) {
+                Box(Modifier.fillMaxSize().hazeSource(haze).background(Color(0xff141414)))
+                ProgramPanePositionIndicator(selected,listOf(BlockItem("a","shell"),BlockItem("b","shell")),
+                    emptyMap(),haze,Modifier.testTag("Program indicator"),offset={0f})
+            }
+        }}
+        fun segments(): Pair<Color,Color> {
+            val pixels=ui.onNodeWithTag("Program indicator").captureToImage().toPixelMap()
+            val inset=with(ui.density) {7.dp.roundToPx()}
+            val pitch=with(ui.density) {26.dp.roundToPx()}
+            val y=pixels.height/2
+            return pixels[inset,y] to pixels[inset+pitch,y]
+        }
+        val (activeLeft,idleRight)=segments()
+        assertTrue("Only the left segment should be lit: $activeLeft and $idleRight",activeLeft.red>idleRight.red+.07f)
+        ui.runOnIdle {selected=1}
+        val (idleLeft,activeRight)=segments()
+        assertTrue("Only the right segment should be lit: $idleLeft and $activeRight",activeRight.red>idleLeft.red+.07f)
+    }
+
     @Test fun singlePaneCornerPillShowsSplitFloatDockAndCloseInOneRow() {
         var floating by mutableStateOf(false)
         val actions=mutableListOf<String>()
         ui.setContent {MaterialTheme {
-            Box(Modifier.size(320.dp,380.dp)) {
-                PaneCornerActions(Modifier.align(Alignment.TopEnd),enabled=true,
+            val haze=remember {HazeState()}
+            Box(Modifier.size(320.dp,380.dp).testTag("Pane toolbar host")) {
+                Box(Modifier.fillMaxSize().hazeSource(haze).background(Color.Magenta))
+                PaneCornerActions(Modifier.align(Alignment.TopEnd),enabled=true,hazeState=haze,
                     onSplit={actions+=it.label},onFloat=if(!floating) ({actions+="float";floating=true}) else null,
                     onDock=if(floating) ({actions+="dock";floating=false}) else null,onClose={actions+="close"})
             }
@@ -254,6 +380,13 @@ class PaneChromeTest {
         val buttons=listOf(PaneSplit.RIGHT.label,PaneSplit.BELOW.label,"Float pane","Close pane")
             .map {ui.onNodeWithContentDescription(it).assertIsDisplayed()}
         val bounds=buttons.map {it.fetchSemanticsNode().boundsInRoot}
+        val host=ui.onNodeWithTag("Pane toolbar host")
+        val origin=host.fetchSemanticsNode().boundsInRoot.topLeft
+        val first=bounds.first()
+        val point=Offset(first.left+first.width*.18f,first.center.y)-origin
+        val tint=host.captureToImage().toPixelMap()[point.x.toInt(),point.y.toInt()]
+        assertTrue("The toolbar must sample the magenta terminal behind it: $tint",
+            minOf(tint.red,tint.blue)>tint.green+.10f)
         for((left,right) in bounds.zipWithNext()) {
             assertEquals(left.center.y,right.center.y,.5f)
             assertTrue(left.right<=right.left)
@@ -345,7 +478,11 @@ class PaneChromeTest {
             val markerX=with(railDensity) {6.5.dp.toPx()}.toInt()
             val rowCenter=pixels.height/2
             assertNotEquals("The selected tab should have an inset marker",pixels[1,rowCenter],pixels[markerX,rowCenter])
-            assertEquals("The outside edge should be clear of the marker",pixels[1,pixels.height-3],pixels[1,rowCenter])
+            val edgeBase=pixels[1,pixels.height-3]
+            fun distanceFromEdge(color: Color)=maxOf(kotlin.math.abs(color.red-edgeBase.red),
+                kotlin.math.abs(color.green-edgeBase.green),kotlin.math.abs(color.blue-edgeBase.blue))
+            assertTrue("The glass rim should be subtler than the tab marker",
+                distanceFromEdge(pixels[1,rowCenter])<distanceFromEdge(pixels[markerX,rowCenter])/2f)
             for(title in listOf("Other work","Reported progress")) {
                 val inactive=ui.onNodeWithContentDescription("Tab $title,",substring=true).captureToImage().toPixelMap()
                 assertEquals("Only the active tab should have a marker",inactive[1,rowCenter],inactive[markerX,rowCenter])

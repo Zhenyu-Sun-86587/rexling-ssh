@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -310,7 +309,7 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HO
     Box(modifier.size(48.dp).then(targetModifier).clickable(role=Role.Button,onClick=onClick)
         .semantics {contentDescription="Scroll to latest"},contentAlignment=Alignment.Center) {
         Box(Modifier.size(36.dp).shadow(4.dp,CircleShape,clip=false)
-            .paneFrost(hazeState,CircleShape,tint=scheme.surfaceVariant,opacity=.58f,blur=16.dp),
+            .paneFrost(hazeState,CircleShape,tint=scheme.surfaceVariant,opacity=.48f,blur=16.dp),
             contentAlignment=Alignment.Center) {
             ChromeSymbol(ChromeIcon.CHEVRONS_DOWN,color=scheme.onSurface)
         }
@@ -513,7 +512,7 @@ internal enum class CompactHeaderMode(val label: String) {
     }}
     val compact: @Composable ()->Unit={
         val frost=headerHaze?.takeIf {statusBarInsets==null && !scrollbackHaze}
-            ?.let {Modifier.paneFrost(it,RectangleShape,edge=false,opacity=.66f,blur=16.dp)} ?: Modifier
+            ?.let {Modifier.chromeBlur(it,scheme.surface,opacity=.70f,radius=16.dp)} ?: Modifier
         SessionHeaderRow(frost.testTag("Compact session header"),topCutout,menu) {
             val session=sessions.getOrNull(selectedIndex)?.label.orEmpty()
             val serverIcon=serverIcons[selectedId] ?: ServerIcon.GLOBE
@@ -531,8 +530,8 @@ internal enum class CompactHeaderMode(val label: String) {
     val divider=scheme.outlineVariant.copy(alpha=.65f)
     val edgeFrost=headerHaze?.takeIf {statusBarInsets!=null || scrollbackHaze}
         ?.let {
-            Modifier.paneFrost(it,RectangleShape,edge=false,
-                opacity=if(scrollbackHaze) .55f else .76f,blur=if(scrollbackHaze) 10.dp else 16.dp)
+            if(scrollbackHaze) Modifier.collapsedChromeFrost(it,scheme.surface)
+            else Modifier.chromeBlur(it,scheme.surface,opacity=.70f,radius=16.dp)
         } ?: Modifier
     val topPadding=statusBarInsets?.let {Modifier.windowInsetsPadding(it)} ?: Modifier
     Box(modifier.fillMaxWidth().then(edgeFrost).drawWithContent {

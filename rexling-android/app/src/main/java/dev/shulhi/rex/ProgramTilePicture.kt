@@ -17,11 +17,24 @@ import org.json.JSONObject
 
 /** Cached vector drawing commands, replayed at the final pixel size and angle. */
 internal class ProgramTilePicture private constructor(private val picture: Picture) {
-    fun draw(canvas: Canvas,width: Float,height: Float,rotation: Float=0f) {
+    private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f
+    }
+
+    fun draw(canvas: Canvas,width: Float,height: Float,rotation: Float=0f,outline: Int?=null) {
         val save=canvas.save()
         canvas.rotate(rotation,width/2,height/2)
         canvas.scale(width/61f,height/48f)
         canvas.drawPicture(picture)
+        if (outline != null) {
+            // The catalog's tile-face clip starts 1.23 units inside the 61 × 48 viewbox.
+            val inset = outlinePaint.strokeWidth / 2f
+            val edge = 1.23f + inset
+            val radius = 13.77f - inset
+            outlinePaint.color = outline
+            canvas.drawRoundRect(edge, edge, 61f - edge, 48f - edge, radius, radius, outlinePaint)
+        }
         canvas.restoreToCount(save)
     }
     companion object {

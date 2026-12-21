@@ -11,22 +11,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -61,46 +70,63 @@ internal fun paneIndicatorMarks(index: Int,count: Int,offset: Float): List<PaneI
     modifier: Modifier=Modifier,offset: ()->Float,
 ) {
     val colors=MaterialTheme.colorScheme
-    val selectionColor=if(LocalTerminalPalette.current.dark) Color.White.copy(alpha=.32f) else Color.Black.copy(alpha=.14f)
+    val selectionHaze=remember {HazeState()}
+    val dark=LocalTerminalPalette.current.dark
+    val selectionTint=lerp(colors.surfaceVariant,colors.onSurface,if(dark) .34f else .16f)
+    val mask=remember {Paint().apply {blendMode=BlendMode.DstIn}}
     val slotWidth=26.dp
-    val slotHeight=18.dp
+    val slotHeight=20.dp
     val inset=3.dp
     BoxWithConstraints(modifier) {
         val visible=minOf(blocks.size,7,((maxWidth-inset*2)/slotWidth).toInt().coerceAtLeast(1))
         val first=paneIndicatorWindowStart(index,blocks.size,visible)
         val shown=first until first+visible
-        Row(Modifier.clearAndSetSemantics {}
-            .paneFrost(haze,CircleShape,tint=colors.surfaceVariant,opacity=.58f,blur=16.dp)
-            .padding(horizontal=inset,vertical=2.dp)
-            .drawBehind {
-                val swipe=offset().coerceIn(-1f,1f)
-                val next=Math.floorMod(index+if(swipe<0f) -1 else 1,blocks.size)
-                val progress=if(next in shown) abs(swipe) else 0f
-                fun slotBounds(page: Int): Rect {
-                    val slot=if(layoutDirection==LayoutDirection.Ltr) page-first else shown.last-page
-                    val width=size.width/visible
-                    return Rect(slot*width,0f,(slot+1)*width,size.height)
-                }
-                fun drawSelection(bounds: Rect,weight: Float) {
-                    drawRoundRect(selectionColor.copy(alpha=selectionColor.alpha*weight),bounds.topLeft,bounds.size,
-                        CornerRadius(bounds.height/2f))
-                }
-                val start=slotBounds(index)
-                when {
-                    progress==0f -> drawSelection(start,1f)
-                    progress==1f -> drawSelection(slotBounds(next),1f)
-                    abs(next-index)==1 -> drawPaneSelectionFlow(start,slotBounds(next),progress,selectionColor)
-                    else -> {
-                        // Wrap without sweeping the selection across all intermediate panes.
-                        drawSelection(start,1f-progress)
-                        drawSelection(slotBounds(next),progress)
+        Box(Modifier.clearAndSetSemantics {}) {
+            Box(Modifier.matchParentSize().hazeSource(selectionHaze)
+                .paneSelectionFrost(haze,CircleShape))
+            Box(Modifier.matchParentSize().padding(horizontal=inset,vertical=2.dp)
+                .graphicsLayer {compositingStrategy=CompositingStrategy.Offscreen}
+                .drawWithContent {
+                    drawContent()
+                    // Mask only the second Glass layer. The program icons stay above both layers.
+                    drawIntoCanvas {canvas->
+                        canvas.saveLayer(Rect(Offset.Zero,size),mask)
+                        try {
+                            val swipe=offset().coerceIn(-1f,1f)
+                            val next=Math.floorMod(index+if(swipe<0f) -1 else 1,blocks.size)
+                            val progress=if(next in shown) abs(swipe) else 0f
+                            fun slotBounds(page: Int): Rect {
+                                val slot=if(layoutDirection==LayoutDirection.Ltr) page-first else shown.last-page
+                                val width=size.width/visible
+                                return Rect(slot*width,0f,(slot+1)*width,size.height)
+                            }
+                            fun drawSelection(bounds: Rect,weight: Float) {
+                                drawRoundRect(Color.White.copy(alpha=weight),bounds.topLeft,bounds.size,
+                                    CornerRadius(bounds.height/2f))
+                            }
+                            val start=slotBounds(index)
+                            when {
+                                progress==0f -> drawSelection(start,1f)
+                                progress==1f -> drawSelection(slotBounds(next),1f)
+                                abs(next-index)==1 -> drawPaneSelectionFlow(start,slotBounds(next),progress,Color.White)
+                                else -> {
+                                    // Wrap without sweeping across the intermediate panes.
+                                    drawSelection(start,1f-progress)
+                                    drawSelection(slotBounds(next),progress)
+                                }
+                            }
+                        } finally {
+                            canvas.restore()
+                        }
                     }
-                }
-            }) {
-            for(page in shown) {
-                Box(Modifier.size(slotWidth,slotHeight),contentAlignment=Alignment.Center) {
-                    ProgramIcon(programs[blocks[page].id] ?: ProgramIdentity.Terminal,
-                        Modifier.size(14.dp),colors.onSurface)
+                }.paneFrost(selectionHaze,RectangleShape,edge=false,tint=selectionTint,opacity=.68f,blur=8.dp,
+                    performanceMode=HazePerformanceMode.Performance,darkOutline=false))
+            Row(Modifier.padding(horizontal=inset,vertical=2.dp)) {
+                for(page in shown) {
+                    Box(Modifier.size(slotWidth,slotHeight),contentAlignment=Alignment.Center) {
+                        ProgramIcon(programs[blocks[page].id] ?: ProgramIdentity.Terminal,
+                            Modifier.size(15.dp),colors.onSurface)
+                    }
                 }
             }
         }

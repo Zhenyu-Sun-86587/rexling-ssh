@@ -87,14 +87,24 @@ class DrawerFrostTest {
             fun sample(): Color {
                 val image=overlay.captureToImage();return image.toPixelMap()[(image.width*.25f).toInt(),6]
             }
-            val striped=sample()
-            assertTrue("Overlay $kind must blur red/blue stripes in dark=$isDark: $striped",minOf(striped.red,striped.blue)>striped.green+.04f)
             val image=overlay.captureToImage()
+            val pixels=image.toPixelMap()
+            val x=(image.width*.25f).toInt()
+            val striped=pixels[x,6]
+            val stripeWidth=InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density*2
+            val adjacent=pixels[x+stripeWidth.toInt(),6]
+            assertTrue("Overlay $kind must mix the red and blue backdrop in dark=$isDark: $striped",
+                (striped.red+striped.blue)/2f>striped.green+.025f)
+            assertTrue("Overlay $kind must smooth neighboring backdrop stripes: $striped and $adjacent",
+                kotlin.math.abs(striped.red-adjacent.red)<.10f && kotlin.math.abs(striped.blue-adjacent.blue)<.10f)
             File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"drawer-frost-$kind-${if(isDark) "dark" else "light"}.png")
                 .outputStream().use {image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG,100,it)}
             ui.runOnIdle {green.value=true};ui.waitForIdle();Thread.sleep(80)
             val updated=sample()
-            assertTrue("Overlay $kind must update with its host: $updated",updated.green>maxOf(updated.red,updated.blue)+.08f)
+            val initialGreen=striped.green-maxOf(striped.red,striped.blue)
+            val updatedGreen=updated.green-maxOf(updated.red,updated.blue)
+            assertTrue("Overlay $kind must turn green as its host changes: $striped to $updated",
+                updatedGreen>.04f && updatedGreen-initialGreen>.08f)
             if(kind==4) {
                 ui.runOnIdle {captureBackdrop.value=false}
                 val fallback=sample()

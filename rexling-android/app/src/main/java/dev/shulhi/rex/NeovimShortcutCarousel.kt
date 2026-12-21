@@ -12,7 +12,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -38,7 +37,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -67,13 +65,11 @@ import kotlin.math.sign
 
 private val CarouselButtonSize=52.dp
 private val CarouselEdge=14.dp
-private val CarouselStripHeight=64.dp
-private val CarouselSetLabelOffset=38.dp
-private val CarouselSetPeek=7.dp
+private val CarouselStripHeight=56.dp
+private val CarouselSetLabelOffset=35.dp
+private val CarouselSetPeek=5.dp
 private val CarouselTitleLine=15.sp
 private val CarouselKeyLine=13.sp
-private const val CarouselGlassOpacity=.50f
-private val CarouselGlassBlur=13.dp
 private fun carouselSelectedWidth(width: Dp)=minOf(116.dp,width*.44f)
 private fun carouselNeighborWidth(width: Dp)=minOf(72.dp,(width-carouselSelectedWidth(width)-20.dp).coerceAtLeast(0.dp)/2)
 private fun carouselPitch(width: Dp)=(carouselSelectedWidth(width)+carouselNeighborWidth(width))/2+3.dp
@@ -349,10 +345,6 @@ private class CarouselState(items: List<NeovimShortcut>) {
     }
 }
 
-@Composable private fun Modifier.carouselFrost(haze: HazeState?,shape: Shape,opacity: Float,blur: Dp): Modifier =
-    if(haze!=null) paneFrost(haze,shape,edge=false,opacity=opacity,blur=blur)
-    else background(MaterialTheme.colorScheme.surface.copy(alpha=opacity),shape)
-
 @Composable private fun CarouselPanel(
     carousel: CarouselState,width: Dp,stripHeight: Dp,extraHeight: Dp,pitch: Float,
     onTick: ()->Unit,haze: HazeState?,onChoose: (NeovimShortcut)->Unit,modifier: Modifier,
@@ -401,14 +393,12 @@ private class CarouselState(items: List<NeovimShortcut>) {
             for(offset in listOf(-CarouselSetPeek,CarouselSetPeek)) {
                 Box(Modifier.align(Alignment.TopCenter).offset(y=labelOffset+offset)
                     .width(width-32.dp).height(stripHeight)
-                    .carouselFrost(haze,shape,opacity=.46f,blur=14.dp)
-                    .border(1.dp,colors.outlineVariant.copy(alpha=.75f),shape))
+                    .controlPillFrost(haze,shape,opacity=.46f,blur=14.dp))
             }
         }
         Box(Modifier.offset(y=labelOffset).fillMaxWidth().height(stripHeight)
             .shadow(9.dp,shape,clip=true)
-            .carouselFrost(haze,shape,opacity=CarouselGlassOpacity,blur=CarouselGlassBlur)
-            .border(1.dp,colors.outlineVariant,shape)
+            .controlPillFrost(haze,shape)
             .semantics {
                 contentDescription="Shortcut carousel"
                 if(carousel.sets.size>1) customActions=listOf(
@@ -436,21 +426,21 @@ private class CarouselState(items: List<NeovimShortcut>) {
             }
         }
         Row(Modifier.padding(start=10.dp).shadow(4.dp,CircleShape)
-            .carouselFrost(haze,CircleShape,opacity=CarouselGlassOpacity,blur=CarouselGlassBlur)
+            .controlPillFrost(haze,CircleShape)
             .height(labelHeight)
             .then(if(carousel.sets.size>1) Modifier.clickable(role=Role.Button,onClickLabel="Next set") {carousel.changeSet(1)} else Modifier)
             .padding(horizontal=10.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text(label,style=TextStyle(fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold),
+            Text(label,color=colors.onSurface,style=TextStyle(fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold),
                 maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
             if(carousel.sets.size>1) {
-                CarouselSetDots(carousel.sets.size,set,colors.outlineVariant)
+                CarouselSetDots(carousel.sets.size,set,colors.onSurface.copy(alpha=.55f))
                 Canvas(Modifier.size(12.dp)) {
                     val stroke=1.6.dp.toPx()
                     fun chevron(edge: Float,point: Float) {
                         val tip=Offset(center.x,size.height*point)
-                        drawLine(colors.onSurfaceVariant,Offset(size.width*.26f,size.height*edge),tip,stroke,StrokeCap.Round)
-                        drawLine(colors.onSurfaceVariant,tip,Offset(size.width*.74f,size.height*edge),stroke,StrokeCap.Round)
+                        drawLine(colors.onSurface,Offset(size.width*.26f,size.height*edge),tip,stroke,StrokeCap.Round)
+                        drawLine(colors.onSurface,tip,Offset(size.width*.74f,size.height*edge),stroke,StrokeCap.Round)
                     }
                     chevron(.40f,.18f)
                     chevron(.60f,.82f)
@@ -523,7 +513,6 @@ private fun carouselLabel(item: NeovimShortcut): String {
                 selected && dangerous -> colors.onError
                 selected -> colors.onPrimary
                 dangerous -> colors.onErrorContainer
-                distance>=1.5f -> colors.onSurfaceVariant
                 else -> colors.onSurface
             }
             val fill=when {
@@ -543,7 +532,7 @@ private fun carouselLabel(item: NeovimShortcut): String {
                         style=textStyle.copy(fontSize=if(selected) 13.sp else 11.sp,lineHeight=CarouselTitleLine,
                             fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Medium),
                         maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Text(item.keys,color=if(selected) ink.copy(alpha=.9f) else if(dangerous) ink else colors.onSurfaceVariant,
+                    Text(item.keys,color=if(selected) ink.copy(alpha=.9f) else ink,
                         style=textStyle.copy(fontFamily=MonoUi,fontSize=if(selected) 11.sp else 10.sp,lineHeight=CarouselKeyLine),
                         maxLines=1,overflow=TextOverflow.Ellipsis)
                 }

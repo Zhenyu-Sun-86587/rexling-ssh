@@ -144,8 +144,6 @@ internal fun neovimWheelAnchorRange(pane: Rect,window: Rect,diameter: Float,edge
     val notifyBackdrop by rememberUpdatedState(onExpandedChange)
     val localHaze=remember {HazeState()}
     val haze=hazeState ?: localHaze
-    val host=LocalView.current
-    val invalidator=remember(host) {PopupFrostInvalidator(host)}
     val wheel=remember(target,items,effect) {NeovimWheelState(items)}
     DisposableEffect(wheel) {onDispose {wheel.close();notifyBackdrop(false)}}
     val transition=key(wheel) {updateTransition(wheel.open && enabled,label="Neovim wheel visibility")}
@@ -153,7 +151,6 @@ internal fun neovimWheelAnchorRange(pane: Rect,window: Rect,diameter: Float,edge
     val reveal=if(effect==NeovimShortcutEffect.NONE) remember {mutableStateOf(1f)} else animatedReveal
     val showing=enabled && (if(effect==NeovimShortcutEffect.NONE) wheel.open else transition.currentState || transition.targetState || transition.isRunning)
     LaunchedEffect(showing) {notifyBackdrop(showing)}
-    DisposableEffect(invalidator,showing) {if(showing) invalidator.start();onDispose {invalidator.stop()}}
     // The non-focusable popup preserves a held gesture; consume Back as before.
     BackHandler(showing) {}
     val scope=rememberCoroutineScope()
@@ -242,14 +239,14 @@ internal fun neovimWheelAnchorRange(pane: Rect,window: Rect,diameter: Float,edge
                 }}
                 Popup(popupPositionProvider=provider,onDismissRequest={},
                     properties=PopupProperties(focusable=false,dismissOnClickOutside=false,dismissOnBackPress=false,clippingEnabled=false)) {
-                    NeovimShortcutWheel(wheel,width,effect,reveal,tick,haze,invalidator) {item->latestChoose(item,target)}
+                    NeovimShortcutWheel(wheel,width,effect,reveal,tick,haze) {item->latestChoose(item,target)}
                 }
             }
         }
     }
 }
 
-@Composable private fun NeovimShortcutWheel(wheel: NeovimWheelState,width: Dp,effect: NeovimShortcutEffect,reveal: State<Float>,onTick: ()->Unit,haze: HazeState,invalidator: PopupFrostInvalidator,onChoose: (NeovimShortcut)->Unit) {
+@Composable private fun NeovimShortcutWheel(wheel: NeovimWheelState,width: Dp,effect: NeovimShortcutEffect,reveal: State<Float>,onTick: ()->Unit,haze: HazeState,onChoose: (NeovimShortcut)->Unit) {
     val choose by rememberUpdatedState(onChoose)
     val config=LocalViewConfiguration.current
     val pageThreshold=with(LocalDensity.current) {28.dp.toPx()}
@@ -303,7 +300,7 @@ internal fun neovimWheelAnchorRange(pane: Rect,window: Rect,diameter: Float,edge
                 if(progress>0f) {
                     val shape=remember(index,wheel.slots,effect,progress) {WheelFrostSector(index,wheel.slots,effect,progress)}
                     Box(Modifier.fillMaxSize().graphicsLayer {alpha=(progress*3f).coerceIn(0f,1f)}
-                        .paneFrost(haze,shape,darkSurface=true,edge=false,invalidator=invalidator))
+                        .paneFrost(haze,shape,darkSurface=true,edge=false,darkOutline=false))
                 }
             }
             Canvas(Modifier.fillMaxSize()) {
@@ -373,7 +370,7 @@ internal fun neovimWheelAnchorRange(pane: Rect,window: Rect,diameter: Float,edge
                 }
             }
             Box(Modifier.align(Alignment.Center).size(centerSize).graphicsLayer {alpha=(reveal.value*6f).coerceIn(0f,1f)}
-                .paneFrost(haze,CircleShape,darkSurface=true,edge=false,invalidator=invalidator))
+                .paneFrost(haze,CircleShape,darkSurface=true,edge=false,darkOutline=false))
             Canvas(Modifier.fillMaxSize()) {
                 val hubRadius=size.minDimension*.21f
                 val hubOpacity=(reveal.value*6f).coerceIn(0f,1f)
@@ -391,7 +388,7 @@ internal fun neovimWheelAnchorRange(pane: Rect,window: Rect,diameter: Float,edge
                 else if(wheel.group.isEmpty()) ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(18.dp),Color.White.copy(alpha=.8f))
                 else {ChromeSymbol(ChromeIcon.LEFT,Modifier.size(18.dp),Color.White);Text(wheel.group,fontSize=9.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color.White)}
                 if(wheel.pages>1) {
-                    Text("${wheel.page+1}/${wheel.pages}",fontFamily=MonoUi,fontSize=9.sp,lineHeight=11.sp,color=Color.White.copy(alpha=.75f))
+                    Text("${wheel.page+1}/${wheel.pages}",fontFamily=MonoUi,fontSize=9.sp,lineHeight=11.sp,color=Color.White)
                     Canvas(Modifier.width(30.dp).height(4.dp)) {
                         val count=wheel.pages.coerceAtMost(7)
                         repeat(count) {index->drawCircle(if(index==wheel.page%count) accent else Color.White.copy(alpha=.3f),radius=1.dp.toPx(),center=Offset(size.width*(index+.5f)/count,size.height/2))}

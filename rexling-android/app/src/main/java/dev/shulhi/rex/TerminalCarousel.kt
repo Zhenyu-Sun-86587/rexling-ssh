@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -286,22 +287,27 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                 launchDestination=visualId==liveBlock,onClick=onBottom)
         }
         if(showSwitch) {
+            val colors=MaterialTheme.colorScheme
+            val darkBadge=colors.surface.luminance()<.45f
             Column(Modifier.align(Alignment.BottomCenter).padding(bottom=34.dp+bottomOverlayInset)
                 .widthIn(max=(maxWidth-32.dp).coerceIn(80.dp,240.dp))
                 .semantics {contentDescription="Pane switch indicator";stateDescription=blocks[candidate].id},
                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     if(hasMinimap) PaneSwitchMinimap(switchLayout,blocks[candidate].id,Modifier.size(56.dp,36.dp),hazeState=haze)
-                    Row(Modifier.paneFrost(haze,CircleShape).semantics {contentDescription="Pane switch caption"}.padding(horizontal=6.dp,vertical=4.dp),
+                    Row(Modifier.paneCaptionFrost(haze,CircleShape)
+                        .semantics {contentDescription="Pane switch caption"}
+                        .padding(horizontal=12.dp,vertical=4.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                         val block=blocks[candidate]
                         val program=programs[block.id] ?: ProgramIdentity.Loading
                         PaneProgramTile(program,Modifier.size(22.dp,18.dp),false,0f)
                         Column(Modifier.weight(1f,fill=false)) {
                             Text(program.paneTitle(block.label,titles[block.id].orEmpty()),
-                                fontWeight=FontWeight.Bold,fontSize=12.sp,lineHeight=18.sp,letterSpacing=0.sp,
+                                color=colors.onSurface,fontWeight=FontWeight.Bold,fontSize=12.sp,lineHeight=18.sp,letterSpacing=0.sp,
                                 style=androidx.compose.ui.text.TextStyle(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             Text(directories[block.id].orEmpty(),fontFamily=MonoUi,fontSize=10.sp,lineHeight=14.sp,letterSpacing=0.sp,maxLines=1,
-                                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                color=if(darkBadge) colors.onSurface else colors.onSurfaceVariant)
                         }
                     }
             }

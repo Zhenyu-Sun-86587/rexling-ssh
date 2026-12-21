@@ -1,18 +1,22 @@
 package dev.shulhi.rex
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,6 +29,8 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -62,6 +68,68 @@ class SidebarWorkspaceTest {
         ui.onNodeWithContentDescription("Dismiss sidebar").performTouchInput {click(Offset(width*.95f,height*.5f))}
         drawer.assertDoesNotExist()
         assertEquals(full,workspace.fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun sidebarGlassShowsLiveWorkspaceColorDuringAndAfterOpening() {
+        val expanded=mutableStateOf(false)
+        val color=mutableStateOf(Color.Green)
+        ui.setContent {
+            RexTheme(false,ThemeCatalog.defaults[1]) {
+                Box(Modifier.fillMaxSize().testTag("Sidebar host")) {
+                    SidebarWorkspace(TabBarPosition.LEFT,expanded.value,{expanded.value=false},
+                        drawer={Box(Modifier.fillMaxSize().testTag("Expanded rail"))}) {
+                        Box(Modifier.fillMaxSize().background(color.value))
+                    }
+                }
+            }
+        }
+        ui.mainClock.autoAdvance=false
+        ui.runOnIdle {expanded.value=true}
+        ui.mainClock.advanceTimeBy(210)
+        val drawer=ui.onNodeWithTag("Expanded rail")
+        val host=ui.onNodeWithTag("Sidebar host")
+        val bounds=drawer.fetchSemanticsNode().boundsInRoot
+        val root=host.fetchSemanticsNode().boundsInRoot
+        val x=(bounds.left-root.left+bounds.width*.65f).toInt()
+        val y=(bounds.center.y-root.top).toInt()
+        fun backdropColor()=host.captureToImage().toPixelMap()[x,y]
+        val green=backdropColor()
+        assertTrue("Glass should show the green workspace during the slide: $green",
+            green.green>maxOf(green.red,green.blue)+.04f)
+        ui.mainClock.autoAdvance=true
+        assertTrue(drawer.fetchSemanticsNode().boundsInRoot.right>bounds.right)
+        ui.runOnIdle {color.value=Color.Magenta}
+        val magenta=backdropColor()
+        assertTrue("Glass should show the live workspace: $green to $magenta",
+            green.green-magenta.green>.04f && magenta.red-green.red>.04f)
+    }
+
+    @Test fun activeTabTintStaysStableWhenWorkspaceBackdropChanges() {
+        val workspaceColor=mutableStateOf(Color.Gray)
+        ui.setContent {
+            RexTheme(true,ThemeCatalog.defaults[0]) {
+                val workspaceHaze=remember {HazeState()}
+                SidebarWorkspace(TabBarPosition.LEFT,true,{},drawer={width->
+                    TerminalTabRail(listOf(WindowItem("tab","fish",listOf(BlockItem("pane","fish")))),
+                        "tab",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.TITLES,
+                        drawerWidth=width,hazeState=workspaceHaze) {}
+                }) {
+                    Box(Modifier.fillMaxSize().hazeSource(workspaceHaze).background(workspaceColor.value))
+                }
+            }
+        }
+        val tab=ui.onNodeWithContentDescription("Tab fish,",substring=true)
+        fun highlightColor(): Color {
+            val pixels=tab.captureToImage().toPixelMap()
+            return pixels[(pixels.width*.8f).toInt(),pixels.height/2]
+        }
+        val grayBackdrop=highlightColor()
+        ui.runOnIdle {workspaceColor.value=Color.Black}
+        val darkBackdrop=highlightColor()
+        assertTrue("Active tab tint changed with the workspace: $grayBackdrop to $darkBackdrop",
+            kotlin.math.abs(grayBackdrop.red-darkBackdrop.red)<.02f &&
+            kotlin.math.abs(grayBackdrop.green-darkBackdrop.green)<.02f &&
+            kotlin.math.abs(grayBackdrop.blue-darkBackdrop.blue)<.02f)
     }
 
     @Test fun darkSessionHeaderUsesTheThemeForegroundAndOpensSessions() {
