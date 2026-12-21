@@ -7,6 +7,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -231,6 +234,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                                     view.mouseTarget=mouseTarget
                                     view.onActivate=if(center && block.id==liveBlock) onActivate else ({})
                                     view.onWheel=if(center && block.id==liveBlock) onWheel else ({_,_,_,_,_->})
+                                    view.reservePaneSwipeEdges=center && blocks.size>1
                                     view.onHorizontalWheel = onHorizontalWheel.takeIf {
                                         center && block.id == liveBlock && programs[block.id]?.supportsHorizontalScroll == true
                                     }
@@ -258,8 +262,16 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
         }
         }
         if(blocks.size>1) {
+            val indicatorSwipe=if(onHorizontalWheel!=null && visualId==liveBlock && programs[visualId]?.supportsHorizontalScroll==true) {
+                Modifier.draggable(
+                    state=rememberDraggableState {if(dragging && !settling) drag+=it},
+                    orientation=Orientation.Horizontal,enabled=!settling,
+                    onDragStarted={if(!settling) {dragging=true;toast=false}},
+                    onDragStopped={velocity->if(dragging && !settling) finish(drag,velocity)},
+                )
+            } else Modifier
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottomOverlayInset).fillMaxWidth().height(paneIndicatorStripHeight)
-                .clickable(role=Role.Button,onClick=onPanes)
+                .then(indicatorSwipe).clickable(role=Role.Button,onClick=onPanes)
                 .semantics {contentDescription="Pane position indicator";stateDescription="Pane ${candidate+1} of ${blocks.size}"},contentAlignment=Alignment.Center) {
                 when(paneIndicatorStyle) {
                     PaneIndicatorStyle.DOTS -> PanePositionIndicator(index,blocks.size,offset={-drag/stride})

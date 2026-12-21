@@ -56,10 +56,10 @@ class TerminalInteractionTest {
             var paneSwipes = 0
             view.onHorizontalWheel = { lines, _, _, _, _ -> steps += lines }
             view.onPaneDragEnd = { _, _ -> paneSwipes++ }
-            fun drag(from: Float, to: Float) {
+            fun drag(from: Float, to: Float, y: Float = 100f) {
                 listOf(MotionEvent.ACTION_DOWN to from, MotionEvent.ACTION_MOVE to to, MotionEvent.ACTION_UP to to)
                     .forEachIndexed { index, (action, x) ->
-                        val event = MotionEvent.obtain(0, index * 100L, action, x, 100f, 0)
+                        val event = MotionEvent.obtain(0, index * 100L, action, x, y, 0)
                         view.onTouchEvent(event)
                         event.recycle()
                     }
@@ -78,10 +78,23 @@ class TerminalInteractionTest {
             assertEquals(2, steps.size)
 
             view.screen = frame
+            view.layout(0,0,480,360)
+            view.setTerminalPaddingDp(12,8,8)
+            view.reservePaneSwipeEdges=true
+            drag(350f,50f,y=2f)
+            drag(50f,350f,y=358f)
+            drag(2f,350f,y=120f)
+            assertEquals(4,paneSwipes)
+            assertEquals(2,steps.size)
+
+            drag(350f,50f,y=120f)
+            assertEquals(4,paneSwipes)
+            assertEquals(3,steps.size)
+
             view.onHorizontalWheel = null
             drag(350f, 50f)
-            assertEquals(2, paneSwipes)
-            assertEquals(2, steps.size)
+            assertEquals(5,paneSwipes)
+            assertEquals(3,steps.size)
         }
     }
 

@@ -139,6 +139,7 @@ class TerminalView(context: Context) : View(context) {
     internal var onInputConnectionReady: ()->Unit = {}
     var onScroll: (Int) -> Unit = {}
     internal var onHorizontalWheel: ((Int, Int, Int, Int, Int) -> Unit)? = null
+    internal var reservePaneSwipeEdges = false
     var onWheel: (Int,Int,Int,Int,Int) -> Unit = {lines,_,_,_,_->onScroll(lines)}
     internal var keyboardPan: TerminalImePanState?=null
     private data class ResizePreview(val frame: TerminalScreen,val top: Int,val until: Long)
@@ -958,7 +959,7 @@ class TerminalView(context: Context) : View(context) {
                     }
                     if (!scrolling && !dragging && !draggingApplicationHorizontally) {
                         if (kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
-                            if (applicationWheel == null) dragging = true
+                            if (applicationWheel == null || startsInPaneSwipeEdge()) dragging = true
                             else {
                                 draggingApplicationHorizontally = true
                                 paneGesture.cancel()
@@ -1012,6 +1013,12 @@ class TerminalView(context: Context) : View(context) {
         if(event.actionMasked==MotionEvent.ACTION_UP || event.actionMasked==MotionEvent.ACTION_CANCEL) {pressedLink=null;removeCallbacks(longPress);touchVelocity?.recycle();touchVelocity=null}
         return true
     }
+    private fun startsInPaneSwipeEdge(): Boolean =
+        reservePaneSwipeEdges && (
+            pressX < insetHorizontal || pressX >= width-insetHorizontal ||
+                pressY < insetTop+cellHeight || pressY >= height-insetBottom-cellHeight
+            )
+
     private fun terminalTap(x: Float,y: Float,showKeyboard: Boolean) {
         val frame=screen
         if(pressedMouse && pressedControlled && !controlled) return
