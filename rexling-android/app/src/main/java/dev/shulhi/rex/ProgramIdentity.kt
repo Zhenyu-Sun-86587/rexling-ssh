@@ -59,7 +59,7 @@ data class ProgramIdentity(val kind: ProgramKind, val label: String, val executa
                     else -> null
                 }
                 if (kind == null) {
-                    if(name !in shellNames && name !in setOf("shell","terminal","placeholder","minimal") && ProgramCatalog.tile(name)!=null) return ProgramIdentity(ProgramKind.TERMINAL,name,name)
+                    if(name !in shellNames && name !in setOf("shell","terminal","placeholder","minimal") && ProgramCatalog.hasIcon(name)) return ProgramIdentity(ProgramKind.TERMINAL,name,name)
                     continue
                 }
                 val resolved=ProgramIdentity(kind, when(kind) {

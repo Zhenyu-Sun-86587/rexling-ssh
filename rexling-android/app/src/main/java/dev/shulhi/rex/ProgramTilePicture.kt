@@ -13,10 +13,11 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import androidx.core.graphics.PathParser
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Cached vector drawing commands, replayed at the final pixel size and angle. */
-internal class ProgramTilePicture private constructor(private val picture: Picture) {
+internal class ProgramTilePicture private constructor(private val picture: Picture, private val viewportWidth: Int, private val viewportHeight: Int) {
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.6f
@@ -25,7 +26,7 @@ internal class ProgramTilePicture private constructor(private val picture: Pictu
     fun draw(canvas: Canvas,width: Float,height: Float,rotation: Float=0f,outline: Int?=null) {
         val save=canvas.save()
         canvas.rotate(rotation,width/2,height/2)
-        canvas.scale(width/61f,height/48f)
+        canvas.scale(width/viewportWidth,height/viewportHeight)
         canvas.drawPicture(picture)
         if (outline != null) {
             // The catalog's tile-face clip starts 1.23 units inside the 61 × 48 viewbox.
@@ -40,24 +41,47 @@ internal class ProgramTilePicture private constructor(private val picture: Pictu
     companion object {
         private var catalog: JSONObject?=null
         private val cache=mutableMapOf<String,ProgramTilePicture>()
+        private var glyphCatalog: JSONObject? = null
+        private val glyphCache = mutableMapOf<Pair<String, Int>, ProgramTilePicture>()
+
         @Synchronized fun load(assets: AssetManager,name: String): ProgramTilePicture = cache.getOrPut(name) {
-            val icons=catalog ?: assets.open("program_tiles.json").bufferedReader().use {JSONObject(it.readText()).getJSONObject("icons")}.also {catalog=it}
-            val picture=Picture();val canvas=picture.beginRecording(61,48)
-            val commands=icons.getJSONArray(name)
-            for(i in 0 until commands.length()) {
-                val command=commands.getJSONObject(i)
-                when(command.getString("op")) {
-                    "save"->canvas.save()
-                    "restore"->canvas.restore()
-                    "translate"->canvas.translate(command.float("x"),command.float("y"))
-                    "scale"->canvas.scale(command.float("x"),command.float("y"))
-                    "transform"->canvas.concat(transform(command.getString("value")))
-                    "clip"->canvas.clipPath(path(command))
-                    "path"->{val path=path(command);val bounds=RectF();path.computeBounds(bounds,true);canvas.drawPath(path,paint(command.getJSONObject("paint"),bounds))}
-                    else->error("Unsupported vector command")
+            val icons = catalog ?: readCatalog(assets, "program_tiles.json").also { catalog = it }
+            record(icons.getJSONArray(name), 61, 48)
+        }
+
+        @Synchronized
+        fun loadGlyph(assets: AssetManager, name: String, tint: Int): ProgramTilePicture? {
+            val icons = glyphCatalog ?: readCatalog(assets, "program_glyphs.json").also { glyphCatalog = it }
+            val commands = icons.optJSONArray(name) ?: return null
+            return glyphCache.getOrPut(name to tint) { record(commands, 24, 24, tint) }
+        }
+
+        private fun readCatalog(assets: AssetManager, fileName: String): JSONObject =
+            assets.open(fileName).bufferedReader().use { JSONObject(it.readText()).getJSONObject("icons") }
+
+        private fun record(commands: JSONArray, width: Int, height: Int, tint: Int? = null): ProgramTilePicture {
+            val picture = Picture()
+            val canvas = picture.beginRecording(width, height)
+            for (i in 0 until commands.length()) {
+                val command = commands.getJSONObject(i)
+                when (command.getString("op")) {
+                    "save" -> canvas.save()
+                    "restore" -> canvas.restore()
+                    "translate" -> canvas.translate(command.float("x"), command.float("y"))
+                    "scale" -> canvas.scale(command.float("x"), command.float("y"))
+                    "transform" -> canvas.concat(transform(command.getString("value")))
+                    "clip" -> canvas.clipPath(path(command))
+                    "path" -> {
+                        val path = path(command)
+                        val bounds = RectF()
+                        path.computeBounds(bounds, true)
+                        canvas.drawPath(path, paint(command.getJSONObject("paint"), bounds, tint))
+                    }
+                    else -> error("Unsupported vector command")
                 }
             }
-            picture.endRecording();ProgramTilePicture(picture)
+            picture.endRecording()
+            return ProgramTilePicture(picture, width, height)
         }
         private fun JSONObject.float(key: String)=getDouble(key).toFloat()
         private fun path(command: JSONObject)=requireNotNull(PathParser.createPathFromPathData(command.getString("path"))).apply {
@@ -80,7 +104,7 @@ internal class ProgramTilePicture private constructor(private val picture: Pictu
             }
             return matrix
         }
-        private fun color(value: String,opacity: Float=1f): Int {
+        private fun color(value: String, opacity: Float, tint: Int?): Int {
             val values=numbers.findAll(if(value.startsWith("color(display-p3")) value.substringAfter("display-p3") else value).map {it.value.toFloat()}.toList()
             val color=when {
                 value.startsWith("color(display-p3")->Color.valueOf(values[0],values[1],values[2],1f,ColorSpace.get(ColorSpace.Named.DISPLAY_P3)).toArgb()
@@ -88,21 +112,23 @@ internal class ProgramTilePicture private constructor(private val picture: Pictu
                 value=="currentColor"->Color.BLACK
                 else->Color.parseColor(value)
             }
-            return Color.argb((Color.alpha(color)*opacity).toInt().coerceIn(0,255),Color.red(color),Color.green(color),Color.blue(color))
+            val ink = tint ?: color
+            val alpha = (Color.alpha(color) * opacity * (tint?.let(Color::alpha) ?: 255) / 255f).toInt()
+            return Color.argb(alpha.coerceIn(0, 255), Color.red(ink), Color.green(ink), Color.blue(ink))
         }
         private fun coordinate(value: String)=if(value.endsWith('%')) value.dropLast(1).toFloat()/100f else value.toFloat()
-        private fun paint(value: JSONObject,bounds: RectF): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private fun paint(value: JSONObject,bounds: RectF,tint: Int?): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             if(value.optBoolean("stroke")) {
                 style=Paint.Style.STROKE;strokeWidth=value.optDouble("strokeWidth",1.0).toFloat()
                 strokeCap=when(value.optString("strokeCap")) {"round"->Paint.Cap.ROUND;"square"->Paint.Cap.SQUARE;else->Paint.Cap.BUTT}
                 strokeJoin=when(value.optString("strokeJoin")) {"round"->Paint.Join.ROUND;"bevel"->Paint.Join.BEVEL;else->Paint.Join.MITER}
             }
-            if(!value.has("gradient")) {color=color(value.getString("color"),value.float("alpha"));return@apply}
+            if(!value.has("gradient")) {color=color(value.getString("color"),value.float("alpha"),tint);return@apply}
             val attributes=value.getJSONObject("attributes");val stops=value.getJSONArray("stops")
             val positions=FloatArray(stops.length());val colors=IntArray(stops.length())
             for(i in positions.indices) {
-                val stop=stops.getJSONObject(i);positions[i]=coordinate(stop.getString("offset"))
-                colors[i]=color(stop.getString("stop-color"),stop.optDouble("stop-opacity",1.0).toFloat())
+                val stop=stops.getJSONObject(i);positions[i]=coordinate(stop.optString("offset", "0"))
+                colors[i]=color(stop.getString("stop-color"),stop.optDouble("stop-opacity",1.0).toFloat(),tint)
             }
             val local=Matrix()
             if(attributes.optString("gradientUnits")!="userSpaceOnUse") {
