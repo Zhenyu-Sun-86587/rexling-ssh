@@ -3,6 +3,7 @@ package dev.shulhi.rex
 import android.animation.ValueAnimator
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -29,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-private const val TopPillFrostOpacity = .42f
+private const val TopNoticeFrostOpacity = .68f
 
 internal enum class ConnectionNoticeKind(val title: String) {
     CONNECTING("Connecting…"),
@@ -102,19 +103,19 @@ internal fun connectionFeedback(
     val floatingPill=host==null && !permissionRequired
     val darkPill=floatingPill && LocalTerminalPalette.current.dark
     val container=when {
-        darkPill->scheme.surface
         failed->scheme.errorContainer
         host!=null->scheme.surface
         else->scheme.primaryContainer
     }
     val ink=when {
-        darkPill->scheme.onSurface
+        floatingPill->scheme.onSurface
         failed->scheme.onErrorContainer
         host!=null->scheme.onSurface
         else->scheme.onPrimaryContainer
     }
-    val pillOpacity=if(darkPill) .81f else TopPillFrostOpacity
-    val accentInk=if(darkPill) lerp(scheme.primary,ink,.35f) else ink
+    val titleStyle=if(floatingPill) UploadPillText.copy(fontSize=10.sp,lineHeight=13.sp) else UploadPillText
+    val detailStyle=if(floatingPill) SettingsType.paneDetail.copy(fontSize=10.sp,lineHeight=13.sp) else SettingsType.paneDetail
+    val accentInk=if(darkPill) lerp(scheme.primary,ink,.35f) else if(floatingPill) scheme.primary else ink
     val detailInk=ink.copy(alpha=if(darkPill) .94f else .8f)
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         val bubble=if(separateRetry) Modifier.weight(1f,fill=false) else Modifier
@@ -122,14 +123,14 @@ internal fun connectionFeedback(
         val notice: @Composable ()->Unit={
             val width=if(host==null) Modifier.width(IntrinsicSize.Max) else Modifier.width(260.dp)
             Column(
-                width.padding(horizontal=16.dp,vertical=12.dp),
+                width.padding(horizontal=if(floatingPill) 15.dp else 16.dp,vertical=if(floatingPill) 6.dp else 12.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp),
                 horizontalAlignment=if(host==null) Alignment.Start else Alignment.CenterHorizontally,
             ) {
                 if(host==null) {
                     val inputPaused=kind==ConnectionNoticeKind.RECONNECTING && feedback.detail==null
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
-                        verticalAlignment=if(inputPaused) Alignment.CenterVertically else Alignment.Top) {
+                    Row(horizontalArrangement=Arrangement.spacedBy(if(floatingPill) 9.dp else 8.dp),
+                        verticalAlignment=if(inputPaused || detail==null) Alignment.CenterVertically else Alignment.Top) {
                         if(kind.working) ConnectionLoadingCursor(accentInk)
                         if(inputPaused) {
                             Text(buildAnnotatedString {
@@ -137,10 +138,10 @@ internal fun connectionFeedback(
                                 withStyle(SpanStyle(fontWeight=FontWeight.Normal,color=detailInk)) {
                                     append(" · Input paused")
                                 }
-                            },Modifier.weight(1f,fill=false),style=UploadPillText,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            },Modifier.weight(1f,fill=false),style=titleStyle,maxLines=1,overflow=TextOverflow.Ellipsis)
                         } else Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                            Text(kind.title,style=UploadPillText)
-                            if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=detailInk)
+                            Text(kind.title,style=titleStyle)
+                            if(detail!=null) Text(detail,style=detailStyle,color=detailInk)
                         }
                     }
                 } else {
@@ -167,14 +168,35 @@ internal fun connectionFeedback(
                 }
             }
         }
-        if(host==null) TransferNoticeSurface(announce,hazeState,
-            container=container,ink=ink,title=null,shape=if(floatingPill) CircleShape else NoticeCardShape,
-            opacity=pillOpacity.takeIf {floatingPill},edge=floatingPill,content=notice)
-        else Surface(announce.widthIn(max=280.dp),shape=NoticeCardShape,
+        if (floatingPill) {
+            TopNoticePill(announce.widthIn(max=280.dp),hazeState,ink,content=notice)
+        } else if (host==null) {
+            TransferNoticeSurface(announce,hazeState,container=container,ink=ink,title=null,shape=NoticeCardShape,content=notice)
+        } else Surface(announce.widthIn(max=280.dp),shape=NoticeCardShape,
             color=if(kind.working) Color.Transparent else container,contentColor=ink,content=notice)
-        if(separateRetry) {
-            FrostedNoticeButton("Retry",hazeState,container,accentInk,pillOpacity,onRetry)
+        if (separateRetry) {
+            TopNoticePill(
+                Modifier.heightIn(min=28.dp).clickable(role=Role.Button,onClick=onRetry),
+                hazeState,accentInk,outlined=true,
+            ) {
+                Text("Retry",Modifier.padding(horizontal=14.dp,vertical=6.dp),style=titleStyle,maxLines=1)
+            }
         }
+    }
+}
+
+@Composable
+private fun TopNoticePill(
+    modifier: Modifier, hazeState: dev.chrisbanes.haze.HazeState?, ink: Color,
+    outlined: Boolean = false, content: @Composable () -> Unit,
+) {
+    val localHaze=remember {dev.chrisbanes.haze.HazeState()}
+    Box(modifier,contentAlignment=Alignment.Center) {
+        val outline=if(outlined) Modifier.border(.75.dp,ink.copy(alpha=.55f),CircleShape) else Modifier
+        Box(Modifier.matchParentSize()
+            .controlPillFrost(hazeState ?: localHaze,CircleShape,opacity=TopNoticeFrostOpacity,blur=24.dp)
+            .then(outline))
+        CompositionLocalProvider(LocalContentColor provides ink,content=content)
     }
 }
 
@@ -254,16 +276,24 @@ internal fun BoxScope.otherOwnerNoticePosition(headerOverlap: ()->Int,cornerClea
     LaunchedEffect(block,otherOwner,ready) {visible=false;if(otherOwner && ready) {delay(350);visible=true}}
     val showing=visible && otherOwner && ready
     val notify by rememberUpdatedState(onVisibleChange)
-    val localHaze=remember {dev.chrisbanes.haze.HazeState()}
     LaunchedEffect(showing) {notify(showing)}
     DisposableEffect(Unit) {onDispose {notify(false)}}
     val colors=MaterialTheme.colorScheme
-    val tint=lerp(colors.surface,colors.onSurface,.12f)
-    if(showing) Row(modifier.paneFrost(hazeState ?: localHaze,CircleShape,edge=false,tint=tint,opacity=.55f)
-        .padding(start=11.dp,end=8.dp),
-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-        Text("Sized by another client"+(dimensions?.let {" · ${it.first}×${it.second}"} ?: ""),fontSize=10.sp,color=colors.onSurface)
-        Text("Take over",Modifier.clickable(onClick=onTake).padding(vertical=9.dp),fontSize=10.sp,fontWeight=FontWeight.SemiBold,color=colors.primary)
+    if (showing) TopNoticePill(modifier,hazeState,colors.onSurface) {
+        Row(
+            Modifier.padding(start=15.dp,end=12.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp),
+        ) {
+            Text(
+                "Sized by another client"+(dimensions?.let {" · ${it.first}×${it.second}"} ?: ""),
+                Modifier.weight(1f, fill=false),
+                fontSize=10.sp,lineHeight=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurface,
+            )
+            Text(
+                "Take over",Modifier.clickable(onClick=onTake).padding(vertical=6.dp),
+                fontSize=10.sp,lineHeight=13.sp,maxLines=1,fontWeight=FontWeight.SemiBold,color=colors.primary,
+            )
+        }
     }
 }
 @Composable internal fun OwnershipMenuItem(controlled: Boolean,enabled: Boolean,onClick: ()->Unit) {

@@ -301,12 +301,16 @@ class PaneChromeTest {
     }
     @Test fun theProgramLabelDoesNotOverlapTheReturnToLatestButton() {
         carousel(history=true)
-        ui.runOnIdle {terminal.onPaneDrag?.invoke(-terminal.width*.4f,true)};ui.mainClock.advanceTimeByFrame()
+        val dx=-terminal.width*.4f
+        ui.runOnIdle {terminal.onPaneDrag?.invoke(dx,true)}
+        ui.mainClock.advanceTimeByFrame()
+        ui.runOnIdle {terminal.onPaneDragEnd?.invoke(dx,0f)}
+        ui.mainClock.advanceTimeBy(250)
         val latestButton=ui.onNodeWithContentDescription("Scroll to latest")
             .assertHasClickAction().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
         val latest=latestButton.fetchSemanticsNode().boundsInRoot
         val program=badge().fetchSemanticsNode().boundsInRoot
-        assertTrue("$latest overlaps $program",latest.bottom<=program.top)
+        assertFalse("$latest overlaps $program",latest.overlaps(program))
         latestButton.performClick()
         ui.runOnIdle {assertEquals(1,scrolledToLatest)}
     }
@@ -409,6 +413,14 @@ class PaneChromeTest {
         for((left,right) in bounds.zipWithNext()) {
             assertEquals(left.center.y,right.center.y,.5f)
             assertTrue(left.right<=right.left)
+        }
+        val (lastAction,close)=bounds.takeLast(2)
+        assertTrue("Close should have its own segment",close.left-lastAction.right>=with(ui.density) {12.dp.toPx()})
+        if (android.os.Build.VERSION.SDK_INT>=33) {
+            val center=Offset((lastAction.right+close.left)/2,lastAction.center.y)-origin
+            val pixels=host.captureToImage().toPixelMap()
+            val bridge=pixels[center.x.toInt(),center.y.toInt()]
+            assertTrue("Glass should bridge the gap between segments: $bridge",bridge.green>.04f)
         }
         buttons.take(3).forEach {it.performClick()}
         ui.onNodeWithContentDescription("Float pane").assertDoesNotExist()

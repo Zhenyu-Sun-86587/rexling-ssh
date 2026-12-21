@@ -294,7 +294,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                 .semantics {contentDescription="Pane switch indicator";stateDescription=blocks[candidate].id},
                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     if(hasMinimap) PaneSwitchMinimap(switchLayout,blocks[candidate].id,Modifier.size(56.dp,36.dp),hazeState=haze)
-                    Row(Modifier.paneCaptionFrost(haze,CircleShape)
+                    Row(Modifier.paneIndicatorGlass(haze,CircleShape,blur=18.dp,tintOpacity=.56f)
                         .semantics {contentDescription="Pane switch caption"}
                         .padding(horizontal=12.dp,vertical=4.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {

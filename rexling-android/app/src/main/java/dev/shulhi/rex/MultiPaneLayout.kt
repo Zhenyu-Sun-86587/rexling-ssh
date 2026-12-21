@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.hazeGlassContainer
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.sp
@@ -550,7 +551,10 @@ internal fun PaneCornerActions(
         onManagePanes?.let {add(PaneCornerAction(ChromeIcon.SETTINGS,"Manage panes",it))}
         onClose?.let {add(PaneCornerAction(ChromeIcon.CLOSE,"Close pane",it))}
     }
-    if(!zoomed && paneWidth!=null && paneWidth<60.dp+36.dp*actions.size) {
+    val splitClose=onClose!=null && actions.size>1
+    val closeGap=8.dp
+    val segmentWidth=if(splitClose) 8.dp+closeGap else 0.dp
+    if(!zoomed && paneWidth!=null && paneWidth<60.dp+36.dp*actions.size+segmentWidth) {
         // Leave room for the move handle on narrow tiles.
         var expanded by remember {mutableStateOf(false)}
         Box(modifier) {
@@ -568,9 +572,19 @@ internal fun PaneCornerActions(
             }
         }
     } else {
-        PaneActionPill(modifier,haze) {
-            for(action in actions) {
-                ChromeButton(action.icon,action.label,enabled=enabled,onClick=action.run)
+        val grouped = if (splitClose) modifier.hazeGlassContainer(mergeDistance=28.dp) else modifier
+        Row(grouped,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(closeGap)) {
+            val primaryActions = if (splitClose) actions.dropLast(1) else actions
+            PaneActionPill(Modifier,haze,standaloneShadow=!splitClose) {
+                for(action in primaryActions) {
+                    ChromeButton(action.icon,action.label,enabled=enabled,onClick=action.run)
+                }
+            }
+            if (splitClose) {
+                val close=actions.last()
+                PaneActionPill(Modifier,haze,standaloneShadow=false) {
+                    ChromeButton(close.icon,close.label,enabled=enabled,onClick=close.run)
+                }
             }
         }
     }
@@ -596,8 +610,13 @@ private data class PaneCornerAction(val icon: ChromeIcon,val label: String,val r
 }
 
 /** Pane controls float over the terminal without changing its grid. */
-@Composable private fun PaneActionPill(modifier: Modifier,haze: HazeState,active: Boolean=false,content: @Composable RowScope.()->Unit) {
-    Row(modifier.paneFrost(haze,CircleShape,active=active,opacity=if(active) .62f else .55f,blur=16.dp)
+@Composable private fun PaneActionPill(
+    modifier: Modifier,haze: HazeState,active: Boolean=false,standaloneShadow: Boolean=true,
+    content: @Composable RowScope.()->Unit,
+) {
+    val tint = MaterialTheme.colorScheme.primaryContainer.takeIf { active }
+    Row(modifier.paneIndicatorGlass(haze,CircleShape,blur=18.dp,
+        tintOpacity=if(active) .62f else .56f,tint=tint,standaloneShadow=standaloneShadow)
         .padding(horizontal=4.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically,content=content)
 }
 

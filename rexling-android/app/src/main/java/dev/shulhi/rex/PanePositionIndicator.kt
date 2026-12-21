@@ -83,7 +83,7 @@ internal fun paneIndicatorMarks(index: Int,count: Int,offset: Float): List<PaneI
         val shown=first until first+visible
         Box(Modifier.clearAndSetSemantics {}) {
             Box(Modifier.matchParentSize().hazeSource(selectionHaze)
-                .paneSelectionFrost(haze,CircleShape))
+                .paneIndicatorGlass(haze,CircleShape))
             Box(Modifier.matchParentSize().padding(horizontal=inset,vertical=2.dp)
                 .graphicsLayer {compositingStrategy=CompositingStrategy.Offscreen}
                 .drawWithContent {

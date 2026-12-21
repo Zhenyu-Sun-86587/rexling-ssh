@@ -24,12 +24,13 @@ import androidx.compose.ui.unit.dp
     val haze=hazeState ?: localHaze
     val dark=MaterialTheme.colorScheme.surface.luminance()<.45f
     PanePositionMap(layout,active,
-        modifier.paneFrost(haze,RoundedCornerShape(5.dp),edge=false,opacity=.68f.takeIf {dark})
-            .semantics {contentDescription="Pane switch layout";stateDescription=active},highContrast=dark)
+        modifier.paneIndicatorGlass(haze,RoundedCornerShape(5.dp))
+            .semantics {contentDescription="Pane switch layout";stateDescription=active},
+        highContrast=dark, showOutline=false)
 }
 
 /** Draws the window's geometry with one pane highlighted. */
-@Composable internal fun PanePositionMap(layout: List<PanePlacement>,active: String,modifier: Modifier=Modifier,highContrast: Boolean=false) {
+@Composable internal fun PanePositionMap(layout: List<PanePlacement>,active: String,modifier: Modifier=Modifier,highContrast: Boolean=false,showOutline: Boolean=true) {
     val scheme=MaterialTheme.colorScheme
     val highlighted=if(highContrast) lerp(scheme.primary,scheme.onSurface,.20f) else scheme.primary
     val tiledOpacity=if(highContrast) .34f else .16f
@@ -44,6 +45,6 @@ import androidx.compose.ui.unit.dp
             drawRoundRect(if(pane.id==active) highlighted else scheme.onSurface.copy(alpha=if(pane.floating) floatingOpacity else tiledOpacity),
                 Offset(inset+pane.x*width+gap/2,inset+pane.y*height+gap/2),Size(w,h),CornerRadius(radius))
         }
-        drawRoundRect(outline,cornerRadius=CornerRadius(5.dp.toPx()),style=Stroke(.7.dp.toPx()))
+        if(showOutline) drawRoundRect(outline,cornerRadius=CornerRadius(5.dp.toPx()),style=Stroke(.7.dp.toPx()))
     }
 }

@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -162,6 +161,7 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
                 horizontalAlignment=if(left==iconOnLeft) Alignment.End else Alignment.Start,verticalArrangement=Arrangement.spacedBy(rowGap)) {
                 panes.forEachIndexed {index,pane->
                     val isActive=pane.id==active
+                    val activeBorder=if(isActive) Modifier.border(1.dp,scheme.primary,CircleShape) else Modifier
                     Row(Modifier.widthIn(max=rowMaxWidth).height(rowHeight).graphicsLayer {
                         val step=rowHeight.roundToPx()+rowGap.roundToPx()
                         val scrollFromTop=if(above && scroll.maxValue!=Int.MAX_VALUE) scroll.maxValue-scroll.value else scroll.value
@@ -192,7 +192,8 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
                         scaleX=collapsedWidth+(1f-collapsedWidth)*progress
                         scaleY=.66f+.34f*progress
                         alpha=(progress*2.5f).coerceAtMost(1f)
-                    }.shadow(4.dp,CircleShape,clip=false).paneFrost(haze,CircleShape,active=isActive)
+                    }.then(activeBorder).paneIndicatorGlass(haze,CircleShape,blur=18.dp,
+                        tintOpacity=if(isActive) .62f else .56f,tint=scheme.primaryContainer.takeIf {isActive})
                         .clickable(enabled=enabled && expanded,role=Role.Button) {choose(pane)}
                         .semantics {
                             contentDescription=if(isActive) "Minimize floating pane: ${title(pane)}" else "Open floating pane: ${title(pane)}"
@@ -244,11 +245,11 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
                 val activity=if(pendingCount>0) "$pendingCount new activity items" else ""
                 if(menuState.isNotBlank() || activity.isNotBlank()) stateDescription=listOf(menuState,activity).filter {it.isNotBlank()}.joinToString(", ")
             },contentAlignment=Alignment.Center) {
-            TransferNoticeSurface(Modifier.size(dockWidth,dockHeight).onPlaced {onDockBounds(it.boundsInWindow())}
+            val activeBorder=if(active!=null) Modifier.border(1.dp,scheme.primary,CircleShape) else Modifier
+            Box(Modifier.size(dockWidth,dockHeight).onPlaced {onDockBounds(it.boundsInWindow())}
                 .graphicsLayer {scaleX=tapScale.value;scaleY=tapScale.value}
-                .shadow(4.dp,CircleShape,clip=false)
-                .border(if(active!=null) 1.dp else .5.dp,if(active!=null) scheme.primary else scheme.outlineVariant,CircleShape)
-                .testTag("Floating dock capsule"),hazeState=haze,container=scheme.surfaceVariant,title=null,opacity=.58f) {
+                .then(activeBorder).paneIndicatorGlass(haze,CircleShape)
+                .testTag("Floating dock capsule")) {
                 Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.width(dockIconWidth).fillMaxHeight(),contentAlignment=Alignment.Center) {
                         val index=panes.indexOfFirst {it.id==active}.coerceAtLeast(0)

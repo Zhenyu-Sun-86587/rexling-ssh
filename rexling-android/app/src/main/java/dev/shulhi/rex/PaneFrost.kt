@@ -8,8 +8,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -31,6 +33,7 @@ import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.glass.GlassOptics
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.OpticalSizeValue
+import dev.chrisbanes.haze.glass.SurfaceProfile
 import dev.chrisbanes.haze.glass.hazeGlass
 
 /** Refract the terminal backdrop while keeping foreground controls crisp. */
@@ -93,6 +96,47 @@ import dev.chrisbanes.haze.glass.hazeGlass
         .then(outline)
 }
 
+@Composable
+internal fun Modifier.paneIndicatorGlass(
+    haze: HazeState, shape: RoundedCornerShape, blur: Dp = 3.dp,
+    tintOpacity: Float? = null, tint: Color? = null, standaloneShadow: Boolean = true,
+): Modifier {
+    val scheme = MaterialTheme.colorScheme
+    val surface = scheme.surface
+    val dark = surface.luminance() < .45f
+    val resolvedTint = tint ?: lerp(surface, Color.White, if (dark) .16f else .5f)
+    val fallback = tint ?: lerp(surface, Color.White, if (dark) .13f else .35f)
+    val style = remember(surface, resolvedTint, fallback, dark, shape, blur, tintOpacity) {
+        GlassStyle.clear.then {
+            shape(shape)
+            backgroundColor(surface)
+            tint(resolvedTint.copy(alpha = tintOpacity ?: if (dark) .34f else .27f))
+            fallbackColor(fallback)
+            optics {
+                copy(
+                    blurRadius = OpticalSizeValue.Fixed(blur),
+                    refractionDisplacement = 18.dp,
+                    depth = OpticalSizeValue.Fixed(.48f),
+                )
+            }
+            surfaceProfile(SurfaceProfile.Lip)
+            lightPosition(Alignment.TopStart)
+            specularIntensity(.68f)
+            chromaticAberrationStrength(0f)
+            edgeOutline(Color.Black.copy(alpha = if (dark) .24f else .13f), .5.dp)
+            rimHighlight(if (dark) .29f else .40f, .9.dp, .25f)
+        }
+    }
+    val shadow = if (dark || !standaloneShadow) Modifier else Modifier.shadow(
+        elevation = 4.dp, shape = shape, clip = false,
+        ambientColor = Color.Black.copy(alpha = .32f),
+        spotColor = Color.Black.copy(alpha = .44f),
+    )
+    return then(shadow).clip(shape).hazeGlass(
+        HazeInput.Sources(haze, retention = HazeSourceRetention.ClearWhenUnavailable), style,
+    )
+}
+
 @Composable internal fun Modifier.controlPillFrost(
     haze: HazeState?,
     shape: Shape,
@@ -120,17 +164,6 @@ import dev.chrisbanes.haze.glass.hazeGlass
     return paneFrost(haze, shape, edge = edge, opacity = .68f.takeIf { dark },
         darkOutline = edgeLighting, edgeLighting = edgeLighting)
 }
-
-@Composable internal fun Modifier.paneSelectionFrost(
-    haze: HazeState,
-    shape: Shape,
-    edgeLighting: Boolean = true,
-): Modifier =
-    if (MaterialTheme.colorScheme.surface.luminance() < .45f) {
-        controlPillFrost(haze, shape, edgeLighting = edgeLighting)
-    } else {
-        paneCaptionFrost(haze, shape, edgeLighting = edgeLighting)
-    }
 
 internal const val DrawerFrostOpacity = .70f
 

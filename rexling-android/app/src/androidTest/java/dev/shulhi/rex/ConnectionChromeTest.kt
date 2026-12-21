@@ -55,6 +55,7 @@ class ConnectionChromeTest {
         val pill=ui.onNodeWithTag("Takeover pill").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(header.bottom+headerGap,pill.top,1f)
         assertEquals(header.right-endGap,pill.right,1f)
+        assertTrue("Takeover pill should stay compact",pill.height<with(ui.density) {32.dp.toPx()})
         ui.runOnIdle {cornerClearance.value=44.dp}
         val belowControls=ui.onNodeWithTag("Takeover pill").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(pill.top+with(ui.density) {44.dp.toPx()},belowControls.top,1f)
@@ -117,13 +118,16 @@ class ConnectionChromeTest {
 
     @Test fun reconnectNoticeMakesPausedInputAndRetryExplicit() {
         val feedback=mutableStateOf(ConnectionFeedback(ConnectionNoticeKind.OFFLINE,"Your phone is offline."));var retries=0
-        ui.setContent {MaterialTheme {ConnectionNotice(feedback.value,{retries++})}}
+        ui.setContent {MaterialTheme {ConnectionNotice(feedback.value,{retries++},Modifier.testTag("Top connection bubbles"))}}
         ui.onNodeWithText("Waiting for network").assertIsDisplayed()
         ui.onNodeWithText("Retry").assertDoesNotExist()
         ui.runOnIdle {feedback.value=ConnectionFeedback(ConnectionNoticeKind.RECONNECTING)}
         ui.onNodeWithText("Reconnecting… · Input paused").assertIsDisplayed()
         ui.onNodeWithText("Retry").assertDoesNotExist()
+        val bubbles=ui.onNodeWithTag("Top connection bubbles")
+        assertTrue("Reconnecting should stay compact",bubbles.fetchSemanticsNode().boundsInRoot.height<with(ui.density) {34.dp.toPx()})
         ui.runOnIdle {feedback.value=ConnectionFeedback(ConnectionNoticeKind.FAILED)}
+        assertTrue("Retry should stay compact",bubbles.fetchSemanticsNode().boundsInRoot.height<with(ui.density) {34.dp.toPx()})
         ui.onNodeWithText("Retry").performClick();ui.runOnIdle {assertEquals(1,retries)}
     }
 }

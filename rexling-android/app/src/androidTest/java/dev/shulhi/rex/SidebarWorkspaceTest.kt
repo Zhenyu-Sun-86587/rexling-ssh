@@ -103,24 +103,27 @@ class SidebarWorkspaceTest {
 
     @Test fun activeTabRowShowsTheSameDrawerGlassAsInactiveTabs() {
         val workspaceColor=mutableStateOf(Color.Gray)
+        val selected=mutableStateOf("fish")
         ui.setContent {
             RexTheme(true,ThemeCatalog.defaults[0]) {
                 SidebarWorkspace(TabBarPosition.LEFT,true,{},drawer={width->
                     val tabs=listOf("fish","bash").map {WindowItem(it,it,listOf(BlockItem(it,it)))}
-                    TerminalTabRail(tabs,"fish",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.TITLES,
+                    TerminalTabRail(tabs,selected.value,true,{selected.value=it}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.TITLES,
                         drawerWidth=width) {}
                 }) {
                     Box(Modifier.fillMaxSize().background(workspaceColor.value))
                 }
             }
         }
+        fun tab(title: String)=ui.onNodeWithContentDescription("Tab $title,",substring=true)
         fun rowColor(title: String): Color {
-            val tab=ui.onNodeWithContentDescription("Tab $title,",substring=true)
-            val pixels=tab.captureToImage().toPixelMap()
+            val pixels=tab(title).captureToImage().toPixelMap()
             return pixels[(pixels.width*.8f).toInt(),pixels.height/2]
         }
         val grayBackdrop=rowColor("fish")
         assertEquals(rowColor("bash"),grayBackdrop)
+        ui.runOnIdle {selected.value="bash"}
+        assertEquals(rowColor("bash"),rowColor("fish"))
         ui.runOnIdle {workspaceColor.value=Color.Black}
         val darkBackdrop=rowColor("fish")
         assertEquals(rowColor("bash"),darkBackdrop)
