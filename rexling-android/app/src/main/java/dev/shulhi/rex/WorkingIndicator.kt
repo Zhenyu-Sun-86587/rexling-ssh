@@ -19,7 +19,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -47,7 +49,21 @@ internal fun DrawScope.drawTabMarker(
     if(fraction==0f) return
     val fill=if(vertical) size.copy(height=size.height*fraction) else size.copy(width=size.width*fraction)
     val start=if(vertical) origin.copy(y=origin.y+size.height-fill.height) else origin
-    drawRoundRect(color.copy(alpha=brightness),start,fill,CornerRadius(fill.minDimension/2f))
+    if(fill.isEmpty()) return
+
+    val radius=fill.minDimension/2f
+    val top=lerp(color,Color.White,.30f).copy(alpha=brightness)
+    val edge=lerp(color,Color.Black,.20f).copy(alpha=brightness)
+    val body=Brush.verticalGradient(
+        0f to top,
+        .45f to color.copy(alpha=brightness),
+        1f to lerp(color,Color.Black,.13f).copy(alpha=brightness),
+        startY=start.y,endY=start.y+fill.height,
+    )
+    drawRoundRect(body,start,fill,CornerRadius(radius))
+    val stroke=minOf(.45.dp.toPx(),radius)
+    drawRoundRect(edge.copy(alpha=.52f*brightness),start+Offset(stroke/2f,stroke/2f),
+        Size(fill.width-stroke,fill.height-stroke),CornerRadius(radius-stroke/2f),style=Stroke(stroke))
 }
 
 

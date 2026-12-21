@@ -112,6 +112,12 @@ class PaneChromeTest {
 
         val inset=with(ui.density) {1.dp.roundToPx()}
         val center=active.height/2
+        val markerCenter=with(ui.density) {(if(style==TabRailStyle.ICONS) 6.5.dp else 8.dp).roundToPx()}
+        val shadeOffset=with(ui.density) {7.dp.roundToPx()}
+        val top=active[markerCenter,center-shadeOffset]
+        val bottom=active[markerCenter,center+shadeOffset]
+        assertTrue("The accent marker should be lighter toward its top: $top to $bottom",top.red>bottom.red+.06f)
+
         val startingRim=active[inset,center]
         assertTrue("The selected tab should have an accent beside its marker: $startingRim",
             startingRim.blue>startingRim.red+.15f && startingRim.red<inactive[inset,center].red-.15f)

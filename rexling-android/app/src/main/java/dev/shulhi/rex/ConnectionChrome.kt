@@ -170,7 +170,8 @@ internal fun connectionFeedback(
         if(host==null) TransferNoticeSurface(announce,hazeState,
             container=container,ink=ink,title=null,shape=if(floatingPill) CircleShape else NoticeCardShape,
             opacity=pillOpacity.takeIf {floatingPill},edge=floatingPill,content=notice)
-        else Surface(announce.widthIn(max=280.dp),shape=NoticeCardShape,color=container,contentColor=ink,content=notice)
+        else Surface(announce.widthIn(max=280.dp),shape=NoticeCardShape,
+            color=if(kind.working) Color.Transparent else container,contentColor=ink,content=notice)
         if(separateRetry) {
             FrostedNoticeButton("Retry",hazeState,container,accentInk,pillOpacity,onRetry)
         }

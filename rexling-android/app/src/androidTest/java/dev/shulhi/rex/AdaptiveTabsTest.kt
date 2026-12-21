@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalConfiguration
@@ -226,8 +227,8 @@ class AdaptiveTabsTest {
             val pixels=tab(0).captureToImage().toPixelMap()
             val y=pixels.height-centerOffset
             val center=pixels[pixels.width/2,y]
-            assertEquals(center,pixels[pixels.width/4,y])
-            assertEquals(center,pixels[pixels.width*3/4,y])
+            assertCloseMarkerColor(center,pixels[pixels.width/4,y])
+            assertCloseMarkerColor(center,pixels[pixels.width*3/4,y])
             assertNotEquals("There should be space beside the marker",center,pixels[0,y])
             assertNotEquals("The corner should be rounded",center,pixels[leadingInset,pixels.height-topOffset])
             return center
@@ -279,12 +280,20 @@ class AdaptiveTabsTest {
         ui.mainClock.autoAdvance=false
         tab(1).performClick()
         ui.mainClock.advanceTimeBy(120)
-        assertEquals(color,rail.captureToImage().toPixelMap()[x,y])
+        assertCloseMarkerColor(color,rail.captureToImage().toPixelMap()[x,y])
         ui.mainClock.advanceTimeBy(320)
         val settled=rail.captureToImage().toPixelMap()
         assertNotEquals(color,settled[x,y])
-        assertEquals(color,settled[x,(bounds(1).center.y-origin).toInt()])
+        assertCloseMarkerColor(color,settled[x,(bounds(1).center.y-origin).toInt()])
         ui.mainClock.autoAdvance=true
+    }
+
+    private fun assertCloseMarkerColor(expected: Color,actual: Color) {
+        // A stretched gradient can shift the sampled accent slightly or dither by one color step.
+        assertEquals(expected.red,actual.red,.025f)
+        assertEquals(expected.green,actual.green,.025f)
+        assertEquals(expected.blue,actual.blue,.025f)
+        assertEquals(expected.alpha,actual.alpha,.01f)
     }
 
     @Test fun theBottomTabBarDrawsAnEdgeToEdgeTopDivider() {

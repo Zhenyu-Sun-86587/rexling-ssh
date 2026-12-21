@@ -100,20 +100,19 @@ class ConnectionChromeTest {
         ui.runOnIdle {assertEquals(1,retries)}
     }
 
-    @Test fun centeredReconnectCardKeepsItsSolidFillOverColoredTerminalContent() {
-        var container=Color.Unspecified
+    @Test fun centeredReconnectLeavesTheTerminalBackgroundVisible() {
         ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
-            container=MaterialTheme.colorScheme.surface
             val haze=remember {HazeState()}
             Box(Modifier.size(320.dp,180.dp)) {
                 Box(Modifier.fillMaxSize().hazeSource(haze).background(Color.Green))
                 ConnectionNotice(ConnectionFeedback(ConnectionNoticeKind.RECONNECTING),{},
-                    modifier=Modifier.align(Alignment.Center).testTag("Centered connection card"),
+                    modifier=Modifier.align(Alignment.Center).testTag("Centered connection notice"),
                     hazeState=haze,host=ServerProfile("mac","Mac","https://mac.example"))
             }
         }}
-        val card=ui.onNodeWithTag("Centered connection card").assertIsDisplayed().captureToImage().toPixelMap()
-        assertEquals(container,card[card.width/4,6])
+        val notice=ui.onNodeWithTag("Centered connection notice").assertIsDisplayed().captureToImage().toPixelMap()
+        assertEquals(Color.Green,notice[notice.width/4,6])
+        ui.onNodeWithText("Reconnecting…").assertIsDisplayed()
     }
 
     @Test fun reconnectNoticeMakesPausedInputAndRetryExplicit() {
