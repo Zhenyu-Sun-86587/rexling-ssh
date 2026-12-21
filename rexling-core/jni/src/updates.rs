@@ -44,19 +44,57 @@ pub struct WireBase {
     key: String,
     frame: Option<Arc<Frame>>,
     pane_frames: VecDeque<(String, Arc<Frame>)>,
+    // Keep the exact revision and preview deltas across a buffer-growth retry.
+    pending: Option<(u64, Vec<u8>)>,
 }
-fn u16le(out: &mut Vec<u8>, v: u16) {
-    out.extend(v.to_le_bytes());
+// A single encoder serves both JNI callers. The usual path writes straight
+// into the caller's buffer, spilling only when the packet cannot fit.
+#[derive(Default)]
+struct PacketSink<'a> {
+    direct: &'a mut [u8],
+    len: usize,
+    overflow: Option<Vec<u8>>,
 }
-fn u32le(out: &mut Vec<u8>, v: u32) {
-    out.extend(v.to_le_bytes());
+
+impl PacketSink<'_> {
+    fn push(&mut self, byte: u8) {
+        self.extend_from_slice(&[byte]);
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        let end = self.len + bytes.len();
+        if let Some(space) = self.direct.get_mut(self.len..end) {
+            space.copy_from_slice(bytes);
+        } else {
+            self.append_overflow(bytes, end);
+        }
+        self.len = end;
+    }
+
+    #[cold]
+    fn append_overflow(&mut self, bytes: &[u8], end: usize) {
+        let packet = self.overflow.get_or_insert_with(|| {
+            let mut packet = Vec::with_capacity(end);
+            packet.extend_from_slice(&self.direct[..self.len]);
+            packet
+        });
+        packet.extend_from_slice(bytes);
+    }
 }
-fn u64le(out: &mut Vec<u8>, v: u64) {
-    out.extend(v.to_le_bytes());
+
+fn u16le(out: &mut PacketSink<'_>, v: u16) {
+    out.extend_from_slice(&v.to_le_bytes());
 }
-fn text(out: &mut Vec<u8>, v: &str) {
+fn u32le(out: &mut PacketSink<'_>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn u64le(out: &mut PacketSink<'_>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn text(out: &mut PacketSink<'_>, v: &str) {
     u32le(out, v.len() as u32);
-    out.extend(v.as_bytes());
+    out.extend_from_slice(v.as_bytes());
 }
 fn rgb(v: [u8; 3]) -> u32 {
     0xff000000 | ((v[0] as u32) << 16) | ((v[1] as u32) << 8) | v[2] as u32
@@ -82,15 +120,28 @@ fn checked_shift(old: &[Arc<[Cell]>], next: &[Arc<[Cell]>], shift: i64) -> i16 {
     let same = overlap.iter().filter(|y| same_row(&old[(**y + shift) as usize], &next[**y as usize])).count();
     if same * 2 >= overlap.len() {shift as i16} else {0}
 }
-fn encode_row(out: &mut Vec<u8>, row: &[Cell]) {
+fn encode_row(out: &mut PacketSink<'_>, row: &[Cell]) {
     u16le(out, row.len() as u16);
     for cell in row {
-            u16le(out, cell.x);
-            out.push(cell.width);
-            u32le(out, cell.attributes);
-            u32le(out, rgb(cell.foreground));
-            u32le(out, rgb(cell.background));
-            text(out, &cell.text);
+            let glyph = cell.text.as_bytes();
+            // Fixed RXT8 cell header followed by UTF-8. Batch the common
+            // one-byte glyph with its header into a single buffer write.
+            let mut bytes = [0; 20];
+            bytes[..2].copy_from_slice(&cell.x.to_le_bytes());
+            bytes[2] = cell.width;
+            bytes[3..7].copy_from_slice(&cell.attributes.to_le_bytes());
+            bytes[7..11].copy_from_slice(&rgb(cell.foreground).to_le_bytes());
+            bytes[11..15].copy_from_slice(&rgb(cell.background).to_le_bytes());
+            bytes[15..19].copy_from_slice(&(glyph.len() as u32).to_le_bytes());
+            if let [byte] = glyph {
+                bytes[19] = *byte;
+                out.extend_from_slice(&bytes);
+            } else {
+                out.extend_from_slice(&bytes[..19]);
+                if !glyph.is_empty() {
+                    out.extend_from_slice(glyph);
+                }
+            }
         }
         // Sparse contiguous link ranges keep ordinary rows cheap.
         let mut links: Vec<(u16, u16, &str)> = Vec::new();
@@ -116,15 +167,15 @@ fn encode_row(out: &mut Vec<u8>, row: &[Cell]) {
             text(out, uri);
         }
 }
-fn encode_frame(out: &mut Vec<u8>, frame: &Frame, previous: Option<&Frame>) {
+fn encode_frame(out: &mut PacketSink<'_>, frame: &Frame, previous: Option<&Frame>) {
     out.push(if previous.is_some() { 2 } else { 3 });
     u16le(out, frame.columns);
     u16le(out, frame.rows);
     let (x, y) = frame
         .cursor
         .map_or((-1, -1), |(x, y)| (i32::from(x), i32::from(y)));
-    out.extend(x.to_le_bytes());
-    out.extend(y.to_le_bytes());
+    out.extend_from_slice(&x.to_le_bytes());
+    out.extend_from_slice(&y.to_le_bytes());
     u32le(out, rgb(frame.foreground));
     u32le(out, rgb(frame.background));
     for v in [
@@ -141,7 +192,7 @@ fn encode_frame(out: &mut Vec<u8>, frame: &Frame, previous: Option<&Frame>) {
     // RXT5 shift: content moved by `shift` rows (positive: up). The decoder
     // moves its rows first, so only rows that are really new are sent.
     let shift = old.zip(previous).map_or(0, |(old, previous)| row_shift(old, next, previous, frame));
-    out.extend(shift.to_le_bytes());
+    out.extend_from_slice(&shift.to_le_bytes());
     let base = |y: usize| -> Option<&Arc<[Cell]>> {
         let old = old?;
         let from = y as i64 + i64::from(shift);
@@ -193,7 +244,7 @@ fn encode_frame(out: &mut Vec<u8>, frame: &Frame, previous: Option<&Frame>) {
         u64le(out, p.image.generation);
         out.push(p.layer as u8);
         for v in [p.z, p.col, p.row] {
-            out.extend(v.to_le_bytes());
+            out.extend_from_slice(&v.to_le_bytes());
         }
         for v in [p.ox, p.oy, p.width, p.height, p.sx, p.sy, p.sw, p.sh] {
             u32le(out, v);
@@ -201,16 +252,53 @@ fn encode_frame(out: &mut Vec<u8>, frame: &Frame, previous: Option<&Frame>) {
     }
     // RXT7: input/IME anchoring is independent of whether the cursor is drawn.
     let (x,y)=frame.cursor_position.map_or((-1,-1),|(x,y)|(i32::from(x),i32::from(y)));
-    out.extend(x.to_le_bytes());out.extend(y.to_le_bytes());
+    out.extend_from_slice(&x.to_le_bytes());out.extend_from_slice(&y.to_le_bytes());
 }
 pub fn encode(state: &mut Shared, after: u64) -> Vec<u8> {
+    if let Some((base, packet)) = state.wire.pending.take() {
+        if base == after {
+            return packet;
+        }
+    }
+    let mut sink = PacketSink::default();
+    encode_packet(state, after, &mut sink);
+    sink.overflow.unwrap_or_default()
+}
+
+/// A negative result is the required capacity. Retrying with the same
+/// receiver revision returns the original packet even if rendering advanced.
+pub fn read_into(state: &mut Shared, after: u64, dst: &mut [u8]) -> anyhow::Result<i32> {
+    if let Some((base, packet)) = state.wire.pending.take() {
+        if base == after {
+            let size = i32::try_from(packet.len())?;
+            return if let Some(space) = dst.get_mut(..packet.len()) {
+                space.copy_from_slice(&packet);
+                Ok(size)
+            } else {
+                state.wire.pending = Some((base, packet));
+                Ok(-size)
+            };
+        }
+    }
+    let mut sink = PacketSink { direct: dst, ..PacketSink::default() };
+    encode_packet(state, after, &mut sink);
+    let size = i32::try_from(sink.len)?;
+    if let Some(packet) = sink.overflow {
+        state.wire.pending = Some((after, packet));
+        Ok(-size)
+    } else {
+        Ok(size)
+    }
+}
+
+fn encode_packet(state: &mut Shared, after: u64, out: &mut PacketSink<'_>) {
     if after >= state.revision {
-        return Vec::new();
+        return;
     }
     let base = &state.wire;
     let reset = after != base.revision || base.key != state.key;
-    let mut out = b"RXT8".to_vec();
-    u64le(&mut out, state.revision);
+    out.extend_from_slice(b"RXT8");
+    u64le(out, state.revision);
     let previews: Vec<_> = std::mem::take(&mut state.pending_previews)
         .into_iter()
         .take(32)
@@ -222,9 +310,9 @@ pub fn encode(state: &mut Shared, after: u64) -> Vec<u8> {
         if activity_changed {
             metadata["activity"] = state.activity.as_ref().clone();
         }
-        text(&mut out, &metadata.to_string());
+        text(out, &metadata.to_string());
     } else {
-        text(&mut out, "");
+        text(out, "");
     }
     match &state.frame {
         None => out.push(1),
@@ -242,10 +330,10 @@ pub fn encode(state: &mut Shared, after: u64) -> Vec<u8> {
                 .frame
                 .as_ref()
                 .filter(|old| !reset && old.columns == frame.columns && old.rows == frame.rows);
-            encode_frame(&mut out, frame, previous.map(Arc::as_ref));
+            encode_frame(out, frame, previous.map(Arc::as_ref));
         }
     }
-    u16le(&mut out, previews.len() as u16);
+    u16le(out, previews.len() as u16);
     // Retain the last transmitted frame for each pane. JNI can coalesce any number of
     // native updates, so deltas must use the receiver's frame, not the last rendered one.
     let mut pane_frames = if after == base.revision {
@@ -254,11 +342,11 @@ pub fn encode(state: &mut Shared, after: u64) -> Vec<u8> {
         VecDeque::new()
     };
     for (id, frame) in previews {
-        text(&mut out, &id);
+        text(out, &id);
         let previous = pane_frames.iter().position(|(key, _)| *key == id)
             .and_then(|index| pane_frames.remove(index)).map(|(_, frame)| frame);
         let previous = previous.as_deref().filter(|old| old.columns == frame.columns && old.rows == frame.rows);
-        encode_frame(&mut out, &frame, previous);
+        encode_frame(out, &frame, previous);
         pane_frames.push_back((id, frame));
         if pane_frames.len() > 16 {
             pane_frames.pop_front();
@@ -271,8 +359,8 @@ pub fn encode(state: &mut Shared, after: u64) -> Vec<u8> {
         key: state.key.clone(),
         frame: state.frame.clone(),
         pane_frames,
+        pending: None,
     };
-    out
 }
 #[cfg(test)]
 mod tests {
@@ -296,6 +384,12 @@ mod tests {
 mod wire_tests {
     use super::*;
     use std::collections::BTreeMap;
+    fn frame_bytes(frame: &Frame, previous: Option<&Frame>) -> Vec<u8> {
+        let mut sink = PacketSink::default();
+        encode_frame(&mut sink, frame, previous);
+        sink.overflow.unwrap()
+    }
+
     fn frame() -> Frame {
         Frame {
             columns: 100,
@@ -333,16 +427,52 @@ mod wire_tests {
         }
     }
     #[test]
+    fn direct_buffer_matches_packets_and_retries_the_same_previews_after_growth() {
+        let make_state = || Shared {
+            revision: 7,
+            json: "{}".into(),
+            activity: Arc::default(),
+            pending_previews: BTreeMap::from([("other".into(), Arc::new(frame()))]),
+            frame: Some(Arc::new(frame())),
+            key: "a".into(),
+            wire: WireBase::default(),
+        };
+        let mut legacy = make_state();
+        let expected = encode(&mut legacy, 0);
+        let mut state = make_state();
+        let mut exact = vec![0; expected.len()];
+        assert_eq!(read_into(&mut state, 0, &mut exact).unwrap() as usize, expected.len());
+        assert_eq!(exact, expected);
+        assert_eq!(read_into(&mut state, 7, &mut exact).unwrap(), 0);
+
+        let mut state = make_state();
+        let mut short = [0; 32];
+        let required = -(expected.len() as i32);
+        assert_eq!(read_into(&mut state, 0, &mut short).unwrap(), required);
+        state.revision = 8;
+        state.pending_previews.insert("new".into(), Arc::new(frame()));
+        assert_eq!(read_into(&mut state, 0, &mut short).unwrap(), required);
+        assert_eq!(read_into(&mut state, 0, &mut exact).unwrap(), -required);
+        assert_eq!(exact, expected);
+
+        legacy.revision = 8;
+        legacy.pending_previews.insert("new".into(), Arc::new(frame()));
+        let expected_next = encode(&mut legacy, 7);
+        let size = read_into(&mut state, 7, &mut exact).unwrap() as usize;
+        assert_eq!(&exact[..size], expected_next);
+    }
+
+    #[test]
     fn cursor_only_changes_encode_without_repeating_rows() {
         let old=frame();let mut next=frame();next.cursor_style=0;next.cursor_blinking=true;
-        let mut bytes=Vec::new();encode_frame(&mut bytes,&next,Some(&old));
+        let bytes = frame_bytes(&next, Some(&old));
         // Geometry 4, cursor 8, colors 8, scroll 24, input 1, cursor flags 1.
         assert_eq!(bytes[46],4);
         assert_eq!(u16::from_le_bytes(bytes[49..51].try_into().unwrap()),0);
     }
     #[test] fn hidden_cursor_position_is_carried_without_drawing_a_cursor_or_resending_rows() {
         let old=frame();let mut next=frame();next.cursor=None;next.cursor_position=Some((4,6));
-        let mut bytes=Vec::new();encode_frame(&mut bytes,&next,Some(&old));
+        let bytes = frame_bytes(&next, Some(&old));
         assert_eq!(i32::from_le_bytes(bytes[5..9].try_into().unwrap()),-1);
         assert_eq!(u16::from_le_bytes(bytes[49..51].try_into().unwrap()),0);
         assert_eq!(&bytes[bytes.len()-8..],&[4,0,0,0,6,0,0,0]);
@@ -413,8 +543,7 @@ mod wire_tests {
         assert_eq!(&delta[12..19], &[0, 0, 0, 0, 0, 1, 0]); // Metadata omitted and main frame unchanged.
         let flag = 19 + 4 + "right".len();
         assert_eq!(delta[flag], 2);
-        let mut old_frame = Vec::new();
-        encode_frame(&mut old_frame, &changed, None);
+        let old_frame = frame_bytes(&changed, None);
         assert!(delta.len() < old_frame.len() / 20);
 
         state.revision = 4;
@@ -427,8 +556,7 @@ mod wire_tests {
         state.pending_previews.insert("right".into(), changed);
         let reset = encode(&mut state, 3);
         let metadata = u32::from_le_bytes(reset[12..16].try_into().unwrap()) as usize;
-        let mut main_full = Vec::new();
-        encode_frame(&mut main_full, &original, None);
+        let main_full = frame_bytes(&original, None);
         assert_eq!(reset[16 + metadata + main_full.len() + 2 + 4 + "right".len()], 3);
         println!("one-row mirror update: {} bytes (full frame), {} bytes (JNI packet)", old_frame.len(), delta.len());
     }
@@ -534,11 +662,11 @@ mod wire_tests {
     fn ordinary_typing_reuses_unchanged_overscan_without_resending_history() {
         let mut old=frame();old.above=vec![old.cell_rows[0].clone()];old.below=vec![old.cell_rows[0].clone()];
         let mut next=frame();next.above=old.above.clone();next.below=old.below.clone();next.cursor=Some((1,0));
-        let mut delta=Vec::new();encode_frame(&mut delta,&next,Some(&old));
+        let delta = frame_bytes(&next, Some(&old));
         // Fixed frame header through changed-row count is 51 bytes. No cell
         // changed here, so the two overscan retain markers immediately follow it.
         assert_eq!(&delta[51..53],&[255,255]);
-        let mut full=Vec::new();encode_frame(&mut full,&next,None);
+        let full = frame_bytes(&next, None);
         assert!(delta.len()*10<full.len());
     }
     #[test]

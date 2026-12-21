@@ -256,6 +256,7 @@ internal class RexConnection(application: Application, private val scope: Corout
             command("activity_seen","items" to seen)
             pollJob = scope.launch(Dispatchers.IO) {
                 val decoder=TerminalUpdates()
+                val packets = TerminalUpdateBuffer()
                 while (!closed) {
                     if (!foreground) { delay(500); continue }
                     val update=NativeBridge.awaitUpdate(handle,decoder.revision,250)
@@ -263,7 +264,12 @@ internal class RexConnection(application: Application, private val scope: Corout
                     if(update>decoder.revision) {
                         try {
                             android.os.Trace.beginSection("Rexlet.decodeUpdate")
-                            val decoded=try {decoder.decodeUpdate(NativeBridge.readUpdate(handle,decoder.revision))} finally {android.os.Trace.endSection()}
+                            val decoded = try {
+                                val packet = packets.read(handle, decoder.revision) ?: continue
+                                decoder.decodeUpdate(packet)
+                            } finally {
+                                android.os.Trace.endSection()
+                            }
                             android.os.Trace.beginSection("Rexlink.ready.$handle.${decoder.revision}");android.os.Trace.endSection()
                             withContext(Dispatchers.Main.immediate) {
                                 val next=when(decoded) {
