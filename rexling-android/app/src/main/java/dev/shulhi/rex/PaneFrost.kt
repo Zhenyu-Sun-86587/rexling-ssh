@@ -190,9 +190,12 @@ internal const val DrawerFrostOpacity = .70f
 internal fun collapsedChromeTint(surface: Color): Color =
     if (surface.luminance() < .45f) lerp(surface, Color.White, .10f) else surface
 
-@Composable internal fun Modifier.collapsedChromeFrost(haze: HazeState, surface: Color): Modifier =
-    chromeBlur(haze, collapsedChromeTint(surface),
-        opacity = if (surface.luminance() < .45f) .55f else .40f, radius = 8.dp)
+@Composable internal fun Modifier.collapsedChromeFrost(
+    haze: HazeState, surface: Color, radius: Dp = 8.dp,
+    performanceMode: HazePerformanceMode = HazePerformanceMode.Default,
+): Modifier = chromeBlur(haze, collapsedChromeTint(surface),
+    opacity = if (surface.luminance() < .45f) .55f else .40f, radius = radius,
+    performanceMode = performanceMode)
 
 @Composable internal fun Modifier.chromeBlur(
     haze: HazeState, tint: Color, opacity: Float, radius: Dp = 20.dp, desaturate: Boolean = true,

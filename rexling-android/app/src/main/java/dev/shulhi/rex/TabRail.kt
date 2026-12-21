@@ -160,7 +160,6 @@ private val LocalSidebarMoving=compositionLocalOf {false}
     val atStart=side==TabBarPosition.LEFT
     val direction=if(atStart!=rtl) 1f else -1f
     val scheme=MaterialTheme.colorScheme
-    val drawerTint=drawerGlassTint(scheme.surface)
     val captureSelection=LocalGlassEffects.current && !moving
     BackHandler(enabled=open,onBack=onClose)
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(if(visible) scheme.surfaceVariant else scheme.background)) {
@@ -187,9 +186,15 @@ private val LocalSidebarMoving=compositionLocalOf {false}
                 .graphicsLayer {translationX=-direction*size.width*(1f-progress.value)}
                 .clip(shape)
                 .pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false)}}) {
+                val drawerBlur=if(scheme.surface.luminance()<.45f) {
+                    Modifier.collapsedChromeFrost(backdrop,scheme.surface,radius=16.dp,
+                        performanceMode=HazePerformanceMode.Performance)
+                } else {
+                    Modifier.chromeBlur(backdrop,drawerGlassTint(scheme.surface),opacity=DrawerFrostOpacity,radius=16.dp,
+                        desaturate=false,performanceMode=HazePerformanceMode.Performance)
+                }
                 Box(Modifier.matchParentSize().then(if(captureSelection) Modifier.hazeSource(drawerBackdrop) else Modifier)
-                    .chromeBlur(backdrop,drawerTint,opacity=DrawerFrostOpacity,radius=16.dp,
-                        desaturate=false,performanceMode=HazePerformanceMode.Performance))
+                    .then(drawerBlur))
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Top+WindowInsetsSides.Bottom+
                         if(atStart) WindowInsetsSides.Start else WindowInsetsSides.End)).imePadding()) {

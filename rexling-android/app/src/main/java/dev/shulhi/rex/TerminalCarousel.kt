@@ -262,19 +262,18 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
         }
         }
         if(blocks.size>1) {
-            val indicatorSwipe=if(onHorizontalWheel!=null && visualId==liveBlock && programs[visualId]?.supportsHorizontalScroll==true) {
-                Modifier.draggable(
-                    state=rememberDraggableState {if(dragging && !settling) drag+=it},
-                    orientation=Orientation.Horizontal,enabled=!settling,
-                    onDragStarted={if(!settling) {dragging=true;toast=false}},
-                    onDragStopped={velocity->if(dragging && !settling) finish(drag,velocity)},
-                )
-            } else Modifier
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottomOverlayInset).fillMaxWidth().height(paneIndicatorStripHeight)
-                .then(indicatorSwipe).clickable(role=Role.Button,onClick=onPanes)
-                .semantics {contentDescription="Pane position indicator";stateDescription="Pane ${candidate+1} of ${blocks.size}"},contentAlignment=Alignment.Center) {
+            val indicatorControl=Modifier.draggable(
+                state=rememberDraggableState {if(dragging && !settling) drag+=it},
+                orientation=Orientation.Horizontal,enabled=!settling,
+                onDragStarted={if(!settling) {dragging=true;toast=false}},
+                onDragStopped={velocity->if(dragging && !settling) finish(drag,velocity)},
+            ).clickable(role=Role.Button,onClick=onPanes)
+                .semantics {contentDescription="Pane position indicator";stateDescription="Pane ${candidate+1} of ${blocks.size}"}
+                .then(if(blocks.size==2) Modifier.padding(horizontal=6.dp,vertical=2.dp) else Modifier)
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottomOverlayInset).fillMaxWidth()
+                .height(paneIndicatorStripHeight),contentAlignment=Alignment.Center) {
                 when(paneIndicatorStyle) {
-                    PaneIndicatorStyle.DOTS -> PanePositionIndicator(index,blocks.size,offset={-drag/stride})
+                    PaneIndicatorStyle.DOTS -> PanePositionIndicator(index,blocks.size,offset={-drag/stride},modifier=indicatorControl)
                     PaneIndicatorStyle.PROGRAM_ICONS -> {
                         val keyboardMovingOrOpen by remember(imeInsets,density) {
                             derivedStateOf {imeInsets.getBottom(density)>0}
@@ -291,7 +290,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                         }
                         ProgramPanePositionIndicator(index,blocks,programs,haze,
                             modifier=Modifier.align(if(keyboardOpen) Alignment.TopCenter else Alignment.Center)
-                                .offset {IntOffset(0,rebound.value.roundToInt())},offset={-drag/stride})
+                                .offset {IntOffset(0,rebound.value.roundToInt())}.then(indicatorControl),offset={-drag/stride})
                     }
                 }
             }

@@ -328,7 +328,7 @@ class PaneChromeTest {
         assertEquals(before,fixed.fetchSemanticsNode().boundsInRoot)
         val program=badge().fetchSemanticsNode().boundsInRoot
         assertEquals(before.center.x,program.center.x,1f)
-        assertTrue("Short labels should fit their content",program.width<before.width*.5f)
+        assertTrue("Short labels should fit their content",program.width<terminal.width*.5f)
         ui.runOnIdle {terminal.onPaneDrag?.invoke(-next,true)};ui.mainClock.advanceTimeByFrame()
         val opposite=badge().fetchSemanticsNode().boundsInRoot
         assertEquals(program.center.x,opposite.center.x,1f)
@@ -347,6 +347,22 @@ class PaneChromeTest {
         ui.onNodeWithContentDescription("Pane position indicator").performClick()
         ui.runOnIdle {assertEquals(1,opened)}
     }
+    @Test fun twoPaneIndicatorHasALocalTapTargetAndStillStartsASwipe() {
+        carousel(count=2)
+        val indicator=ui.onNodeWithContentDescription("Pane position indicator")
+        val target=indicator.fetchSemanticsNode().boundsInRoot
+        val paneWidth=terminal.width
+        assertTrue("The tap target should stay close to the two marks",target.width<paneWidth/3f)
+        indicator.performTouchInput {
+            swipe(center,center-Offset(paneWidth*.4f,0f))
+        }
+        ui.mainClock.advanceTimeBy(400)
+        ui.runOnIdle {
+            assertEquals(listOf("b"),selected)
+            assertEquals(0,opened)
+        }
+    }
+
     @Test fun theProgramLabelDoesNotOverlapTheReturnToLatestButton() {
         carousel(history=true)
         val dx=-terminal.width*.4f
