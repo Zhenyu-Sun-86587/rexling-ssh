@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 private const val TopNoticeFrostOpacity = .68f
+private val TopNoticeText=SettingsType.detail.copy(lineHeight=15.sp,letterSpacing=0.sp)
 
 internal enum class ConnectionNoticeKind(val title: String) {
     CONNECTING("Connecting…"),
@@ -113,8 +114,8 @@ internal fun connectionFeedback(
         host!=null->scheme.onSurface
         else->scheme.onPrimaryContainer
     }
-    val titleStyle=if(floatingPill) UploadPillText.copy(fontSize=10.sp,lineHeight=13.sp) else UploadPillText
-    val detailStyle=if(floatingPill) SettingsType.paneDetail.copy(fontSize=10.sp,lineHeight=13.sp) else SettingsType.paneDetail
+    val titleStyle=if(host==null) TopNoticeText.copy(fontWeight=FontWeight.SemiBold) else UploadPillText
+    val detailStyle=if(host==null) TopNoticeText else SettingsType.paneDetail
     val accentInk=if(darkPill) lerp(scheme.primary,ink,.35f) else if(floatingPill) scheme.primary else ink
     val detailInk=ink.copy(alpha=if(darkPill) .94f else .8f)
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -287,11 +288,11 @@ internal fun BoxScope.otherOwnerNoticePosition(headerOverlap: ()->Int,cornerClea
             Text(
                 "Sized by another client"+(dimensions?.let {" · ${it.first}×${it.second}"} ?: ""),
                 Modifier.weight(1f, fill=false),
-                fontSize=10.sp,lineHeight=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurface,
+                style=TopNoticeText,maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurface,
             )
             Text(
                 "Take over",Modifier.clickable(onClick=onTake).padding(vertical=6.dp),
-                fontSize=10.sp,lineHeight=13.sp,maxLines=1,fontWeight=FontWeight.SemiBold,color=colors.primary,
+                style=TopNoticeText,maxLines=1,fontWeight=FontWeight.SemiBold,color=colors.primary,
             )
         }
     }

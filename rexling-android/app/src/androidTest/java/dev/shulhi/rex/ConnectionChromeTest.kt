@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -32,7 +33,12 @@ class ConnectionChromeTest {
         val other=mutableStateOf(true);var takes=0;var capture=false
         ui.setContent {MaterialTheme {OtherOwnerNotice("b",other.value,true,67 to 25,{takes++},onVisibleChange={capture=it})}}
         ui.mainClock.autoAdvance=false;ui.mainClock.advanceTimeBy(450)
-        ui.onNodeWithText("Sized by another client · 67×25").assertIsDisplayed()
+        for(label in listOf("Sized by another client · 67×25","Take over")) {
+            val layouts=mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(label).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
+            assertEquals(12.sp,layouts.single().layoutInput.style.fontSize)
+        }
         ui.onNodeWithText("Take over").performClick();ui.runOnIdle {assertTrue(capture);assertEquals(1,takes);other.value=false}
         ui.mainClock.advanceTimeByFrame();ui.onNodeWithText("Take over").assertDoesNotExist();ui.runOnIdle {assertFalse(capture)}
     }
@@ -77,6 +83,7 @@ class ConnectionChromeTest {
         ui.onNodeWithText("Reconnecting… · Input paused").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
         val layout=layouts.single().layoutInput
+        assertEquals(12.sp,layout.style.fontSize)
         assertEquals(foreground,layout.style.color)
         assertEquals(foreground.copy(alpha=.94f),layout.text.spanStyles.last().item.color)
     }
@@ -95,6 +102,7 @@ class ConnectionChromeTest {
             val layouts=mutableListOf<TextLayoutResult>()
             ui.onNodeWithText(label).assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
+            assertEquals(12.sp,layouts.single().layoutInput.style.fontSize)
             assertEquals(expected,layouts.single().layoutInput.style.color)
         }
         ui.onNodeWithText("Retry").performClick()
