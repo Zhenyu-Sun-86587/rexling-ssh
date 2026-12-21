@@ -161,6 +161,7 @@ private val LocalSidebarMoving=compositionLocalOf {false}
     val direction=if(atStart!=rtl) 1f else -1f
     val scheme=MaterialTheme.colorScheme
     val drawerTint=drawerGlassTint(scheme.surface)
+    val captureSelection=LocalGlassEffects.current && !moving
     BackHandler(enabled=open,onBack=onClose)
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(if(visible) scheme.surfaceVariant else scheme.background)) {
         Box(Modifier.fillMaxSize().then(if(visible) Modifier.hazeSource(backdrop) else Modifier).graphicsLayer {
@@ -186,7 +187,7 @@ private val LocalSidebarMoving=compositionLocalOf {false}
                 .graphicsLayer {translationX=-direction*size.width*(1f-progress.value)}
                 .clip(shape)
                 .pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false)}}) {
-                Box(Modifier.matchParentSize().then(if(moving) Modifier else Modifier.hazeSource(drawerBackdrop))
+                Box(Modifier.matchParentSize().then(if(captureSelection) Modifier.hazeSource(drawerBackdrop) else Modifier)
                     .chromeBlur(backdrop,drawerTint,opacity=DrawerFrostOpacity,radius=16.dp,
                         desaturate=false,performanceMode=HazePerformanceMode.Performance))
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(
@@ -221,7 +222,7 @@ private fun Modifier.sidebarTabSelection(backdrop: HazeState,liveGlass: Boolean,
         paneIndicatorGlass(backdrop,SidebarTabSelectionShape,blur=4.dp,tintOpacity=.40f,
             tint=tone,standaloneShadow=shadow,refraction=12.dp,innerShadow=false)
     } else {
-        background(tone.copy(alpha=.70f),SidebarTabSelectionShape)
+        background(tone.copy(alpha=if(LocalGlassEffects.current) .70f else 1f),SidebarTabSelectionShape)
             .border(.5.dp,scheme.onSurface.copy(alpha=.12f),SidebarTabSelectionShape)
     }
 }
@@ -351,7 +352,8 @@ private const val sidebarTransitionMillis=180
     var dragWidth by remember(allowResize) {mutableStateOf<Dp?>(null)}
     val expandedFraction by animateFloatAsState(if(titles) 1f else 0f,tween(sidebarTransitionMillis),label="Tab rail width")
     val width=lerp(tabRailWidth(TabRailStyle.ICONS),dragWidth ?: preferredWidth,expandedFraction)
-    val selectionGlassEnabled=!LocalSidebarMoving.current && (expandedFraction==if(titles) 1f else 0f) && dragWidth==null
+    val selectionGlassEnabled=LocalGlassEffects.current && !LocalSidebarMoving.current &&
+        (expandedFraction==if(titles) 1f else 0f) && dragWidth==null
     val atStart=side==TabBarPosition.LEFT
     val atLeftEdge=atStart==(LocalLayoutDirection.current==LayoutDirection.Ltr)
     val tabAlignment=animateFloatAsState(if(hierarchy!=null) 0f else 1f,

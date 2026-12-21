@@ -433,6 +433,35 @@ class PaneChromeTest {
         assertTrue("Only the right segment should be lit: $idleLeft and $activeRight",activeRight.red>idleLeft.red+.07f)
     }
 
+    @Test fun glassEffectsOffUseSolidSurfacesOverTheTerminal() {
+        val enabled=mutableStateOf(false)
+        val backdrop=mutableStateOf(Color.Magenta)
+        ui.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalGlassEffects provides enabled.value) {
+                    val haze=remember {HazeState()}
+                    Box(Modifier.size(180.dp,120.dp).testTag("Glass test surface")) {
+                        Box(Modifier.fillMaxSize().hazeSource(haze).background(backdrop.value))
+                        Row(Modifier.align(Alignment.Center)) {
+                            Box(Modifier.size(60.dp).paneFrost(haze,androidx.compose.foundation.shape.CircleShape))
+                            Box(Modifier.size(60.dp).paneIndicatorGlass(haze,androidx.compose.foundation.shape.CircleShape))
+                        }
+                    }
+                }
+            }
+        }
+        fun colors(): List<Color> {
+            val pixels=ui.onNodeWithTag("Glass test surface").captureToImage().toPixelMap()
+            return listOf(pixels[pixels.width/3,pixels.height/2],pixels[pixels.width*2/3,pixels.height/2])
+        }
+        val solid=colors()
+        ui.runOnIdle {backdrop.value=Color.Green}
+        assertEquals(solid,colors())
+        ui.runOnIdle {enabled.value=true}
+        val frosted=colors()
+        assertTrue(frosted.zip(solid).all {(live,flat)->live.green-live.red>flat.green-flat.red+.08f})
+    }
+
     @Test fun singlePaneCornerPillShowsSplitFloatDockAndCloseInOneRow() {
         var floating by mutableStateOf(false)
         val actions=mutableListOf<String>()

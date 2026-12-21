@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +38,8 @@ import dev.chrisbanes.haze.glass.OpticalSizeValue
 import dev.chrisbanes.haze.glass.SurfaceProfile
 import dev.chrisbanes.haze.glass.hazeGlass
 
+internal val LocalGlassEffects=compositionLocalOf {true}
+
 /** Refract the terminal backdrop while keeping foreground controls crisp. */
 @Composable internal fun Modifier.paneFrost(
     haze: HazeState, shape: Shape, active: Boolean = false, darkSurface: Boolean = false,
@@ -48,6 +51,10 @@ import dev.chrisbanes.haze.glass.hazeGlass
     val scheme = MaterialTheme.colorScheme
     val surface = if (darkSurface) Color(0xff171a20) else scheme.surface
     val resolvedTint = tint ?: if (active) scheme.primaryContainer else surface
+    if (!LocalGlassEffects.current) {
+        return clip(shape).background(resolvedTint.copy(alpha=1f),shape)
+            .then(if(edge) Modifier.border(.5.dp,scheme.onSurface.copy(alpha=.10f),shape) else Modifier)
+    }
     val tintOpacity = opacity ?: if (darkSurface || tint != null) .60f else if (active) .46f else .32f
     val rounded = shape != RectangleShape
     val style = remember(surface, resolvedTint, tintOpacity, shape, blur, darkOutline, edgeLighting) {
@@ -108,6 +115,10 @@ internal fun Modifier.paneIndicatorGlass(
     val dark = surface.luminance() < .45f
     val resolvedTint = tint ?: lerp(surface, Color.White, if (dark) .16f else .5f)
     val fallback = tint ?: lerp(surface, Color.White, if (dark) .13f else .35f)
+    if (!LocalGlassEffects.current) {
+        return clip(shape).background((tint ?: scheme.surfaceVariant).copy(alpha=1f),shape)
+            .border(.5.dp,scheme.onSurface.copy(alpha=.14f),shape)
+    }
     val style = remember(surface, resolvedTint, fallback, dark, shape, blur, tintOpacity, refraction, innerShadow) {
         GlassStyle.clear.then {
             when (shape) {
@@ -153,7 +164,9 @@ internal fun Modifier.paneIndicatorGlass(
 ): Modifier {
     val surface = MaterialTheme.colorScheme.surface
     val tintOpacity = opacity ?: if (surface.luminance() < .45f) .66f else .50f
-    return if (haze != null) {
+    return if (!LocalGlassEffects.current) {
+        clip(shape).background(surface,shape)
+    } else if (haze != null) {
         paneFrost(haze, shape, edge = false, opacity = tintOpacity, blur = blur, darkOutline = false,
             edgeLighting = edgeLighting)
     } else {

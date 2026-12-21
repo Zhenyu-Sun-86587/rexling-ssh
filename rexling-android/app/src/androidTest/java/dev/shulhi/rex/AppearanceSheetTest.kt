@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +25,12 @@ class AppearanceSheetTest {
     @get:Rule val ui=createComposeRule()
     private val app=InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
     private val themes=ThemeCatalog.load(app)
+    private fun ViewModelStore.rexModel(key: String,preferenceName: String): RexModel =
+        ViewModelProvider(this,object: ViewModelProvider.Factory {
+            override fun <T: ViewModel> create(modelClass: Class<T>): T =
+                requireNotNull(modelClass.cast(RexModel(app,preferenceName)))
+        })[key,RexModel::class.java]
+
     @Test fun defaultRemainsFirstAndDarkThemeSelectionDoesNotChangeAppearanceMode() {
         var chosen="";var mode=Appearance.SYSTEM
         ui.setContent {MaterialTheme {AppearanceSheet(mode,themes,ThemeCatalog.defaults[1],ThemeCatalog.defaults[0],{mode=it},{chosen=it},onClose={})}}
@@ -30,6 +38,30 @@ class AppearanceSheetTest {
         ui.onNodeWithContentDescription("Theme Rexling Default").assertIsSelected()
         ui.onNodeWithContentDescription("Theme Abyssal Trench").performClick()
         ui.runOnIdle {assertEquals("abyssal-trench",chosen);assertEquals(Appearance.SYSTEM,mode)}
+    }
+    @Test fun glassEffectsToggleAppliesAndPersists() {
+        val name="rexlink-glass-test-${System.nanoTime()}"
+        val store=ViewModelStore()
+        lateinit var model: RexModel
+        ui.runOnUiThread {model=store.rexModel("first",name)}
+        try {
+            ui.setContent {
+                MaterialTheme {
+                    AppearanceSheet(model.appearance,themes,model.theme(false),model.theme(true),
+                        model::changeAppearance,model::chooseTheme,glassEffects=model.glassEffects,
+                        onGlassEffects=model::changeGlassEffects,onClose={})
+                }
+            }
+            val toggle=ui.onNodeWithText("Glass effects")
+            toggle.assertIsOn().performClick().assertIsOff()
+            ui.runOnUiThread {
+                val recreated=store.rexModel("recreated",name)
+                assertFalse(recreated.glassEffects)
+            }
+            toggle.performClick().assertIsOn()
+        } finally {
+            ui.runOnUiThread {store.clear();app.deleteSharedPreferences(name)}
+        }
     }
     @Test fun fontSizeChangesHalfAnSpAtATimeForTheSelectedWidth() {
         val sizes=mutableStateMapOf(TabWidthClass.NARROW to 8f,TabWidthClass.MEDIUM to 10f,TabWidthClass.WIDE to 12f)
@@ -56,7 +88,7 @@ class AppearanceSheetTest {
         try {
             main {
                 app.getSharedPreferences(name,0).edit().putInt("font_size",12).putInt("font_size_medium",13).apply()
-                val first=RexModel(app,name);store.put("theme",first)
+                val first=store.rexModel("theme",name)
                 assertEquals(mapOf(TabWidthClass.NARROW to 12f,TabWidthClass.MEDIUM to 13f,TabWidthClass.WIDE to 12f),first.fontSizes)
                 first.chooseTheme("merino-dark");first.chooseTheme("merino-light")
                 first.changeFontSize(TabWidthClass.NARROW,11.5f)
@@ -78,7 +110,7 @@ class AppearanceSheetTest {
                 assertTrue(first.neovimShortcutsEnabled)
                 first.enableNeovimShortcuts(false)
                 first.moveNeovimShortcut(androidx.compose.ui.geometry.Offset(.7f,.2f))
-                val second=RexModel(app,name);store.put("theme2",second)
+                val second=store.rexModel("theme2",name)
                 assertEquals("merino-dark",second.theme(true).id);assertEquals("merino-light",second.theme(false).id)
                 assertEquals(mapOf(TabWidthClass.NARROW to 11.5f,TabWidthClass.MEDIUM to 13f,TabWidthClass.WIDE to 20f),second.fontSizes)
                 assertEquals(Appearance.DARK,second.appearance)
@@ -90,10 +122,10 @@ class AppearanceSheetTest {
                 assertEquals(NeovimShortcutEffect.SPIN,second.neovimShortcutEffect)
                 assertFalse(second.neovimShortcutHaptics)
                 second.changeNeovimShortcutEffect(NeovimShortcutEffect.NONE)
-                val third=RexModel(app,name);store.put("theme3",third)
+                val third=store.rexModel("theme3",name)
                 assertEquals(NeovimShortcutEffect.NONE,third.neovimShortcutEffect)
                 app.getSharedPreferences(name,0).edit().putString("neovim_shortcut_effect","SHUTTER").apply()
-                val fourth=RexModel(app,name);store.put("theme4",fourth)
+                val fourth=store.rexModel("theme4",name)
                 assertEquals(NeovimShortcutEffect.EXPAND,fourth.neovimShortcutEffect)
                 assertFalse(second.neovimShortcutsEnabled)
                 assertEquals(androidx.compose.ui.geometry.Offset(.7f,.2f),second.neovimShortcutPosition)
@@ -106,8 +138,7 @@ class AppearanceSheetTest {
         val store=ViewModelStore()
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                val model=RexModel(app,name)
-                store.put("defaults",model)
+                val model=store.rexModel("defaults",name)
                 assertEquals(Appearance.LIGHT,model.appearance)
                 assertEquals("charcoal-atelier",model.theme(true).id)
                 assertEquals(mapOf(TabWidthClass.NARROW to 11f,TabWidthClass.MEDIUM to 11f,TabWidthClass.WIDE to 10.5f),model.fontSizes)

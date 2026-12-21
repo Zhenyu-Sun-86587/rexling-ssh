@@ -167,6 +167,7 @@ class MainActivity : ComponentActivity() {
             SideEffect {WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=!dark}
             CompositionLocalProvider(
                 LocalImmersiveStatusBar provides immersive,
+                LocalGlassEffects provides model.glassEffects,
                 LocalLaunchCursorVisible provides launchCursorVisible,
                 LocalLaunchLoadingPosition provides recordLaunchLoadingPosition,
                 LocalLaunchLatestTarget provides recordLaunchLatestTarget,
@@ -1028,7 +1029,9 @@ private enum class WorkspaceDrawer {
                         })
                 },openSessions=drawer==WorkspaceDrawer.SESSIONS)
             }
-            if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze) {popDrawer()}
+            if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),
+                model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
+                onGlassEffects=model::changeGlassEffects) {popDrawer()}
             if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {popDrawer()}
             if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionSheet(model.activeServer.label,ready,client::createSession,::popDrawer,::closeDrawers,workspaceHaze)
         }

@@ -143,6 +143,12 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         backgroundConnectionMinutes=minutes
         preferences.edit {putInt("background_connection_minutes",minutes)}
     }
+    internal var glassEffects by mutableStateOf(preferences.getBoolean("glass_effects",true))
+        private set
+    internal fun changeGlassEffects(enabled: Boolean) {
+        glassEffects=enabled
+        preferences.edit {putBoolean("glass_effects",enabled)}
+    }
     internal var immersiveStatusBar by mutableStateOf(preferences.getBoolean("immersive_status_bar",false))
         private set
     internal fun changeImmersiveStatusBar(value: Boolean) {
