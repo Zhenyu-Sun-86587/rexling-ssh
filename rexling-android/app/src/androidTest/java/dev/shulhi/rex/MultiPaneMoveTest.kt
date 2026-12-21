@@ -311,6 +311,7 @@ class MultiPaneMoveTest {
             }}
             ui.onAllNodesWithContentDescription("Pane actions, top left")[0].performClick()
             val grip=ui.onNodeWithContentDescription("Move pane").assertIsDisplayed()
+            ui.onNodeWithTag("Pane move glass").assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
             val zoom=ui.onNodeWithContentDescription("Zoom pane").assertIsDisplayed()
             val start=grip.fetchSemanticsNode().boundsInRoot
             assertTrue(start.right<zoom.fetchSemanticsNode().boundsInRoot.left)

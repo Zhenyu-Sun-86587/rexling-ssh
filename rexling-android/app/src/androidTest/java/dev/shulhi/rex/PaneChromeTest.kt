@@ -462,14 +462,12 @@ class PaneChromeTest {
             assertEquals(left.center.y,right.center.y,.5f)
             assertTrue(left.right<=right.left)
         }
+        ui.onNodeWithTag("Pane close glass").assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
         val (lastAction,close)=bounds.takeLast(2)
-        assertTrue("Close should have its own segment",close.left-lastAction.right>=with(ui.density) {12.dp.toPx()})
-        if (android.os.Build.VERSION.SDK_INT>=33) {
-            val center=Offset((lastAction.right+close.left)/2,lastAction.center.y)-origin
-            val pixels=host.captureToImage().toPixelMap()
-            val bridge=pixels[center.x.toInt(),center.y.toInt()]
-            assertTrue("Glass should bridge the gap between segments: $bridge",bridge.green>.04f)
-        }
+        assertTrue("Close should have its own segment",close.left-lastAction.right>=with(ui.density) {11.dp.toPx()})
+        val gap=Offset((lastAction.right+close.left)/2,lastAction.center.y)-origin
+        val background=host.captureToImage().toPixelMap()[gap.x.toInt(),gap.y.toInt()]
+        assertEquals("The gap should show the terminal behind the toolbar",Color.Magenta,background)
         buttons.take(3).forEach {it.performClick()}
         ui.onNodeWithContentDescription("Float pane").assertDoesNotExist()
         ui.onNodeWithContentDescription("Dock pane").performClick()

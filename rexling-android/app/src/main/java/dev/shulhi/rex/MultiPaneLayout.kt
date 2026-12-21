@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.hazeGlassContainer
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.sp
@@ -300,6 +299,12 @@ internal fun MultiPaneLayout(
                 val paneHaze=remember {HazeState()}
                 val isZoomed=pane.id==zoomed
                 val showActions=menuFor==pane.id
+                val toolbarVisible=!retiring && (isZoomed || showActions)
+                var paneView by remember {mutableStateOf<TerminalView?>(null)}
+                LaunchedEffect(toolbarVisible,paneView) {
+                    // An idle mirror may not repaint until it receives more output.
+                    if(toolbarVisible) paneView?.invalidate()
+                }
                 var keyboardFocus by remember { mutableStateOf<TerminalKeyboardFocus?>(null) }
                 val keyboardPan=remember(live) {TerminalImePanState()}
                 val focusPane: (()->Unit)?=if(!active && !retiring) ({onFocus(pane.id,sizes[pane.id])}) else null
@@ -314,9 +319,10 @@ internal fun MultiPaneLayout(
                 // Restore the portion of keyboard coverage this pane lost when the parent shrank.
                 // Round against both container heights so the PTY grid stays fixed at row boundaries.
                 AndroidView(
-                    factory={TerminalView(it)},
-                    modifier=Modifier.fillMaxSize().clipToBounds()
-                        .then(if(showScrollToLatest || isZoomed || showActions) Modifier.hazeSource(paneHaze) else Modifier)
+                    factory={context->TerminalView(context).also {paneView=it}},
+                    // Haze records only when a consumer needs the source. Register it before
+                    // the toolbar opens so the glass already knows the terminal's bounds.
+                    modifier=Modifier.fillMaxSize().clipToBounds().hazeSource(paneHaze)
                         .then(if(focusPane!=null) Modifier.semantics {
                         contentDescription="Focus pane"
                         role=Role.Button
@@ -395,7 +401,7 @@ internal fun MultiPaneLayout(
                         OpeningTerminalLabel(scheme.onSurfaceVariant,Modifier.align(Alignment.Center))
                     }
                 }
-                if(isZoomed || showActions) {
+                if(toolbarVisible) {
                     val splitPane: (PaneSplit)->Unit={split->
                         menuFor=null
                         onSplit(pane.id,split)
@@ -430,7 +436,8 @@ internal fun MultiPaneLayout(
                                 true
                             }
                         }
-                        PaneActionPill(Modifier.align(Alignment.TopStart).padding(6.dp),paneHaze,active=moveSource) {
+                        PaneActionPill(Modifier.align(Alignment.TopStart).padding(6.dp).testTag("Pane move glass"),
+                            paneHaze,active=moveSource,circular=true) {
                             Box(Modifier.size(36.dp)
                                 .onGloballyPositioned {handleCoordinates[0]=it}
                                 .semantics {
@@ -559,7 +566,7 @@ internal fun PaneCornerActions(
     }
     val splitClose=onClose!=null && actions.size>1
     val closeGap=8.dp
-    val segmentWidth=if(splitClose) 8.dp+closeGap else 0.dp
+    val segmentWidth=if(splitClose) 4.dp+closeGap else 0.dp
     if(!zoomed && paneWidth!=null && paneWidth<60.dp+36.dp*actions.size+segmentWidth) {
         // Leave room for the move handle on narrow tiles.
         var expanded by remember {mutableStateOf(false)}
@@ -578,17 +585,17 @@ internal fun PaneCornerActions(
             }
         }
     } else {
-        val grouped = if (splitClose) modifier.hazeGlassContainer(mergeDistance=28.dp) else modifier
-        Row(grouped,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(closeGap)) {
+        Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(closeGap)) {
             val primaryActions = if (splitClose) actions.dropLast(1) else actions
-            PaneActionPill(Modifier,haze,standaloneShadow=!splitClose) {
+            PaneActionPill(Modifier,haze,standaloneShadow=!splitClose,
+                circular=primaryActions.singleOrNull()?.icon==ChromeIcon.CLOSE) {
                 for(action in primaryActions) {
                     ChromeButton(action.icon,action.label,enabled=enabled,onClick=action.run)
                 }
             }
             if (splitClose) {
                 val close=actions.last()
-                PaneActionPill(Modifier,haze,standaloneShadow=false) {
+                PaneActionPill(Modifier.testTag("Pane close glass"),haze,standaloneShadow=false,circular=true) {
                     ChromeButton(close.icon,close.label,enabled=enabled,onClick=close.run)
                 }
             }
@@ -603,7 +610,7 @@ private data class PaneCornerAction(val icon: ChromeIcon,val label: String,val r
     val adjust by rememberUpdatedState(onAdjust)
     val finish by rememberUpdatedState(onFinish)
     val cancel by rememberUpdatedState(onCancel)
-    PaneActionPill(modifier,haze) {
+    PaneActionPill(modifier,haze,circular=true) {
         Box(Modifier.size(36.dp)
             .semantics {contentDescription=label}
             .pointerInput(Unit) {
@@ -617,13 +624,14 @@ private data class PaneCornerAction(val icon: ChromeIcon,val label: String,val r
 
 /** Pane controls float over the terminal without changing its grid. */
 @Composable private fun PaneActionPill(
-    modifier: Modifier,haze: HazeState,active: Boolean=false,standaloneShadow: Boolean=true,
+    modifier: Modifier,haze: HazeState,active: Boolean=false,standaloneShadow: Boolean=true,circular: Boolean=false,
     content: @Composable RowScope.()->Unit,
 ) {
     val tint = MaterialTheme.colorScheme.primaryContainer.takeIf { active }
     Row(modifier.paneIndicatorGlass(haze,CircleShape,blur=18.dp,
         tintOpacity=if(active) .62f else .56f,tint=tint,standaloneShadow=standaloneShadow)
-        .padding(horizontal=4.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically,content=content)
+        .padding(horizontal=if(circular) 2.dp else 4.dp,vertical=2.dp),
+        verticalAlignment=Alignment.CenterVertically,content=content)
 }
 
 /**
