@@ -61,19 +61,9 @@ fn text(out: &mut Vec<u8>, v: &str) {
 fn rgb(v: [u8; 3]) -> u32 {
     0xff000000 | ((v[0] as u32) << 16) | ((v[1] as u32) << 8) | v[2] as u32
 }
-fn rows(frame: &Frame) -> Vec<&[Cell]> {
-    let mut result = Vec::with_capacity(frame.rows as usize);
-    let mut start = 0;
-    for y in 0..frame.rows {
-        let end = start + frame.cells[start..].iter().take_while(|c| c.y == y).count();
-        result.push(&frame.cells[start..end]);
-        start = end;
-    }
-    result
-}
 /// Cells compare without `y`, so a row that only moved still matches.
-fn same_row(a: &[Cell], b: &[Cell]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+fn same_row(a: &Arc<[Cell]>, b: &Arc<[Cell]>) -> bool {
+    Arc::ptr_eq(a, b) || a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| {
         a.x == b.x && a.width == b.width && a.attributes == b.attributes && a.foreground == b.foreground
             && a.background == b.background && a.text == b.text && a.hyperlink == b.hyperlink
     })
@@ -81,15 +71,15 @@ fn same_row(a: &[Cell], b: &[Cell]) -> bool {
 /// Scroll distance between two frames: how far the viewport's top moved in
 /// the scrollback (scrolling, or output pushing a bottom-pinned view up).
 /// Trusted only when most of the moved rows still match.
-fn row_shift(old: &[&[Cell]], next: &[&[Cell]], previous: &Frame, frame: &Frame) -> i16 {
+fn row_shift(old: &[Arc<[Cell]>], next: &[Arc<[Cell]>], previous: &Frame, frame: &Frame) -> i16 {
     let moved = frame.scroll_offset as i64 - previous.scroll_offset as i64;
     checked_shift(old, next, moved)
 }
-fn checked_shift(old: &[&[Cell]], next: &[&[Cell]], shift: i64) -> i16 {
+fn checked_shift(old: &[Arc<[Cell]>], next: &[Arc<[Cell]>], shift: i64) -> i16 {
     let rows = next.len() as i64;
     if shift == 0 || shift.abs() >= rows || shift.abs() > i64::from(i16::MAX) {return 0;}
     let overlap: Vec<_> = (0..rows).filter(|y| (0..rows).contains(&(y + shift))).collect();
-    let same = overlap.iter().filter(|y| same_row(old[(**y + shift) as usize], next[**y as usize])).count();
+    let same = overlap.iter().filter(|y| same_row(&old[(**y + shift) as usize], &next[**y as usize])).count();
     if same * 2 >= overlap.len() {shift as i16} else {0}
 }
 fn encode_row(out: &mut Vec<u8>, row: &[Cell]) {
@@ -146,16 +136,16 @@ fn encode_frame(out: &mut Vec<u8>, frame: &Frame, previous: Option<&Frame>) {
     }
     out.push(frame.input_flags);
     out.push(frame.cursor_style | ((frame.cursor_blinking as u8) << 2));
-    let next = rows(frame);
-    let old = previous.map(|old| rows(old));
+    let next = &frame.cell_rows;
+    let old = previous.map(|old| &old.cell_rows);
     // RXT5 shift: content moved by `shift` rows (positive: up). The decoder
     // moves its rows first, so only rows that are really new are sent.
-    let shift = old.as_ref().zip(previous).map_or(0, |(old, previous)| row_shift(old, &next, previous, frame));
+    let shift = old.zip(previous).map_or(0, |(old, previous)| row_shift(old, next, previous, frame));
     out.extend(shift.to_le_bytes());
-    let base = |y: usize| -> Option<&[Cell]> {
-        let old = old.as_ref()?;
+    let base = |y: usize| -> Option<&Arc<[Cell]>> {
+        let old = old?;
         let from = y as i64 + i64::from(shift);
-        (from >= 0 && (from as usize) < old.len()).then(|| old[from as usize])
+        (from >= 0 && (from as usize) < old.len()).then(|| &old[from as usize])
     };
     let changed: Vec<_> = next
         .iter()
@@ -170,7 +160,7 @@ fn encode_frame(out: &mut Vec<u8>, frame: &Frame, previous: Option<&Frame>) {
     // RXT5: 255 retains an unchanged overscan side on a delta. Ordinary typing
     // must not resend the same history rows on every frame.
     for (side,old) in [(&frame.above,previous.map(|f|&f.above)),(&frame.below,previous.map(|f|&f.below))] {
-        if old==Some(side) {out.push(255);} else {
+        if old.is_some_and(|old| old.len() == side.len() && old.iter().zip(side).all(|(a, b)| same_row(a, b))) {out.push(255);} else {
             out.push(side.len() as u8);
             for row in side {encode_row(out,row);}
         }
@@ -316,9 +306,9 @@ mod wire_tests {
             cursor_blinking: false,
             foreground: [255; 3],
             background: [0; 3],
-            cells: (0..50)
-                .flat_map(|y| {
-                    (0..100).map(move |x| Cell {
+            cell_rows: (0..50)
+                .map(|y| {
+                    (0..100).map(|x| Cell {
                         x,
                         y,
                         text: "x".into(),
@@ -327,7 +317,7 @@ mod wire_tests {
                         attributes: 0,
                         width: 1,
                         hyperlink: None,
-                    })
+                    }).collect()
                 })
                 .collect(),
             scroll_total: 50,
@@ -372,7 +362,7 @@ mod wire_tests {
         let metadata_len = u32::from_le_bytes(full[12..16].try_into().unwrap()) as usize;
         assert_eq!(full[16 + metadata_len], 3);
         let mut next = frame();
-        next.cells[200].text = "λ🦀".into();
+        Arc::make_mut(&mut next.cell_rows[2])[0].text = "λ🦀".into();
         state.frame = Some(Arc::new(next));
         state.revision = 3;
         let delta = encode(&mut state, 1);
@@ -415,7 +405,7 @@ mod wire_tests {
         encode(&mut state, 0);
 
         let mut changed = frame();
-        changed.cells[100].text = "z".into();
+        Arc::make_mut(&mut changed.cell_rows[1])[0].text = "z".into();
         let changed = Arc::new(changed);
         state.revision = 3; // A native update coalesced before Android read it.
         state.pending_previews.insert("right".into(), changed.clone());
@@ -454,7 +444,7 @@ mod wire_tests {
     #[test]
     fn hyperlink_only_changes_emit_a_sparse_row_delta_and_removal() {
         let mut first = frame();
-        for c in &mut first.cells[..3] {
+        for c in &mut Arc::make_mut(&mut first.cell_rows[0])[..3] {
             c.hyperlink = Some("https://example.com/one".into());
         }
         let mut state = Shared {
@@ -475,7 +465,7 @@ mod wire_tests {
             1
         );
         let mut next = frame();
-        for c in &mut next.cells[..3] {
+        for c in &mut Arc::make_mut(&mut next.cell_rows[0])[..3] {
             c.hyperlink = Some("https://example.com/two".into());
         }
         state.frame = Some(Arc::new(next));
@@ -525,7 +515,13 @@ mod wire_tests {
         let mut f = frame();
         f.scroll_total = 1000;
         f.scroll_offset = offset;
-        for c in &mut f.cells {c.text = format!("{}", (offset + u64::from(c.y)) % 10);c.attributes = (offset + u64::from(c.y)) as u32;}
+        for row in &mut f.cell_rows {
+            for cell in Arc::make_mut(row) {
+                let line = offset + u64::from(cell.y);
+                cell.text = format!("{}", line % 10);
+                cell.attributes = line as u32;
+            }
+        }
         f
     }
     fn shift_and_rows(packet: &[u8]) -> (i16, u16) {
@@ -536,7 +532,7 @@ mod wire_tests {
     }
     #[test]
     fn ordinary_typing_reuses_unchanged_overscan_without_resending_history() {
-        let mut old=frame();old.above=vec![old.cells[..100].to_vec()];old.below=vec![old.cells[..100].to_vec()];
+        let mut old=frame();old.above=vec![old.cell_rows[0].clone()];old.below=vec![old.cell_rows[0].clone()];
         let mut next=frame();next.above=old.above.clone();next.below=old.below.clone();next.cursor=Some((1,0));
         let mut delta=Vec::new();encode_frame(&mut delta,&next,Some(&old));
         // Fixed frame header through changed-row count is 51 bytes. No cell
