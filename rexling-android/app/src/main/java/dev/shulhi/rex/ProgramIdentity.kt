@@ -11,6 +11,8 @@ data class ProgramIdentity(val kind: ProgramKind, val label: String, val executa
         else -> false
     }
 
+    internal val supportsHorizontalScroll: Boolean get() = ProgramCatalog.iconKey(executable) == "hunk"
+
     val title: String get() = when(kind) {
         ProgramKind.CLAUDE -> "claude"; ProgramKind.CODEX -> "codex"; ProgramKind.NEOVIM -> "nvim"
         ProgramKind.VIM -> "vim"; ProgramKind.GIT -> "git"; ProgramKind.PYTHON -> "python"

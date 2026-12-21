@@ -111,12 +111,15 @@ fn input_event(paste:bool,text:&str)->Value {
 
 fn wheel_text(terminal: &mut Terminal, value: &Value, lines: i32) -> Result<Option<String>> {
     let flags = terminal.input_flags()?;
+    let shift = value["shift"] == true;
     let bytes = if flags & 1 != 0 {
-        terminal.wheel(lines > 0,
+        terminal.wheel(lines > 0, shift,
             value["col"].as_i64().unwrap_or(0) as i32,
             value["row"].as_i64().unwrap_or(0) as i32,
             value["cw"].as_u64().unwrap_or(1).clamp(1, 1024) as u32,
             value["ch"].as_u64().unwrap_or(1).clamp(1, 1024) as u32)?
+    } else if shift {
+        return Ok(Some(String::new()));
     } else if flags & 6 == 6 {
         match (flags & 8 != 0, lines < 0) {
             (true, true) => b"\x1bOA".to_vec(),

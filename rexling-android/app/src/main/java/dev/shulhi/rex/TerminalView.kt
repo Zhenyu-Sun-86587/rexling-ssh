@@ -123,6 +123,8 @@ class TerminalView(context: Context) : View(context) {
     private var startX=0f
     private var startY=0f
     private var dragging=false
+    private var draggingApplicationHorizontally = false
+    private var horizontalWheelSteps = 0
     private var scrolling=false
     private var lastScrollY=0f
     private var scrollPixels=0f
@@ -136,6 +138,7 @@ class TerminalView(context: Context) : View(context) {
     internal var onImeSubmit: (() -> Unit)? = null
     internal var onInputConnectionReady: ()->Unit = {}
     var onScroll: (Int) -> Unit = {}
+    internal var onHorizontalWheel: ((Int, Int, Int, Int, Int) -> Unit)? = null
     var onWheel: (Int,Int,Int,Int,Int) -> Unit = {lines,_,_,_,_->onScroll(lines)}
     internal var keyboardPan: TerminalImePanState?=null
     private data class ResizePreview(val frame: TerminalScreen,val top: Int,val until: Long)
@@ -933,6 +936,8 @@ class TerminalView(context: Context) : View(context) {
         if(selectionTouch || selection!=null) return selectionEvent(event)
         if(event.actionMasked==MotionEvent.ACTION_DOWN) {
             touchVelocity?.recycle();touchVelocity=VelocityTracker.obtain();draggedKeyboardViewport=false
+            draggingApplicationHorizontally=false
+            horizontalWheelSteps=0
             val edgeHeight=32f*resources.displayMetrics.density
             dragViewportFromHeader=!fromMouse && preferTranscriptScroll && keyboardPan?.canDragFromHeaderEdge(event.y,edgeHeight)==true
         }
@@ -948,14 +953,39 @@ class TerminalView(context: Context) : View(context) {
                     val dx=event.rawX-startX;val dy=event.rawY-startY
                     val slop=ViewConfiguration.get(context).scaledTouchSlop
                     if(kotlin.math.abs(dx)>slop || kotlin.math.abs(dy)>slop) removeCallbacks(longPress)
-                    if(!scrolling && kotlin.math.abs(dx)>slop && kotlin.math.abs(dx)>kotlin.math.abs(dy)*1.5f) dragging=true
-                    if(!dragging && kotlin.math.abs(dy)>slop && kotlin.math.abs(dy)>kotlin.math.abs(dx)*1.5f) {scrolling=true;paneGesture.cancel()}
-                    if(scrolling) {dragScroll(lastScrollY-event.rawY);lastScrollY=event.rawY}
+                    val applicationWheel = onHorizontalWheel.takeIf {
+                        !fromMouse && screen?.let { it.mouseTracking && it.scrollsInApplication } == true
+                    }
+                    if (!scrolling && !dragging && !draggingApplicationHorizontally) {
+                        if (kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                            if (applicationWheel == null) dragging = true
+                            else {
+                                draggingApplicationHorizontally = true
+                                paneGesture.cancel()
+                            }
+                        } else if (kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.5f) {
+                            scrolling = true
+                            paneGesture.cancel()
+                        }
+                    }
+                    if (draggingApplicationHorizontally && applicationWheel != null) {
+                        // Hunk pans several columns per Shift-wheel tick. Keep partial movement
+                        // until it reaches a tick and send steps in the direction content moves.
+                        val steps = (-dx / (4 * cellWidth.coerceAtLeast(1f))).toInt()
+                        val delta = (steps - horizontalWheelSteps).coerceIn(-32, 32)
+                        if (delta != 0) {
+                            horizontalWheelSteps += delta
+                            applicationWheel(delta, wheelCol, wheelRow, desiredCellWidth.roundToInt(), desiredCellHeight.roundToInt())
+                        }
+                    } else if(scrolling) {dragScroll(lastScrollY-event.rawY);lastScrollY=event.rawY}
                     else if(dragging) onPaneDrag?.invoke(dx,true)
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {scrollFling.abortAnimation();scrollMotion.reset();invalidate();pressedLink=null;removeCallbacks(longPress);paneGesture.cancel();onPaneDrag?.invoke(0f,false);dragging=false;scrolling=false}
-            MotionEvent.ACTION_UP -> if(scrolling) {
+            MotionEvent.ACTION_UP -> if (draggingApplicationHorizontally) {
+                draggingApplicationHorizontally = false
+                paneGesture.cancel()
+            } else if(scrolling) {
                 touchVelocity?.computeCurrentVelocity(1000)
                 val velocity=-(touchVelocity?.yVelocity ?: 0f).toInt()
                 val frame=screen

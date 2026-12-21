@@ -1301,7 +1301,7 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
     TerminalCarousel(blocks,chosen,liveBlock,screen,{client.paneFrames[it]},programs,controlled,fontSize,
         onInput,onScroll,onWheel,onActivate,onBottom,onDimensions,onSelect,onPanes,onView,modifier,client::bindTerminalView,onMouseClick=client::click,mouseTarget=client::keyTarget,onImage=onImage,onPaste=onPaste,imageTarget=client::imageInputTarget,bottomControlsInset=if(floatingDock) 56.dp else 0.dp,paneLayout=paneLayout,titles=titles,directories=directories,hazeState=hazeState,captureBackdrop=captureBackdrop,imeEnterSubmits=imeEnterSubmits,keyboardChrome=keyboardChrome,squareCorners=squareCorners,extendsUnderNavigation=extendsUnderNavigation,
         navigationClearance=navigationClearance,bottomOverlayInset=bottomOverlayInset,headerHeightSaved=headerHeightSaved,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,
-        paneIndicatorStyle=paneIndicatorStyle,scrollbackHeaderPx=scrollbackHeaderPx,drawUnderHeader=scrollbackHeaderPx>0,fitToKeyboard=fitToKeyboard)
+        paneIndicatorStyle=paneIndicatorStyle,scrollbackHeaderPx=scrollbackHeaderPx,drawUnderHeader=scrollbackHeaderPx>0,fitToKeyboard=fitToKeyboard,onHorizontalWheel=client::wheelHorizontal)
 }
 
 @Composable private fun BackgroundAlertsDialog(model: RexModel,hazeState: HazeState?=null,onClose: ()->Unit) {

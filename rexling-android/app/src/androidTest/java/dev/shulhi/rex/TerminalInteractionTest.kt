@@ -47,6 +47,44 @@ class TerminalInteractionTest {
         }
         assertTrue(wheels<0);assertEquals(0,local);assertFalse(activated);assertFalse(typed)
     }
+    @Test fun horizontalDragRoutesOnlyLiveMouseApplicationsWithHorizontalScroll() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val frame = TerminalScreen(80, 24, null, null, -1, 0, emptyList(), inputFlags = 3)
+            val view = TerminalView(instrumentation.targetContext).apply { screen = frame }
+            val steps = mutableListOf<Int>()
+            var paneSwipes = 0
+            view.onHorizontalWheel = { lines, _, _, _, _ -> steps += lines }
+            view.onPaneDragEnd = { _, _ -> paneSwipes++ }
+            fun drag(from: Float, to: Float) {
+                listOf(MotionEvent.ACTION_DOWN to from, MotionEvent.ACTION_MOVE to to, MotionEvent.ACTION_UP to to)
+                    .forEachIndexed { index, (action, x) ->
+                        val event = MotionEvent.obtain(0, index * 100L, action, x, 100f, 0)
+                        view.onTouchEvent(event)
+                        event.recycle()
+                    }
+            }
+
+            drag(350f, 50f)
+            drag(50f, 350f)
+            assertEquals(2, steps.size)
+            assertTrue(steps[0] > 0)
+            assertTrue(steps[1] < 0)
+            assertEquals(0, paneSwipes)
+
+            view.screen = frame.copy(inputFlags = 0)
+            drag(350f, 50f)
+            assertEquals(1, paneSwipes)
+            assertEquals(2, steps.size)
+
+            view.screen = frame
+            view.onHorizontalWheel = null
+            drag(350f, 50f)
+            assertEquals(2, paneSwipes)
+            assertEquals(2, steps.size)
+        }
+    }
+
     @Test fun selectionDragAtLiveBottomRoutesWheelEvenWithTerminalHistory() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {

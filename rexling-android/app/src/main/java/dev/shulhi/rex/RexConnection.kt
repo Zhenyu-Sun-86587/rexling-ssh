@@ -611,12 +611,14 @@ internal class RexConnection(application: Application, private val scope: Corout
             command("click","session" to current.selectedSession,"block" to current.selectedBlock,"navigationId" to current.navigationId,
                 "connectionEpoch" to current.connectionEpoch,"col" to col,"row" to row,"cw" to cw,"ch" to ch)
     }
-    fun wheel(lines: Int,col: Int,row: Int,cw: Int,ch: Int) {
+    fun wheel(lines: Int,col: Int,row: Int,cw: Int,ch: Int) = wheel(lines,col,row,cw,ch,shift=false)
+    fun wheelHorizontal(lines: Int,col: Int,row: Int,cw: Int,ch: Int) = wheel(lines,col,row,cw,ch,shift=true)
+    private fun wheel(lines: Int,col: Int,row: Int,cw: Int,ch: Int,shift: Boolean) {
         val current=state.value
         if(visible && current.connected && !current.creating && !navigationRequest.pending && current.screen!=null)
             command("wheel","session" to current.selectedSession,"block" to current.selectedBlock,
                 "navigationId" to current.navigationId,"connectionEpoch" to current.connectionEpoch,
-                "lines" to lines,"col" to col,"row" to row,"cw" to cw,"ch" to ch,"columns" to lastSize.first,"rows" to lastSize.second)
+                "lines" to lines,"shift" to shift,"col" to col,"row" to row,"cw" to cw,"ch" to ch,"columns" to lastSize.first,"rows" to lastSize.second)
     }
     private fun mirrorScrollTarget(session: String,window: String,block: String): AppState? {
         val current=state.value
@@ -625,11 +627,11 @@ internal class RexConnection(application: Application, private val scope: Corout
             session==it.selectedSession && block!=it.selectedBlock &&
             request.session==session && request.window==window && request.panes.any {pane->pane.block==block}}
     }
-    internal fun wheelMirror(session: String,window: String,block: String,lines: Int,col: Int,row: Int,cw: Int,ch: Int) {
+    internal fun wheelMirror(session: String,window: String,block: String,lines: Int,col: Int,row: Int,cw: Int,ch: Int,shift: Boolean=false) {
         val current=mirrorScrollTarget(session,window,block) ?: return
         command("wheel","mirror" to true,"session" to session,"window" to window,"block" to block,
             "navigationId" to current.navigationId,"connectionEpoch" to current.connectionEpoch,
-            "lines" to lines,"col" to col,"row" to row,"cw" to cw,"ch" to ch)
+            "lines" to lines,"shift" to shift,"col" to col,"row" to row,"cw" to cw,"ch" to ch)
     }
     fun releaseControl() { activation.release();resizeJob?.cancel();cancelKeyRepeats();controlModifier = false; altModifier = false;shiftState=ShiftKeyState();keyboardRequest=""; if(state.value.selectedBlock.isNotBlank()) command("release") }
     fun pause(keepAliveMinutes: Int=0) {

@@ -357,6 +357,12 @@ internal fun MultiPaneLayout(
                             if(!live) client.wheelMirror(session,window,pane.id,lines,col,row,cw,ch)
                             else if(client.state.value.selectedBlock==pane.id) client.wheel(lines,col,row,cw,ch)
                         }
+                        view.onHorizontalWheel = if (programs[pane.id]?.supportsHorizontalScroll == true) {
+                            { lines, col, row, cw, ch ->
+                                if (!live) client.wheelMirror(session, window, pane.id, lines, col, row, cw, ch, shift = true)
+                                else if (client.state.value.selectedBlock == pane.id) client.wheelHorizontal(lines, col, row, cw, ch)
+                            }
+                        } else null
                         view.onScroll={lines->
                             if(!live) client.scrollMirror(session,window,pane.id,lines)
                             else if(client.state.value.selectedBlock==pane.id) client.scroll(lines)
