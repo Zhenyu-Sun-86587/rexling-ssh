@@ -653,7 +653,7 @@ private enum class WorkspaceDrawer {
             },
         )})
     val sidebarActivity=remember(model.activitySources) {ActivityBadgePolicy.sidebarTabs(model.activitySources)}
-    val tabRail: @Composable (Dp?)->Unit={drawerWidth->
+    val tabRail: @Composable (Dp?,HazeState?)->Unit={drawerWidth,drawerBackdrop->
         val railStyle=when {
             drawerWidth!=null -> TabRailStyle.TITLES
             compactSidebar -> TabRailStyle.ICONS
@@ -680,7 +680,7 @@ private enum class WorkspaceDrawer {
                 model.serverStatuses.filterValues {it.connected}.keys,currentHost=model.activeServer.id,sidebarNavigation=sidebarNavigation),
             paneDirectory={w,pane->state.directories[w.blocks.getOrNull(pane)?.id].orEmpty()},
             headerOverlap=workspaceHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
-            drawerWidth=drawerWidth,wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
+            drawerWidth=drawerWidth,drawerBackdrop=drawerBackdrop,wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
             tabActions(railStyle==TabRailStyle.ICONS,true)
         }
     }
@@ -731,7 +731,7 @@ private enum class WorkspaceDrawer {
                         color=MaterialTheme.colorScheme.onErrorContainer,fontSize=11.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
                     if(blocks.isNotEmpty()) Row(Modifier.weight(1f).fillMaxWidth()
                         .then(if(swipeBackdrop==null) Modifier else Modifier.clipToBounds())) {
-                        if(tabLayout.position==TabBarPosition.LEFT) tabRail(null)
+                        if(tabLayout.position==TabBarPosition.LEFT) tabRail(null,null)
                         val paneCoordinates=remember {arrayOfNulls<LayoutCoordinates>(1)}
                         val viewLocation=remember {IntArray(2)}
                         val paneCornerSize=44.dp
@@ -841,7 +841,7 @@ private enum class WorkspaceDrawer {
                             directories=state.directories,hazeState=terminalHaze,onDockBounds={floatingMotion.dockBounds=it},
                             position=model.floatingDockPosition,onMove=model::moveFloatingDock,unread=activityBadges.panes,topOcclusion=workspaceHeaderOverlap)
                         }
-                        if(tabLayout.position==TabBarPosition.RIGHT) tabRail(null)
+                        if(tabLayout.position==TabBarPosition.RIGHT) tabRail(null,null)
                     } else Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp),contentAlignment=Alignment.Center) {
                         if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,host=model.activeServer)
                         else if(state.connected || !connectionRequested) Text(if(state.connected) "Choose a session, or start a new one." else "Your terminals, anywhere.",

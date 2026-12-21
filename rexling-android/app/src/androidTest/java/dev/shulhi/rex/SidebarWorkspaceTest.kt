@@ -44,7 +44,7 @@ class SidebarWorkspaceTest {
         ui.setContent {
             RexTheme(false,ThemeCatalog.defaults[1]) {
                 SidebarWorkspace(TabBarPosition.LEFT,expanded.value,{expanded.value=false},
-                    drawer={Box(Modifier.fillMaxSize().testTag("Expanded rail"))}) {
+                    drawer={_,_->Box(Modifier.fillMaxSize().testTag("Expanded rail"))}) {
                     Box(Modifier.fillMaxSize().testTag("Workspace").onSizeChanged {terminalSize=it})
                 }
             }
@@ -67,14 +67,14 @@ class SidebarWorkspaceTest {
         assertEquals(full,workspace.fetchSemanticsNode().boundsInRoot)
     }
 
-    @Test fun sidebarGlassShowsLiveWorkspaceColorDuringAndAfterOpening() {
+    @Test fun sidebarShowsWorkspaceThroughTheSlideAndSettledGlass() {
         val expanded=mutableStateOf(false)
         val color=mutableStateOf(Color.Green)
         ui.setContent {
             RexTheme(false,ThemeCatalog.defaults[1]) {
                 Box(Modifier.fillMaxSize().testTag("Sidebar host")) {
                     SidebarWorkspace(TabBarPosition.LEFT,expanded.value,{expanded.value=false},
-                        drawer={Box(Modifier.fillMaxSize().testTag("Expanded rail"))}) {
+                        drawer={_,_->Box(Modifier.fillMaxSize().testTag("Expanded rail"))}) {
                         Box(Modifier.fillMaxSize().background(color.value))
                     }
                 }
@@ -91,7 +91,7 @@ class SidebarWorkspaceTest {
         val y=(bounds.center.y-root.top).toInt()
         fun backdropColor()=host.captureToImage().toPixelMap()[x,y]
         val green=backdropColor()
-        assertTrue("Glass should show the green workspace during the slide: $green",
+        assertTrue("The sliding surface should show the green workspace: $green",
             green.green>maxOf(green.red,green.blue)+.04f)
         ui.mainClock.autoAdvance=true
         assertTrue(drawer.fetchSemanticsNode().boundsInRoot.right>bounds.right)
@@ -101,15 +101,15 @@ class SidebarWorkspaceTest {
             green.green-magenta.green>.04f && magenta.red-green.red>.04f)
     }
 
-    @Test fun activeTabRowShowsTheSameDrawerGlassAsInactiveTabs() {
+    @Test fun expandedTabSelectionSamplesTheDrawerBackdrop() {
         val workspaceColor=mutableStateOf(Color.Gray)
         val selected=mutableStateOf("fish")
         ui.setContent {
             RexTheme(true,ThemeCatalog.defaults[0]) {
-                SidebarWorkspace(TabBarPosition.LEFT,true,{},drawer={width->
+                SidebarWorkspace(TabBarPosition.LEFT,true,{},drawer={width,backdrop->
                     val tabs=listOf("fish","bash").map {WindowItem(it,it,listOf(BlockItem(it,it)))}
                     TerminalTabRail(tabs,selected.value,true,{selected.value=it}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.TITLES,
-                        drawerWidth=width) {}
+                        drawerWidth=width,drawerBackdrop=backdrop) {}
                 }) {
                     Box(Modifier.fillMaxSize().background(workspaceColor.value))
                 }
@@ -120,15 +120,19 @@ class SidebarWorkspaceTest {
             val pixels=tab(title).captureToImage().toPixelMap()
             return pixels[(pixels.width*.8f).toInt(),pixels.height/2]
         }
-        val grayBackdrop=rowColor("fish")
-        assertEquals(rowColor("bash"),grayBackdrop)
+        val selection=rowColor("fish")
+        val inactiveOverGray=rowColor("bash")
+        assertTrue("The active row should have its own fill",selection!=inactiveOverGray)
         ui.runOnIdle {selected.value="bash"}
-        assertEquals(rowColor("bash"),rowColor("fish"))
+        assertEquals(selection,rowColor("bash"))
+        assertEquals(inactiveOverGray,rowColor("fish"))
         ui.runOnIdle {workspaceColor.value=Color.Black}
-        val darkBackdrop=rowColor("fish")
-        assertEquals(rowColor("bash"),darkBackdrop)
-        assertTrue("Both rows should show the changing drawer glass: $grayBackdrop to $darkBackdrop",
-            grayBackdrop.red>darkBackdrop.red+.04f)
+        val selectedOverBlack=rowColor("bash")
+        val inactiveOverBlack=rowColor("fish")
+        assertTrue("Clear glass should soften changes behind the selection",
+            kotlin.math.abs(selection.red-selectedOverBlack.red)<inactiveOverGray.red-inactiveOverBlack.red)
+        assertTrue("The inactive row should still show the drawer backdrop",
+            inactiveOverGray.red>inactiveOverBlack.red+.04f)
     }
 
     @Test fun darkSessionHeaderUsesTheThemeForegroundAndOpensSessions() {
@@ -137,7 +141,7 @@ class SidebarWorkspaceTest {
         ui.setContent {
             RexTheme(true,ThemeCatalog.defaults[0]) {
                 foreground=MaterialTheme.colorScheme.onSurface
-                SidebarWorkspace(TabBarPosition.LEFT,true,{},drawer={width->
+                SidebarWorkspace(TabBarPosition.LEFT,true,{},drawer={width,_->
                     TerminalTabRail(listOf(WindowItem("tab","fish",listOf(BlockItem("pane","fish")))),
                         "tab",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.TITLES,
                         drawerWidth=width,drawerHeader={

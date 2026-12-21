@@ -31,6 +31,7 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.glass.GlassOptics
+import dev.chrisbanes.haze.glass.ContinuousRoundedCornerShape
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.OpticalSizeValue
 import dev.chrisbanes.haze.glass.SurfaceProfile
@@ -98,30 +99,36 @@ import dev.chrisbanes.haze.glass.hazeGlass
 
 @Composable
 internal fun Modifier.paneIndicatorGlass(
-    haze: HazeState, shape: RoundedCornerShape, blur: Dp = 3.dp,
+    haze: HazeState, shape: Shape, blur: Dp = 3.dp,
     tintOpacity: Float? = null, tint: Color? = null, standaloneShadow: Boolean = true,
+    refraction: Dp = 18.dp, innerShadow: Boolean = true,
 ): Modifier {
     val scheme = MaterialTheme.colorScheme
     val surface = scheme.surface
     val dark = surface.luminance() < .45f
     val resolvedTint = tint ?: lerp(surface, Color.White, if (dark) .16f else .5f)
     val fallback = tint ?: lerp(surface, Color.White, if (dark) .13f else .35f)
-    val style = remember(surface, resolvedTint, fallback, dark, shape, blur, tintOpacity) {
+    val style = remember(surface, resolvedTint, fallback, dark, shape, blur, tintOpacity, refraction, innerShadow) {
         GlassStyle.clear.then {
-            shape(shape)
+            when (shape) {
+                is RoundedCornerShape -> shape(shape)
+                is ContinuousRoundedCornerShape -> shape(shape)
+                else -> error("Pane indicator glass requires a rounded shape")
+            }
             backgroundColor(surface)
             tint(resolvedTint.copy(alpha = tintOpacity ?: if (dark) .34f else .27f))
             fallbackColor(fallback)
             optics {
                 copy(
                     blurRadius = OpticalSizeValue.Fixed(blur),
-                    refractionDisplacement = 18.dp,
+                    refractionDisplacement = refraction,
                     depth = OpticalSizeValue.Fixed(.48f),
                 )
             }
             surfaceProfile(SurfaceProfile.Lip)
             lightPosition(Alignment.TopStart)
             specularIntensity(.68f)
+            if (!innerShadow) edgeShadow(Color.Transparent)
             chromaticAberrationStrength(0f)
             edgeOutline(Color.Black.copy(alpha = if (dark) .24f else .13f), .5.dp)
             rimHighlight(if (dark) .29f else .40f, .9.dp, .25f)
@@ -174,18 +181,27 @@ internal fun collapsedChromeTint(surface: Color): Color =
     chromeBlur(haze, collapsedChromeTint(surface),
         opacity = if (surface.luminance() < .45f) .55f else .40f, radius = 8.dp)
 
-@Composable internal fun Modifier.chromeBlur(haze: HazeState, tint: Color, opacity: Float, radius: Dp = 20.dp): Modifier {
-    val style = remember(tint, opacity, radius) {
-        val desaturate = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+@Composable internal fun Modifier.chromeBlur(
+    haze: HazeState, tint: Color, opacity: Float, radius: Dp = 20.dp, desaturate: Boolean = true,
+    performanceMode: HazePerformanceMode = HazePerformanceMode.Default,
+): Modifier {
+    val style = remember(tint, opacity, radius, desaturate) {
+        val tintEffect = HazeColorEffect.tint(tint.copy(alpha = opacity))
+        val colorEffects = if (desaturate) {
+            val grayscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+            listOf(HazeColorEffect.colorFilter(grayscale), tintEffect)
+        } else listOf(tintEffect)
         HazeBlurStyle {
             backgroundColor(tint)
             blurRadius(radius)
             noiseFactor(0f)
-            colorEffects(listOf(HazeColorEffect.colorFilter(desaturate), HazeColorEffect.tint(tint.copy(alpha = opacity))))
+            colorEffects(colorEffects)
             fallbackColorEffect(HazeColorEffect.tint(tint.copy(alpha = .92f)))
         }
     }
-    return clip(RectangleShape).hazeBlur(HazeInput.Sources(haze, retention = HazeSourceRetention.ClearWhenUnavailable), style)
+    return clip(RectangleShape)
+        .hazeBlur(HazeInput.Sources(haze, retention = HazeSourceRetention.ClearWhenUnavailable),style,
+            performanceMode=performanceMode)
 }
 
 internal fun drawerGlassTint(surface: Color): Color =

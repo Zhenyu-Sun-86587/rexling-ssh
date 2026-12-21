@@ -47,6 +47,7 @@ internal data class SwitcherRowAction(
     shape: Shape = RoundedCornerShape(12.dp),
     actionHeight: Dp = 40.dp,
     transparentAtRest: Boolean = false,
+    clipAtRest: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val state = remember { AnchoredDraggableState(false) }
@@ -65,7 +66,12 @@ internal data class SwitcherRowAction(
         if ((!revealed || !canSwipe) && state.settledValue) state.animateTo(false)
     }
 
-    Box(modifier.fillMaxWidth().clip(shape)
+    // A resting glass row can cast its shadow outside the swipe surface.
+    val swipeClip = if (clipAtRest) Modifier.clip(shape) else Modifier.graphicsLayer {
+        this.shape = shape
+        clip = !state.offset.isNaN() && state.offset != 0f
+    }
+    Box(modifier.fillMaxWidth().then(swipeClip)
         .drawBehind {
             if (!transparentAtRest || (state.offset.takeUnless { it.isNaN() } ?: 0f) != 0f) {
                 drawRect(colors.surfaceVariant.copy(alpha = .35f))

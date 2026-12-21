@@ -151,26 +151,25 @@ internal class TabMarkerWarp(initial: String,private val vertical: Boolean) {
 
     fun forget(id: String) {anchors.remove(id)}
 
-    fun overlay(selected: String,color: Color,percent: Int?,rimOnBothSides: Boolean=false): Modifier = Modifier.onPlaced {list=it}.drawWithContent {
+    fun currentMarker(selected: String): Rect? {
+        val target=anchors[selected]?.marker
+        if(stationary(selected)) return target
+        val start=from.takeIf {movingTo==selected}
+        return if(start!=null && target!=null) warpMarker(start,target,progress.value,vertical)
+        else lastDrawn ?: target
+    }
+
+    fun overlay(selected: String,color: Color,percent: Int?,rimOnBothSides: Boolean=false,showRim: Boolean=true): Modifier = Modifier.onPlaced {list=it}.drawWithContent {
         drawContent()
         val anchor=anchors[selected]
-        val target=anchor?.marker
-        if(stationary(selected)) {
-            lastDrawn=target
-        } else {
-            val start=if(movingTo==selected) from else null
-            val marker=when {
-                start!=null && target!=null -> warpMarker(start,target,progress.value,vertical)
-                else -> lastDrawn ?: target
+        val marker=currentMarker(selected)
+        lastDrawn=marker
+        if(!stationary(selected) && marker!=null) {
+            val rimFrame=anchor?.takeIf {showRim}?.let {
+                Rect(marker.left+it.row.left-it.marker.left,marker.top+it.row.top-it.marker.top,
+                    marker.right+it.row.right-it.marker.right,marker.bottom+it.row.bottom-it.marker.bottom)
             }
-            if(marker!=null) {
-                lastDrawn=marker
-                val rimFrame=anchor?.let {
-                    Rect(marker.left+it.row.left-it.marker.left,marker.top+it.row.top-it.marker.top,
-                        marker.right+it.row.right-it.marker.right,marker.bottom+it.row.bottom-it.marker.bottom)
-                }
-                clipRect {drawTabMarker(color,marker.topLeft,marker.size,percent,1f,vertical,rimFrame,rimOnBothSides)}
-            }
+            clipRect {drawTabMarker(color,marker.topLeft,marker.size,percent,1f,vertical,rimFrame,rimOnBothSides)}
         }
     }
 }

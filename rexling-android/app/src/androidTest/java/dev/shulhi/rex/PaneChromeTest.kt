@@ -89,46 +89,94 @@ class PaneChromeTest {
         assertEquals(collapsed,glass())
     }
 
-    @Test fun collapsedActiveTabUsesAnAccentRimWithoutHighlightingTheRow() =
-        activeTabUsesAnAccentRimWithoutHighlightingTheRow(TabRailStyle.ICONS)
+    @Test fun collapsedActiveTabHasANeutralGlassHighlight() =
+        checkActiveTabHighlight(TabRailStyle.ICONS)
 
-    @Test fun expandedActiveTabUsesAnAccentRimWithoutHighlightingTheRow() =
-        activeTabUsesAnAccentRimWithoutHighlightingTheRow(TabRailStyle.TITLES)
+    @Test fun collapsedTabHighlightStretchesTowardTheNextTab() {
+        ui.setContent {
+            MaterialTheme {
+                var selected by remember {mutableStateOf("fish")}
+                val tabs=listOf("fish","bash").map {WindowItem(it,it,listOf(BlockItem(it,it)))}
+                Box(Modifier.size(220.dp,300.dp)) {
+                    TerminalTabRail(tabs,selected,true,{selected=it},{emptyList()},{0},
+                        TabBarPosition.LEFT,TabRailStyle.ICONS) {}
+                }
+            }
+        }
+        val pill=ui.onNodeWithTag("Collapsed tab selection")
+        val start=pill.fetchSemanticsNode().boundsInRoot
+        ui.mainClock.autoAdvance=false
+        ui.onNodeWithContentDescription("Tab bash,",substring=true).performClick()
+        ui.mainClock.advanceTimeBy(MarkerWarpMs/2L)
+        val moving=pill.fetchSemanticsNode().boundsInRoot
+        ui.mainClock.advanceTimeBy(MarkerWarpMs.toLong())
+        val end=pill.fetchSemanticsNode().boundsInRoot
+        assertTrue(moving.center.y>start.center.y && moving.center.y<end.center.y)
+        assertTrue("The moving pill should stretch beyond its resting height",moving.height>start.height*1.25f)
+        assertEquals(start.height,end.height,1f)
+    }
 
-    private fun activeTabUsesAnAccentRimWithoutHighlightingTheRow(style: TabRailStyle) {
+    @Test fun expandedActiveTabHasANeutralHighlightWithoutAnAccentRim() =
+        checkActiveTabHighlight(TabRailStyle.TITLES)
+
+    @Test fun groupedActiveTabKeepsTheMarkerColorOutOfTheGlass() =
+        checkActiveTabHighlight(TabRailStyle.TITLES,grouped=true)
+
+    private fun checkActiveTabHighlight(style: TabRailStyle,grouped: Boolean=false) {
         ui.setContent {
             MaterialTheme(colorScheme=lightColorScheme(surface=Color.White,background=Color.White,primary=Color.Blue)) {
                 val haze=remember {HazeState()}
                 val tabs=listOf("fish","bash").map {WindowItem(it,it,listOf(BlockItem(it,it)))}
                 Box(Modifier.size(220.dp,300.dp)) {
-                    TerminalTabRail(tabs,"fish",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,style,hazeState=haze) {}
+                    val sessions=if(grouped) {
+                        val host=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
+                        val target=SessionTarget(host,SessionItem("workspace","Workspace"),
+                            tabItems=tabs.map {SessionTab(it.id,it.label,it.id,blocks=listOf(it.id))})
+                        TabRailSessions(listOf(target),target.key,{})
+                    } else null
+                    TerminalTabRail(tabs,"fish",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,style,
+                        hazeState=haze,sessions=sessions) {}
                 }
             }
         }
-        val active=ui.onNodeWithContentDescription("Tab fish,",substring=true).captureToImage().toPixelMap()
+        val activeImage=ui.onNodeWithContentDescription("Tab fish,",substring=true).captureToImage()
+        val active=activeImage.toPixelMap()
         val inactive=ui.onNodeWithContentDescription("Tab bash,",substring=true).captureToImage().toPixelMap()
-        val x=(active.width*.82f).toInt()
-        assertEquals(inactive[x,inactive.height/6],active[x,active.height/6])
+        // Sample the compact pill halfway down its right side, clear of the rounded cap and icon.
+        val compact=style==TabRailStyle.ICONS
+        val x=(active.width*(if(compact) .86f else .82f)).toInt()
+        val y=active.height/(if(compact) 2 else 6)
+        val rowFill=active[x,y]
+        val inactiveFill=inactive[x,y]
+        assertTrue("The active tab should have a visible highlight: $rowFill vs $inactiveFill",
+            kotlin.math.abs(rowFill.red-inactiveFill.red)>.015f)
+        assertTrue("The row highlight should be neutral",kotlin.math.abs(rowFill.red-rowFill.blue)<.06f)
 
         val inset=with(ui.density) {1.dp.roundToPx()}
         val center=active.height/2
-        val markerCenter=with(ui.density) {(if(style==TabRailStyle.ICONS) 6.5.dp else 8.dp).roundToPx()}
+        val markerCenter=with(ui.density) {
+            (when {
+                grouped -> groupedSidebarMarkerInset+1.5.dp
+                style==TabRailStyle.ICONS -> collapsedSidebarMarkerInset+1.5.dp
+                else -> 8.dp
+            }).roundToPx()
+        }
         val shadeOffset=with(ui.density) {7.dp.roundToPx()}
         val top=active[markerCenter,center-shadeOffset]
         val bottom=active[markerCenter,center+shadeOffset]
         assertTrue("The accent marker should be lighter toward its top: $top to $bottom",top.red>bottom.red+.06f)
 
         val startingRim=active[inset,center]
-        assertTrue("The selected tab should have an accent beside its marker: $startingRim",
-            startingRim.blue>startingRim.red+.15f && startingRim.red<inactive[inset,center].red-.15f)
+        assertTrue("The active tab should have a neutral leading edge: $startingRim",
+            kotlin.math.abs(startingRim.blue-startingRim.red)<.025f)
+        val endingRim=active[active.width-inset,center]
+        assertTrue("The active tab should have a neutral trailing edge: $endingRim",
+            kotlin.math.abs(endingRim.blue-endingRim.red)<.025f)
 
-        val endingEdge=active.width-inset
-        val endingRim=active[endingEdge,center]
-        val backdrop=inactive[endingEdge,center]
-        if(style==TabRailStyle.ICONS) {
-            assertTrue("The collapsed tab should also have an accent on its right edge: $endingRim",
-                endingRim.blue>endingRim.red+.15f && endingRim.red<backdrop.red-.15f)
-        } else assertEquals("The expanded tab’s right edge should match the rail",backdrop,endingRim)
+        val leadingEdge=markerCenter-with(ui.density) {4.dp.roundToPx()}
+        val nearMarker=markerCenter-with(ui.density) {2.5.dp.roundToPx()}
+        val accent=(leadingEdge..nearMarker).maxOf {x->active[x,center].run {blue-red}}
+        assertTrue("The glass beside the marker should stay neutral: $accent",accent<.025f)
     }
 
     private fun inlineSidebarKeepsGlassAtRest(style: TabRailStyle) {
@@ -506,7 +554,7 @@ class PaneChromeTest {
             }
             newTab.performClick()
             val pixels=tab.captureToImage().toPixelMap()
-            val markerX=with(railDensity) {(if(mode=="titles") 8.dp else 6.5.dp).toPx()}.toInt()
+            val markerX=with(railDensity) {(if(mode=="titles") 8.dp else collapsedSidebarMarkerInset+1.5.dp).toPx()}.toInt()
             val rowCenter=pixels.height/2
             assertNotEquals("The selected tab should have an inset marker",pixels[1,rowCenter],pixels[markerX,rowCenter])
             val edgeBase=pixels[1,pixels.height-3]
@@ -808,6 +856,16 @@ class PaneChromeTest {
                 assertTrue(previous.bottom<=chevron.top)
             }
             ui.onNodeWithText("Local work").assertIsDisplayed()
+            val localIcon=ui.onNodeWithTag("Tab program icon tab",useUnmergedTree=true)
+                .fetchSemanticsNode().boundsInRoot
+            val remoteIcon=ui.onNodeWithTag("Tab program icon remote-tab",useUnmergedTree=true)
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals(localIcon.left,remoteIcon.left,1f)
+            val localTitle=ui.onNodeWithText("Shell workspace",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+            val remoteTitle=ui.onNodeWithText("Remote build",substring=true,useUnmergedTree=true)
+                .fetchSemanticsNode().boundsInRoot
+            assertTrue(host.left<localTitle.left)
+            assertEquals(localTitle.left,remoteTitle.left,1f)
             currentTab.assertIsDisplayed().performTouchInput {longClick()}
             ui.onNodeWithText("Panes").performClick()
             currentTab.swipeForSwitcherActions()

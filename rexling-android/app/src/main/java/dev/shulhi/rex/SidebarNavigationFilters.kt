@@ -109,26 +109,27 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
                     .then(menuFrost)
                     .testTag("Frosted host filter").verticalScroll(rememberScrollState()).padding(vertical=4.dp)) {
                     val padding=PaddingValues(horizontal=8.dp)
+                    val leadingIcon=Modifier.offset(x=3.dp).size(18.dp)
                     fun choose(value: SidebarHostFilter) {
                         onFilter(value)
                         onMenuOpen(false)
                     }
                     DropdownMenuItem(text={Text("All hosts",style=menuLabel,maxLines=1,overflow=TextOverflow.Ellipsis)},
                         modifier=Modifier.height(42.dp),contentPadding=padding,onClick={choose(SidebarHostFilter.ALL)},
-                        leadingIcon={ChromeSymbol(ChromeIcon.ALL_HOSTS,Modifier.size(18.dp),scheme.onSurfaceVariant)},
+                        leadingIcon={ChromeSymbol(ChromeIcon.ALL_HOSTS,leadingIcon,scheme.onSurfaceVariant)},
                         trailingIcon={if(filter==SidebarHostFilter.ALL) ChromeSymbol(ChromeIcon.CHECK,Modifier.size(18.dp),scheme.primary)})
                     DropdownMenuItem(text={Text("Online hosts",style=menuLabel,maxLines=1,overflow=TextOverflow.Ellipsis)},
                         modifier=Modifier.height(42.dp),contentPadding=padding,onClick={choose(SidebarHostFilter.ONLINE)},
-                        leadingIcon={ChromeSymbol(ChromeIcon.ONLINE_HOSTS,Modifier.size(18.dp),scheme.onSurfaceVariant)},
+                        leadingIcon={ChromeSymbol(ChromeIcon.ONLINE_HOSTS,leadingIcon,scheme.onSurfaceVariant)},
                         trailingIcon={if(filter==SidebarHostFilter.ONLINE) ChromeSymbol(ChromeIcon.CHECK,Modifier.size(18.dp),scheme.primary)})
                     DropdownMenuItem(text={Text("Current host",style=menuLabel,maxLines=1,overflow=TextOverflow.Ellipsis)},
                         modifier=Modifier.height(42.dp),contentPadding=padding,onClick={choose(SidebarHostFilter.CURRENT)},
-                        leadingIcon={ChromeSymbol(ChromeIcon.CURRENT_HOST,Modifier.size(18.dp),scheme.onSurfaceVariant)},
+                        leadingIcon={ChromeSymbol(ChromeIcon.CURRENT_HOST,leadingIcon,scheme.onSurfaceVariant)},
                         trailingIcon={if(filter==SidebarHostFilter.CURRENT) ChromeSymbol(ChromeIcon.CHECK,Modifier.size(18.dp),scheme.primary)})
                     HorizontalDivider(Modifier.padding(horizontal=12.dp))
                     hosts.forEach {host->
                         DropdownMenuItem(text={Text(host.label,style=menuLabel,maxLines=1,overflow=TextOverflow.Ellipsis)},
-                            modifier=Modifier.height(42.dp),contentPadding=padding,leadingIcon={ServerGlyph(host.icon,Modifier.size(18.dp))},
+                            modifier=Modifier.height(42.dp),contentPadding=padding,leadingIcon={ServerGlyph(host.icon,leadingIcon)},
                             trailingIcon={Checkbox(host.id in shownHosts,null,modifier=Modifier.size(20.dp))},
                             onClick={onToggleHost(host.id)})
                     }

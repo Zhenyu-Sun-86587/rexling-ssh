@@ -40,7 +40,7 @@ internal fun programStackPaintedWidth(count: Int,framed: Boolean=false): Dp {
 }
 
 @Composable internal fun ProgramStack(programs: List<ProgramIdentity>, selected: Int, framed: Boolean=false, fixedSlot: Boolean=false,floatingShadow: Boolean=false,highlighted: Boolean=false,
-    frontOutline: Color?=null) {
+    frontOutline: Color?=null, leadingSlotWidth: Dp?=null) {
     val floatingShape=RoundedCornerShape(5.dp)
     val tileShadow=if(floatingShadow) Modifier.shadow(4.dp,floatingShape,clip=false) else Modifier
     val tileHighlight=if(highlighted) Modifier.border(1.dp,MaterialTheme.colorScheme.primary,floatingShape) else Modifier
@@ -50,7 +50,7 @@ internal fun programStackPaintedWidth(count: Int,framed: Boolean=false): Dp {
     val active=items[front]
     val frontY=if(framed) 4.dp else 3.5.dp
     val step=if(framed) 6.dp else 4.dp
-    val slotWidth=(if(framed) 40.dp else 28.dp)+step*if(fixedSlot) 2 else others.size
+    val slotWidth=leadingSlotWidth ?: ((if(framed) 40.dp else 28.dp)+step*if(fixedSlot) 2 else others.size)
     val paintedWidth=programStackPaintedWidth(items.size,framed)
     val start=if(fixedSlot) (slotWidth-paintedWidth)/2 else 0.dp
     Box(Modifier.size(slotWidth,if(framed) 35.dp else 25.dp)

@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,7 +30,6 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,12 +62,12 @@ internal fun LazyListScope.sessionTree(
     groups.forEach {group->
         item(key="server:${group.server.id}") {
             Box(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(start=10.dp,end=4.dp,top=3.dp),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start=sidebarLeadingInset,end=4.dp,top=3.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     val ink=MaterialTheme.colorScheme.onSurfaceVariant
-                    ServerGlyph(group.server.icon,Modifier.size(16.dp),ink)
+                    ServerGlyph(group.server.icon,Modifier.offset(x=(-2).dp).size(16.dp),ink)
                     Column(Modifier.weight(1f)) {
-                        Text(group.server.label,style=SettingsType.section,fontWeight=FontWeight.Normal,
+                        Text(group.server.label,style=SettingsType.section,
                             color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
                         if(group.sessions.isEmpty()) Text(if(group.server.id in onlineHosts) "No sessions" else "Offline",
                             style=sidebarLabelStyle,color=ink)
@@ -87,10 +85,10 @@ internal fun LazyListScope.sessionTree(
                     Column(Modifier.width(hostMenuWidth).shadow(5.dp,sidebarMenuShape).then(menuFrost)
                         .testTag("Frosted host actions").padding(vertical=4.dp)) {
                         actions.newSession?.let {newSession->
-                            TerminalMenuItem("New session",ChromeIcon.ADD,onClick={onHostOptions(null);newSession(group.server)})
+                            TerminalMenuItem("New session",ChromeIcon.ADD,fontSize=SettingsType.detail.fontSize,onClick={onHostOptions(null);newSession(group.server)})
                         }
                         actions.manageHosts?.let {manage->
-                            TerminalMenuItem("Remote hosts",ChromeIcon.SERVER,onClick={onHostOptions(null);manage()})
+                            TerminalMenuItem("Remote hosts",ChromeIcon.SERVER,fontSize=SettingsType.detail.fontSize,onClick={onHostOptions(null);manage()})
                         }
                     }
                 }
@@ -109,10 +107,10 @@ internal fun LazyListScope.sessionTree(
                         } else items
                     }
                     if(tabs.isNullOrEmpty()) item(key="empty-tabs:${target.key}") {
-                        if(tabs==null) TextButton(onClick={actions.refreshTabs(target)},modifier=Modifier.padding(start=16.dp)) {
+                        if(tabs==null) TextButton(onClick={actions.refreshTabs(target)},modifier=Modifier.padding(start=sidebarLeadingInset)) {
                             Text("Load tabs",style=SettingsType.paneDetail)
                         }
-                        else Text("No tabs yet",Modifier.padding(start=20.dp,top=6.dp,bottom=6.dp),
+                        else Text("No tabs yet",Modifier.padding(start=sidebarLeadingInset,top=6.dp,bottom=6.dp),
                             style=SettingsType.paneDetail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     else itemsIndexed(tabs,key={_,tab->sidebarTabKey(target,tab)}) {index,tab->
@@ -174,12 +172,14 @@ internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
 }
 
 @Composable internal fun SidebarTabIcon(id: String,programs: List<ProgramIdentity>,focus: Int,unread: Int,background: Color,
-    frontOutline: Color?=null) {
+    frontOutline: Color?=null,alignStart: Boolean=false) {
     val primary=MaterialTheme.colorScheme.primary
     Box(Modifier.semantics {testTag="Tab program icon $id"},contentAlignment=Alignment.Center) {
-        ProgramStack(programs.map {if(it.pending) ProgramIdentity.Terminal else it},focus,fixedSlot=true,frontOutline=frontOutline)
+        ProgramStack(programs.map {if(it.pending) ProgramIdentity.Terminal else it},focus,fixedSlot=!alignStart,
+            frontOutline=frontOutline,leadingSlotWidth=sidebarIconWidth.takeIf {alignStart})
         if(unread>0) {
-            val inset=(36.dp-programStackPaintedWidth(programs.size))/2
+            val paintedWidth=programStackPaintedWidth(programs.size)
+            val inset=if(alignStart) sidebarIconWidth-paintedWidth else (36.dp-paintedWidth)/2
             Box(Modifier.align(Alignment.TopEnd).offset(x=4.dp-inset,y=(-2).dp).size(10.dp)
                 .border(1.5.dp,background,CircleShape).background(primary,CircleShape)
                 .semantics {testTag="Tab unread dot $id"})
@@ -200,32 +200,29 @@ internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
     val indicator=terminalProgressColor(progress)
     val shape=sessionTabShape(index,count)
     SwitcherSwipeRow(revealed,onReveal,actions,enabled=actions.isNotEmpty(),
-        modifier=modifier.padding(start=12.dp,end=6.dp),shape=shape,actionHeight=34.dp) {
-        Column(Modifier.fillMaxWidth().background(scheme.surfaceVariant.copy(alpha=.42f))) {
-            Row(Modifier.fillMaxWidth().clickable(enabled=tab.block.isNotBlank() || revealed,role=Role.Tab,
-                onClick={if(revealed) onReveal(false) else onClick()})
-                .heightIn(min=38.dp)
-                .drawBehind {
-                    if(busy) {
-                        val bounds=tabMarkerBounds(size,layoutDirection,vertical=true,leading=expandedSidebarMarkerInset)
-                        val brightness=if(breathe) workingBarBrightness(phase.value) else 1f
-                        drawTabMarker(indicator,bounds.topLeft,bounds.size,progress?.percent,brightness,vertical=true)
-                    }
+        modifier=modifier.padding(start=sidebarTabRowInset,end=sidebarTabTrailingInset),shape=shape,actionHeight=34.dp,transparentAtRest=true) {
+        Row(Modifier.fillMaxWidth().clickable(interactionSource=null,indication=null,
+            enabled=tab.block.isNotBlank() || revealed,role=Role.Tab,
+            onClick={if(revealed) onReveal(false) else onClick()})
+            .heightIn(min=38.dp)
+            .drawBehind {
+                if(busy) {
+                    val bounds=tabMarkerBounds(size,layoutDirection,vertical=true,leading=groupedSidebarMarkerInset)
+                    val brightness=if(breathe) workingBarBrightness(phase.value) else 1f
+                    drawTabMarker(indicator,bounds.topLeft,bounds.size,progress?.percent,brightness,vertical=true,rimFrame=null)
                 }
-                .semantics {
-                    contentDescription="Tab $title, ${tab.program.label}"+(progress?.let {", ${it.description}"} ?: if(busy) ", working" else "")
-                    if(unread>0) stateDescription="$unread new activity items"
-                    customActions=reorder+actions.filter {it.enabled}.map {action->CustomAccessibilityAction(action.label) {
-                        onReveal(false);action.run();true
-                    }}
-                }
-                .padding(start=sidebarTabIconInset,end=8.dp),
-                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                SidebarTabIcon(tab.id,listOf(tab.program),0,unread,scheme.surface)
-                SessionTabTitle(title,tab.directory,scheme.onSurface,Modifier.weight(1f))
             }
-            if(index<count-1) HorizontalDivider(Modifier.padding(start=48.dp,end=10.dp),thickness=.5.dp,
-                color=scheme.outlineVariant.copy(alpha=.5f))
+            .semantics {
+                contentDescription="Tab $title, ${tab.program.label}"+(progress?.let {", ${it.description}"} ?: if(busy) ", working" else "")
+                if(unread>0) stateDescription="$unread new activity items"
+                customActions=reorder+actions.filter {it.enabled}.map {action->CustomAccessibilityAction(action.label) {
+                    onReveal(false);action.run();true
+                }}
+            }
+            .padding(start=sidebarLeadingInset-sidebarTabRowInset,end=8.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(sidebarTitleGap)) {
+            SidebarTabIcon(tab.id,listOf(tab.program),0,unread,scheme.surface,alignStart=true)
+            SessionTabTitle(title,tab.directory,scheme.onSurface,Modifier.weight(1f))
         }
     }
 }
