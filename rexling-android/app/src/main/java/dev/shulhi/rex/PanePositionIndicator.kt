@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -82,7 +81,7 @@ internal fun paneIndicatorMarks(index: Int,count: Int,offset: Float): List<PaneI
         val first=paneIndicatorWindowStart(index,blocks.size,visible)
         val shown=first until first+visible
         Box(Modifier.clearAndSetSemantics {}) {
-            Box(Modifier.matchParentSize().hazeSource(selectionHaze)
+            Box(Modifier.matchParentSize().captureHaze(selectionHaze)
                 .paneIndicatorGlass(haze,CircleShape))
             Box(Modifier.matchParentSize().padding(horizontal=inset,vertical=2.dp)
                 .graphicsLayer {compositingStrategy=CompositingStrategy.Offscreen}

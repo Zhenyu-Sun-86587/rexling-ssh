@@ -1,7 +1,6 @@
 package dev.shulhi.rex
 
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -162,15 +161,18 @@ class MainActivity : ComponentActivity() {
             val dark=when(model.appearance) {Appearance.SYSTEM->isSystemInDarkTheme();Appearance.DARK->true;Appearance.LIGHT->false}
             val immersive=model.immersiveStatusBar
             LaunchedEffect(immersive) {window.applyImmersiveStatusBar(immersive)}
-            SideEffect {WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=!dark}
             CompositionLocalProvider(
                 LocalImmersiveStatusBar provides immersive,
-                LocalGlassEffects provides model.glassEffects,
                 LocalLaunchCursorVisible provides launchCursorVisible,
                 LocalLaunchLoadingPosition provides recordLaunchLoadingPosition,
                 LocalLaunchLatestTarget provides recordLaunchLatestTarget,
             ) {
-                WithAppZoom(model.appZoomLevels) {RexTheme(dark,model.theme(dark)) {RexApp(model,::setLaunchTerminal,::warpConnectionCursor)}}
+                WithAppZoom(model.appZoomLevels) {
+                    RexThemeTransition(dark,model.theme(dark),model.glassEffects) { displayedDark ->
+                        SideEffect {WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=!displayedDark}
+                        RexApp(model,::setLaunchTerminal,::warpConnectionCursor)
+                    }
+                }
             }
         }
     }
@@ -206,6 +208,31 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
     }
 }
 
+@Composable internal fun RexThemeTransition(
+    dark: Boolean,theme: AppTheme,glassEffects: Boolean,content: @Composable (Boolean)->Unit,
+) {
+    val requested=dark to theme
+    var displayed by remember {mutableStateOf(requested)}
+    var settling by remember {mutableStateOf(false)}
+    val transitioning=settling || requested!=displayed
+    LaunchedEffect(requested) {
+        if(!transitioning) return@LaunchedEffect
+        settling=true
+        // Give HWUI a frame with the old backdrop sources and effects detached before changing colors.
+        repeat(2) {withFrameNanos {}}
+        displayed=requested
+        // The new palette must render before glass starts capturing the workspace again.
+        repeat(2) {withFrameNanos {}}
+        settling=false
+    }
+    CompositionLocalProvider(
+        LocalThemeTransition provides transitioning,
+        LocalGlassEffects provides (glassEffects && !transitioning),
+    ) {
+        RexTheme(displayed.first,displayed.second) {content(displayed.first)}
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun RexApp(model: RexModel,onLaunchTerminal: (TerminalView?)->Unit,onConnectionReady: (RexConnection)->Unit) {
     val client=model.activeClient
@@ -238,7 +265,7 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
     val captureNotice=rememberBackdropCapture(PortForwards.linkNotice!=null)
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalKeepScreenAwake provides model.keepScreenAwake) {
-            Box(Modifier.fillMaxSize().then(if(captureNotice) Modifier.hazeSource(noticeHaze) else Modifier)) {
+            Box(Modifier.fillMaxSize().then(if(captureNotice) Modifier.captureHaze(noticeHaze) else Modifier)) {
                 key(model.activeServerId) {RexWorkspace(model,client,requestLocalNetwork,onLaunchTerminal,onConnectionReady,sidebarNavigation)}
             }
         }
@@ -309,7 +336,6 @@ private enum class WorkspaceDrawer {
     var endpoint by rememberSaveable {mutableStateOf(client.savedEndpoint)}
     var drawers by rememberSaveable {mutableStateOf(emptyList<WorkspaceDrawer>())}
     val drawer=drawers.lastOrNull()
-    var pendingQuickAppearance by remember { mutableStateOf<Appearance?>(null) }
     val drawerState=rememberSaveableStateHolder()
     fun pushDrawer(child: WorkspaceDrawer) {if(drawers.lastOrNull()!=child) drawers=drawers+child}
     fun popDrawer() {
@@ -613,17 +639,6 @@ private enum class WorkspaceDrawer {
     val paneTitle=if(model.servers.isEmpty()) stringResource(R.string.app_name) else
         (state.programs[chosen] ?: ProgramIdentity.Loading).paneTitle(chosenBlock?.label.orEmpty(),state.titles[chosen].orEmpty())
     val workspaceBackdrop=rememberBackdropCapture(drawer!=null || model.activityVisible || dockFloatingPane!=null || closeTarget!=null || sidebarRenameTab!=null || sidebarCloseTab!=null || sidebarRenameSession!=null || sidebarCloseSession!=null)
-    LaunchedEffect(pendingQuickAppearance, drawer, workspaceBackdrop) {
-        val appearance = pendingQuickAppearance ?: return@LaunchedEffect
-        if (drawer == null && !workspaceBackdrop) {
-            // Let the window draw without the retiring drawer's backdrop
-            // before the theme invalidates the workspace layers.
-            withFrameNanos { }
-            withFrameNanos { }
-            pendingQuickAppearance = null
-            model.changeAppearance(appearance)
-        }
-    }
     val sidebarDrawerVisible=compactSidebar && sidebarOpen && blocks.isNotEmpty()
     if((workspaceBackdrop || sidebarDrawerVisible) && tiles!=null) DisposableEffect(client) {
         client.setMirrorObscured(true)
@@ -700,7 +715,7 @@ private enum class WorkspaceDrawer {
         }
     }
     SidebarWorkspace(tabLayout.position,sidebarDrawerVisible,{sidebarOpen=false},drawer=tabRail) {
-    Surface(Modifier.fillMaxSize().then(if(workspaceBackdrop) Modifier.hazeSource(workspaceHaze) else Modifier),color=MaterialTheme.colorScheme.background) {
+    Surface(Modifier.fillMaxSize().then(if(workspaceBackdrop) Modifier.captureHaze(workspaceHaze) else Modifier),color=MaterialTheme.colorScheme.background) {
         // The bottom navigation inset (the gesture handle) is left to the lowest element, so it can
         // extend its background to the screen edge. imePadding consumes the keyboard first, so
         // that element's navigation padding shrinks to nothing as the keyboard opens.
@@ -719,7 +734,7 @@ private enum class WorkspaceDrawer {
                 })
             Box(Modifier.weight(1f).fillMaxWidth()
                 .then(if(scrollbackHeaderPx>0) Modifier.underWorkspaceHeader(workspaceHeaderOverlap) else Modifier)
-                .then(if(scrollbackHaze) Modifier.hazeSource(headerHaze) else Modifier)) {
+                .then(if(scrollbackHaze) Modifier.captureHaze(headerHaze) else Modifier)) {
                 Column(Modifier.fillMaxSize()) {
                     if(model.servers.isEmpty() || (!connectionRequested && state.phase=="disconnected" && !client.hasScreen)) {
                         Surface(Modifier.padding(12.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface) {
@@ -935,7 +950,7 @@ private enum class WorkspaceDrawer {
                         } else null,
                         TerminalDrawerAction(if(palette.dark) "Light theme" else "Dark theme",
                             if(palette.dark) ChromeIcon.SUN else ChromeIcon.MOON) {
-                            pendingQuickAppearance=if(palette.dark) Appearance.LIGHT else Appearance.DARK
+                            model.changeAppearance(if(palette.dark) Appearance.LIGHT else Appearance.DARK)
                         },
                     ),
                     actions=listOf(
@@ -1070,10 +1085,7 @@ private enum class WorkspaceDrawer {
                 },openSessions=drawer==WorkspaceDrawer.SESSIONS)
             }
             if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),
-                { appearance ->
-                    pendingQuickAppearance = null
-                    model.changeAppearance(appearance)
-                },model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
+                model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
                 onGlassEffects=model::changeGlassEffects) {popDrawer()}
             if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {popDrawer()}
             if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionSheet(model.activeServer.label,ready,client::createSession,::popDrawer,::closeDrawers,workspaceHaze)

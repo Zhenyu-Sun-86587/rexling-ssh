@@ -31,6 +31,33 @@ class AppearanceSheetTest {
                 requireNotNull(modelClass.cast(RexModel(app,preferenceName)))
         })[key,RexModel::class.java]
 
+    @Test fun themeChangesDetachGlassBeforeApplyingThePalette() {
+        val light=ThemeCatalog.defaults.first { !it.terminal.dark }
+        val dark=ThemeCatalog.defaults.first { it.terminal.dark }
+        val otherDark=themes.first { it.terminal.dark && it.terminal.background!=dark.terminal.background }
+        var theme by mutableStateOf(light)
+        val frames=mutableListOf<Triple<Int,Boolean,Boolean>>()
+        ui.setContent {
+            RexThemeTransition(theme.terminal.dark,theme,glassEffects=true) {
+                val frame=Triple(LocalTerminalPalette.current.background,LocalGlassEffects.current,LocalThemeTransition.current)
+                SideEffect {if(frames.lastOrNull()!=frame) frames.add(frame)}
+                Text("Theme transition")
+            }
+        }
+        fun checkSwitch(from: AppTheme,to: AppTheme) {
+            ui.runOnIdle {frames.clear();theme=to}
+            ui.runOnIdle {
+                assertEquals(listOf(
+                    Triple(from.terminal.background,false,true),
+                    Triple(to.terminal.background,false,true),
+                    Triple(to.terminal.background,true,false),
+                ),frames)
+            }
+        }
+        checkSwitch(light,dark)
+        checkSwitch(dark,otherDark)
+    }
+
     @Test fun defaultRemainsFirstAndDarkThemeSelectionDoesNotChangeAppearanceMode() {
         var chosen="";var mode=Appearance.SYSTEM
         ui.setContent {MaterialTheme {AppearanceSheet(mode,themes,ThemeCatalog.defaults[1],ThemeCatalog.defaults[0],{mode=it},{chosen=it},onClose={})}}

@@ -691,7 +691,7 @@ class PaneChromeTest {
         ui.runOnIdle {assertEquals(1,created)}
     }
 
-    @Test fun sidebarSessionSwipeRenamesTheSessionOnItsOwnHost() {
+    @Test fun sidebarSessionLongPressRenamesTheSessionOnItsOwnHost() {
         val local=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
         val remote=ServerProfile("remote","Shipyard","https://remote.example",ServerIcon.CLOUD)
         val current=SessionTarget(local,SessionItem("shared","Local session"))
@@ -711,7 +711,7 @@ class PaneChromeTest {
             }
         }}
         ui.onNodeWithContentDescription("Rename session").assertDoesNotExist()
-        ui.onNodeWithText("Remote session").swipeForSwitcherActions()
+        ui.onNodeWithText("Remote session").performTouchInput { longClick() }
         ui.onNodeWithContentDescription("Rename session").performClick()
         ui.onNodeWithText("Rename session").assertIsDisplayed()
         ui.onNode(hasSetTextAction() and hasText("Remote session")).performTextReplacement("Builds")
@@ -771,17 +771,26 @@ class PaneChromeTest {
         } }
         val newSession = ui.onNodeWithContentDescription("New session on Shipyard").assertIsDisplayed()
         val newTab = ui.onNodeWithContentDescription("New tab in ShipPDF").assertIsDisplayed()
+        newSession.assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
+        newTab.assertWidthIsEqualTo(40.dp).assertHeightIsEqualTo(40.dp)
         val sessionCenter = newSession.fetchSemanticsNode().boundsInRoot.center
         val tabCenter = newTab.fetchSemanticsNode().boundsInRoot.center
+        val chevron = ui.onNodeWithContentDescription("Collapse tabs for ShipPDF").fetchSemanticsNode().boundsInRoot
+        val sessionName = ui.onNodeWithText("ShipPDF").fetchSemanticsNode().boundsInRoot
+        val hostName = ui.onNodeWithText("Shipyard").fetchSemanticsNode().boundsInRoot
+        assertTrue(chevron.right <= sessionName.left)
+        assertTrue(sessionName.right <= newTab.fetchSemanticsNode().boundsInRoot.left)
+        assertEquals(hostName.left, sessionName.left, 1f)
         assertEquals(sessionCenter.x, tabCenter.x, 1f)
-        assertEquals(ui.onNodeWithText("Shipyard").fetchSemanticsNode().boundsInRoot.center.y, sessionCenter.y, 1f)
-        assertEquals(ui.onNodeWithText("ShipPDF").fetchSemanticsNode().boundsInRoot.center.y, tabCenter.y, 1f)
+        assertEquals(hostName.center.y, sessionCenter.y, 1f)
+        assertEquals(sessionName.center.y, tabCenter.y, 1f)
         newSession.performClick()
         ui.runOnIdle { assertEquals(listOf(remote), newSessions) }
-        ui.onNodeWithContentDescription("Open Remote Hosts for MacBook").performClick()
-        ui.onNodeWithText("Remote Hosts").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Open Remote Hosts for MacBook").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Remote Hosts").performClick()
+        ui.onNodeWithContentDescription("Close remote hosts").assertIsDisplayed()
         ui.onNodeWithContentDescription("Close remote hosts").performClick()
-        ui.onNodeWithText("Remote Hosts").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Close remote hosts").assertDoesNotExist()
     }
 
     @Test fun heldSidebarTabMovesOnlyWithinItsOwnSession() {
@@ -966,8 +975,7 @@ class PaneChromeTest {
         ui.runOnIdle {currentHost=remote.id}
         search.assertTextContains("~/tools")
         ui.onNodeWithText("No matches").assertIsDisplayed()
-        filter.performClick()
-        ui.onNodeWithText("All hosts").performClick()
+        ui.onNodeWithText("Show all hosts").performClick()
         hierarchy.performScrollToNode(hasText("Remote build",substring=true))
         ui.onNodeWithText("Remote build",substring=true).assertIsDisplayed()
         ui.runOnIdle {currentHost=mac.id}

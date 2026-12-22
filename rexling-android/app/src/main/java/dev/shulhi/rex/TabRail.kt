@@ -32,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -56,7 +57,6 @@ import dev.chrisbanes.haze.HazePerformanceMode
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.ContinuousRoundedCornerShape
 import dev.chrisbanes.haze.glass.hazeGlassContainer
-import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -163,7 +163,7 @@ private val LocalSidebarMoving=compositionLocalOf {false}
     val captureSelection=LocalGlassEffects.current && !moving
     BackHandler(enabled=open,onBack=onClose)
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(if(visible) scheme.surfaceVariant else scheme.background)) {
-        Box(Modifier.fillMaxSize().then(if(visible) Modifier.hazeSource(backdrop) else Modifier).graphicsLayer {
+        Box(Modifier.fillMaxSize().then(if(visible) Modifier.captureHaze(backdrop) else Modifier).graphicsLayer {
             val amount=progress.value
             scaleX=1f-.075f*amount
             scaleY=scaleX
@@ -193,7 +193,7 @@ private val LocalSidebarMoving=compositionLocalOf {false}
                     Modifier.chromeBlur(backdrop,drawerGlassTint(scheme.surface),opacity=DrawerFrostOpacity,radius=16.dp,
                         desaturate=false,performanceMode=HazePerformanceMode.Performance)
                 }
-                Box(Modifier.matchParentSize().then(if(captureSelection) Modifier.hazeSource(drawerBackdrop) else Modifier)
+                Box(Modifier.matchParentSize().then(if(captureSelection) Modifier.captureHaze(drawerBackdrop) else Modifier)
                     .then(drawerBlur))
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Top+WindowInsetsSides.Bottom+
@@ -278,9 +278,10 @@ private fun CollapsedTabSelection(backdrop: HazeState,warp: TabMarkerWarp,select
 }
 
 internal val sidebarLeadingInset=24.dp
-internal val sidebarActionSize=32.dp
-internal val sidebarActionEndInset=4.dp
-internal val sidebarActionSpacing=6.dp
+internal val sidebarHostIconSize=16.dp
+internal val sidebarActionSize=40.dp
+internal val sidebarActionEndInset=8.dp
+internal val sidebarActionSpacing=8.dp
 internal val sidebarTabRowInset=5.dp
 internal val sidebarIconWidth=32.dp
 internal val sidebarTitleGap=2.dp
@@ -456,13 +457,13 @@ private const val sidebarTransitionMillis=180
     }
     val selectionBackdrop=drawerBackdrop ?: remember {HazeState()}
     Box(Modifier.zIndex(1f).fillMaxHeight().width(drawerWidth ?: width)
-        .then(if(captureFilterBackdrop) Modifier.hazeSource(filterHaze) else Modifier)) {
+        .then(if(captureFilterBackdrop) Modifier.captureHaze(filterHaze) else Modifier)) {
     if(keepGlass && !swiping && hazeState!=null) {
-        Box(Modifier.matchParentSize().hazeSource(hazeState).background(scheme.background))
+        Box(Modifier.matchParentSize().captureHaze(hazeState).background(scheme.background))
     }
     if(drawerWidth==null) {
         // The selection samples the rail material. Program icons and markers are drawn above it.
-        Box(Modifier.matchParentSize().then(if(selectionGlassEnabled) Modifier.hazeSource(selectionBackdrop) else Modifier)
+        Box(Modifier.matchParentSize().then(if(selectionGlassEnabled) Modifier.captureHaze(selectionBackdrop) else Modifier)
             .then(glass).drawBehind {
             if(!keepGlass) drawRect(scheme.surface.copy(alpha=1f-(swipeBackdrop?.reveal?.invoke() ?: 0f)))
         })
@@ -584,7 +585,7 @@ private const val sidebarTransitionMillis=180
                             Box(Modifier.fillMaxWidth().height(if(hierarchy!=null) 38.dp else if(titles) 44.dp else 48.dp)) {
                                 if(active && !collapsed) {
                                     Box(Modifier.matchParentSize()
-                                        .padding(start=if(hierarchy==null) 2.dp else 0.dp,end=4.dp,top=2.dp,bottom=2.dp)
+                                        .padding(start=if(hierarchy==null) 2.dp else 3.dp,end=4.dp,top=2.dp,bottom=2.dp)
                                         .sidebarTabSelection(selectionBackdrop,selectionGlassEnabled))
                                 }
                                 Row(Modifier.fillMaxSize()
@@ -613,7 +614,11 @@ private const val sidebarTransitionMillis=180
                                     }
                                     .combinedClickable(interactionSource=null,indication=null,enabled=enabled,role=Role.Tab,onLongClickLabel="Tab options",
                                         onLongClick=if(canDrag) null else ({revealTab(key,false);menuId=w.id}),
-                                        onClick={if(revealedTab==key) revealTab(key,false) else onSelect(w.id)})
+                                        onClick={
+                                            val wasRevealed=revealedTab==key
+                                            revealedTab=null
+                                            if(!wasRevealed) onSelect(w.id)
+                                        })
                                     .padding(start=if(hierarchy!=null) sidebarLeadingInset-sidebarTabRowInset else sidebarTabIconInset,
                                         end=if(titles) 8.dp else 0.dp),
                                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(sidebarTitleGap)) {
@@ -634,8 +639,9 @@ private const val sidebarTransitionMillis=180
                             }
                         }
                         if(hierarchy!=null && actions.isNotEmpty()) SwitcherSwipeRow(revealedTab==key,{revealTab(key,it)},
-                            actions,enabled,placement.padding(start=sidebarTabRowInset,end=sidebarTabTrailingInset),shape=shape,actionHeight=34.dp,transparentAtRest=true,clipAtRest=!active,content=tabContent)
-                        else Box(placement.then(if(hierarchy!=null) Modifier.padding(start=sidebarTabRowInset,end=sidebarTabTrailingInset)
+                            actions,enabled,placement.sessionTabBackground(shape),shape=shape,actionHeight=34.dp,transparentAtRest=true,
+                            clipAtRest=!active,sidebarActions=true,content=tabContent)
+                        else Box(placement.then(if(hierarchy!=null) Modifier.sessionTabBackground(shape)
                             .then(if(active) Modifier else Modifier.clip(shape)) else Modifier)) {
                             tabContent()
                         }
@@ -656,8 +662,16 @@ private const val sidebarTransitionMillis=180
                             else->"No hosts selected"
                         },Modifier.padding(horizontal=14.dp,vertical=8.dp),
                             style=sidebarLabelStyle,color=scheme.onSurfaceVariant)
+                        if(hostFilter!=SidebarHostFilter.ALL) TextButton(
+                            onClick={navigation.mode=SidebarHostFilter.ALL},
+                            modifier=Modifier.padding(horizontal=6.dp),
+                        ) { Text("Show all hosts",style=SettingsType.paneDetail) }
                     }
-                    sessionTree(groups,hierarchy.current,if(searching) emptyList() else collapsedSessions,hierarchy.actions,
+                    sessionTree(groups,hierarchy.current,if(searching) emptyList() else collapsedSessions,
+                        hierarchy.actions.copy(openTab={target,tab->
+                            revealedTab=null
+                            hierarchy.actions.openTab(target,tab)
+                        }),
                         hierarchy.activity,animateWorking,hierarchy.onlineHosts,revealedTab,::revealTab,drag,tabPlacement,canDrag,
                     sessionRow={target->
                         val expanded=searching || target.key !in collapsedSessions
@@ -671,35 +685,41 @@ private const val sidebarTransitionMillis=180
                             }
                         }
                         val header: @Composable ()->Unit={
-                            Row(Modifier.fillMaxWidth().padding(end=sidebarActionEndInset)
-                                .heightIn(min=34.dp),verticalAlignment=Alignment.CenterVertically,
+                            Row(Modifier.fillMaxWidth()
+                                .padding(start=sidebarLeadingInset+sidebarHostIconSize-sidebarActionSize,end=sidebarActionEndInset)
+                                .heightIn(min=sidebarActionSize),verticalAlignment=Alignment.CenterVertically,
                                 horizontalArrangement=Arrangement.spacedBy(sidebarActionSpacing)) {
+                                if(!searching) SessionExpandButton(target,expanded) {
+                                    revealTab(key,false)
+                                    collapsedSessions=if(expanded) collapsedSessions+target.key else collapsedSessions-target.key
+                                    if(!expanded && target.key!=hierarchy.current) hierarchy.actions.refreshTabs(target)
+                                } else {
+                                    Spacer(Modifier.width(sidebarActionSize))
+                                }
                                 val active=target.key==hierarchy.current
                                 Text(target.session.label,Modifier.weight(1f).semantics {
                                     selected=active
                                     customActions=actions.map {action->CustomAccessibilityAction(action.label) {
                                         revealTab(key,false);action.run();true
                                     }}
-                                }.clickable(role=Role.Button,onClick={
-                                    if(revealedTab==key) revealTab(key,false) else hierarchy.onSelect(target.key)
-                                }).padding(start=sidebarLeadingInset,top=6.dp,bottom=6.dp),style=SettingsType.section,
+                                }.combinedClickable(role=Role.Button,
+                                    onLongClickLabel=if(actions.isNotEmpty()) "Session actions" else null,
+                                    onLongClick=if(actions.isNotEmpty()) ({ revealTab(key,true) }) else null,
+                                    onClick={
+                                        val wasRevealed=revealedTab==key
+                                        revealedTab=null
+                                        if(!wasRevealed) hierarchy.onSelect(target.key)
+                                    }).padding(vertical=6.dp),style=SettingsType.section,
                                     color=if(active) scheme.primary else scheme.onSurface,
                                     maxLines=1,overflow=TextOverflow.Ellipsis)
                                 hierarchy.actions.newTab?.let {newTab->
                                     SessionAddButton(target,enabled || !active) {newTab(target)}
                                 }
-                                if(!searching) SessionExpandButton(target,expanded) {
-                                    revealTab(key,false)
-                                    collapsedSessions=if(expanded) collapsedSessions+target.key else collapsedSessions-target.key
-                                    if(!expanded && target.key!=hierarchy.current) hierarchy.actions.refreshTabs(target)
-                                } else if(hierarchy.actions.newTab!=null) {
-                                    Spacer(Modifier.width(sidebarActionSize))
-                                }
                             }
                         }
                         if(actions.isEmpty()) header()
                         else SwitcherSwipeRow(revealedTab==key,{revealTab(key,it)},actions,enabled=true,
-                            actionHeight=28.dp,transparentAtRest=true,content=header)
+                            actionHeight=sidebarActionSize,transparentAtRest=true,sidebarActions=true,content=header)
                     },currentTabs={tabs->tabRows(tabs.takeIf {searching})})
                 }
             }
@@ -711,7 +731,7 @@ private const val sidebarTransitionMillis=180
                 val next=if(id in shownHosts) shownHosts-id else shownHosts+id
                 navigation.hosts=next
                 navigation.mode=if(next.size==hostIds.size) SidebarHostFilter.ALL else SidebarHostFilter.CUSTOM
-            })
+            },onManageHosts=hierarchy.actions.manageHosts)
         if(!(searchFocused && WindowInsets.ime.getBottom(density)>0)) {
             val switchButton: (@Composable ()->Unit)?=onSwitchWorkspace?.let {switch->
                 {ChromeButton(ChromeIcon.LAST_WORKSPACE,"Switch to previous tab or session",enabled=enabled,onClick=switch)}

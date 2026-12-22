@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -215,7 +214,7 @@ internal fun MultiPaneLayout(
     val paneInset=2.dp
     val captureFloatingGrip=selectedFloat!=null && selectedFloat.id==menuFor
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()
-        .then(if(captureBackdrop || captureFloatingGrip) Modifier.hazeSource(hazeState) else Modifier)
+        .then(if(captureBackdrop || captureFloatingGrip) Modifier.captureHaze(hazeState) else Modifier)
         .background(scheme.background).padding(paneInset)) {
         val visibleHeight=maxHeight
         val canAdjustFloat=paneActionsEnabled && selectedFloat?.layerId?.isNotBlank()==true && originalBounds!=null && zoomedFloat==null
@@ -321,7 +320,7 @@ internal fun MultiPaneLayout(
                     factory={context->TerminalView(context).also {paneView=it}},
                     // Haze records only when a consumer needs the source. Register it before
                     // the toolbar opens so the glass already knows the terminal's bounds.
-                    modifier=Modifier.fillMaxSize().clipToBounds().hazeSource(paneHaze)
+                    modifier=Modifier.fillMaxSize().clipToBounds().captureHaze(paneHaze)
                         .then(if(focusPane!=null) Modifier.semantics {
                         contentDescription="Focus pane"
                         role=Role.Button

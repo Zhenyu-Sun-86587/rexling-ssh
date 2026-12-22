@@ -19,6 +19,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
@@ -31,6 +33,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+
+private val sidebarHostGlyphOffset=(-2).dp
 
 internal data class SessionTreeActions(
     val refreshTabs: (SessionTarget)->Unit,
@@ -61,7 +65,7 @@ internal fun LazyListScope.sessionTree(
                 horizontalArrangement = Arrangement.spacedBy(sidebarActionSpacing),
             ) {
                 val ink = MaterialTheme.colorScheme.onSurfaceVariant
-                ServerGlyph(group.server.icon, Modifier.offset(x = (-2).dp).size(16.dp), ink)
+                ServerGlyph(group.server.icon, Modifier.offset(x=sidebarHostGlyphOffset).size(sidebarHostIconSize), ink)
                 Column(Modifier.weight(1f)) {
                     Text(group.server.label, style = SettingsType.section,
                         color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -73,10 +77,6 @@ internal fun LazyListScope.sessionTree(
                 actions.newSession?.let { create ->
                     ChromeButton(ChromeIcon.NEW_SESSION, "New session on ${group.server.label}",
                         modifier = Modifier.size(sidebarActionSize)) { create(group.server) }
-                }
-                actions.manageHosts?.let { manage ->
-                    ChromeButton(ChromeIcon.MORE, "Open Remote Hosts for ${group.server.label}",
-                        modifier = Modifier.size(sidebarActionSize), onClick = manage)
                 }
             }
         }
@@ -128,23 +128,35 @@ internal fun LazyListScope.sessionTree(
 
 @Composable internal fun SessionExpandButton(target: SessionTarget,expanded: Boolean,onToggle: ()->Unit) {
     val name=target.session.label
-    ChromeButton(ChromeIcon.CHEVRON,if(expanded) "Collapse tabs for $name" else "Expand tabs for $name",
-        modifier=Modifier.size(sidebarActionSize).semantics {stateDescription=if(expanded) "Expanded" else "Collapsed"}
-            .graphicsLayer {rotationZ=if(expanded) 90f else 0f},onClick=onToggle)
+    Box(Modifier.size(sidebarActionSize).clip(RoundedCornerShape(12.dp))
+        .clickable(role=Role.Button,onClick=onToggle)
+        .semantics {
+            contentDescription=if(expanded) "Collapse tabs for $name" else "Expand tabs for $name"
+            stateDescription=if(expanded) "Expanded" else "Collapsed"
+        },contentAlignment=Alignment.Center) {
+        ChromeSymbol(ChromeIcon.CHEVRON,Modifier
+            .offset(x=(sidebarActionSize-sidebarHostIconSize)/2+sidebarHostGlyphOffset)
+            .graphicsLayer {rotationZ=if(expanded) 0f else -90f},
+            MaterialTheme.colorScheme.onSurface.copy(alpha=.85f))
+    }
 }
 
 @Composable internal fun SessionAddButton(target: SessionTarget,enabled: Boolean,onAdd: ()->Unit) {
-    val ink=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=if(enabled) 1f else .38f)
-    Box(Modifier.size(sidebarActionSize).clip(CircleShape).clickable(enabled=enabled,role=Role.Button,onClick=onAdd)
-        .semantics {contentDescription="New tab in ${target.session.label}"},contentAlignment=Alignment.Center) {
-        ChromeSymbol(ChromeIcon.ADD_CIRCLE,Modifier.size(19.dp),ink)
-    }
+    ChromeButton(ChromeIcon.ADD_CIRCLE,"New tab in ${target.session.label}",enabled=enabled,
+        modifier=Modifier.size(sidebarActionSize),onClick=onAdd)
 }
 
 internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
     val top=if(index==0) 12.dp else 0.dp
     val bottom=if(index==count-1) 12.dp else 0.dp
     return RoundedCornerShape(topStart=top,topEnd=top,bottomStart=bottom,bottomEnd=bottom)
+}
+
+@Composable internal fun Modifier.sessionTabBackground(shape: RoundedCornerShape): Modifier {
+    val scheme=MaterialTheme.colorScheme
+    val amount=if(scheme.surface.luminance()<.45f) .16f else .075f
+    val fill=lerp(scheme.surface,scheme.onSurface,amount).copy(alpha=1f)
+    return padding(start=sidebarTabRowInset,end=sidebarTabTrailingInset).background(fill,shape)
 }
 
 @Composable internal fun SessionTabTitle(title: String,directory: String,color: Color,modifier: Modifier=Modifier) {
@@ -186,7 +198,7 @@ internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
     val indicator=terminalProgressColor(progress)
     val shape=sessionTabShape(index,count)
     SwitcherSwipeRow(revealed,onReveal,actions,enabled=actions.isNotEmpty(),
-        modifier=modifier.padding(start=sidebarTabRowInset,end=sidebarTabTrailingInset),shape=shape,actionHeight=34.dp,transparentAtRest=true) {
+        modifier=modifier.sessionTabBackground(shape),shape=shape,actionHeight=34.dp,transparentAtRest=true,sidebarActions=true) {
         Row(Modifier.fillMaxWidth().clickable(interactionSource=null,indication=null,
             enabled=tab.block.isNotBlank() || revealed,role=Role.Tab,
             onClick={if(revealed) onReveal(false) else onClick()})

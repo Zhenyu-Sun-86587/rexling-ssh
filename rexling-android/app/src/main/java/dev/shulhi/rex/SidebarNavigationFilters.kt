@@ -13,6 +13,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,48 +54,69 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
     query: String,onQuery: (String)->Unit,onSearchFocus: (Boolean)->Unit,
     hosts: List<ServerProfile>,shownHosts: List<String>,filter: SidebarHostFilter,
     hazeState: dev.chrisbanes.haze.HazeState,menuOpen: Boolean,onMenuOpen: (Boolean)->Unit,
-    onFilter: (SidebarHostFilter)->Unit,onToggleHost: (String)->Unit,
+    onFilter: (SidebarHostFilter)->Unit,onToggleHost: (String)->Unit,onManageHosts: (()->Unit)?,
 ) {
     val scheme=MaterialTheme.colorScheme
     val menuLabel=SettingsType.detail.copy(fontWeight=FontWeight.Normal)
     val focus=LocalFocusManager.current
-    Row(Modifier.fillMaxWidth().padding(start=10.dp,end=8.dp,top=4.dp,bottom=2.dp),
-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-        Box {
-            val filtered=filter!=SidebarHostFilter.ALL
-            Box(Modifier.size(36.dp).clip(CircleShape)
-                .clickable(role=Role.Button) {focus.clearFocus();onMenuOpen(true)}
-                .semantics {
-                    contentDescription="Filter hosts"
-                    stateDescription=when(filter) {
-                        SidebarHostFilter.ALL->"All hosts"
-                        SidebarHostFilter.ONLINE->"Online hosts, ${shownHosts.size} shown"
-                        SidebarHostFilter.CURRENT->"Current host"
-                        SidebarHostFilter.CUSTOM->"${shownHosts.size} hosts selected"
-                    }
-                },contentAlignment=Alignment.Center) {
-                val ink=if(filtered) scheme.onPrimary else scheme.onSurfaceVariant
-                Canvas(Modifier.size(22.dp)) {
-                    val stroke=1.35.dp.toPx()
-                    val radius=(size.minDimension-stroke)/2
-                    if(filtered) drawCircle(scheme.primary,radius)
-                    else drawCircle(ink,radius,style=Stroke(stroke))
-                    fun line(y: Float,length: Float) {
-                        val halfWidth=size.width*length/2
-                        val centerY=size.height*y
-                        drawLine(ink,Offset(center.x-halfWidth,centerY),Offset(center.x+halfWidth,centerY),
-                            strokeWidth=stroke,cap=StrokeCap.Round)
-                    }
-                    line(.35f,.50f)
-                    line(.50f,.33f)
-                    line(.65f,.17f)
+    val filterButton: @Composable ()->Unit = {
+        val filtered=filter!=SidebarHostFilter.ALL
+        Box(Modifier.size(sidebarActionSize).clip(CircleShape)
+            .clickable(role=Role.Button) {focus.clearFocus();onMenuOpen(true)}
+            .semantics {
+                contentDescription="Filter hosts"
+                stateDescription=when(filter) {
+                    SidebarHostFilter.ALL->"All hosts"
+                    SidebarHostFilter.ONLINE->"Online hosts, ${shownHosts.size} shown"
+                    SidebarHostFilter.CURRENT->"Current host"
+                    SidebarHostFilter.CUSTOM->"${shownHosts.size} hosts selected"
                 }
+            },contentAlignment=Alignment.Center) {
+            val ink=if(filtered) scheme.onPrimary else scheme.onSurfaceVariant
+            Canvas(Modifier.size(22.dp)) {
+                val stroke=1.35.dp.toPx()
+                val radius=(size.minDimension-stroke)/2
+                if(filtered) drawCircle(scheme.primary,radius)
+                else drawCircle(ink,radius,style=Stroke(stroke))
+                fun line(y: Float,length: Float) {
+                    val halfWidth=size.width*length/2
+                    val centerY=size.height*y
+                    drawLine(ink,Offset(center.x-halfWidth,centerY),Offset(center.x+halfWidth,centerY),
+                        strokeWidth=stroke,cap=StrokeCap.Round)
+                }
+                line(.35f,.50f)
+                line(.50f,.33f)
+                line(.65f,.17f)
             }
         }
-        SwitcherSearchField(query,onQuery,"Search",Modifier.weight(1f).onFocusChanged {onSearchFocus(it.isFocused)},
+    }
+    val searchField: @Composable (Modifier)->Unit = { modifier ->
+        SwitcherSearchField(query,onQuery,"Search",modifier.onFocusChanged {onSearchFocus(it.isFocused)},
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
             keyboardActions=KeyboardActions(onDone={focus.clearFocus()})) {
             if(query.isNotEmpty()) ChromeButton(ChromeIcon.CLOSE,"Clear sidebar search",modifier=Modifier.size(22.dp)) {onQuery("")}
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start=10.dp,end=8.dp,top=4.dp,bottom=2.dp)) {
+        if(onManageHosts!=null && maxWidth<210.dp) {
+            Column {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    filterButton()
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick={focus.clearFocus();onManageHosts()},
+                        modifier=Modifier.semantics { contentDescription="Remote Hosts" }) {
+                        Text("Remote Hosts",style=menuLabel,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                }
+                searchField(Modifier.fillMaxWidth())
+            }
+        } else Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            filterButton()
+            searchField(Modifier.weight(1f))
+            if(onManageHosts!=null) ChromeButton(ChromeIcon.SERVER,"Remote Hosts",modifier=Modifier.size(sidebarActionSize)) {
+                focus.clearFocus()
+                onManageHosts()
+            }
         }
     }
     if (menuOpen) SettingsDrawer("Filter hosts", "Close host filter", { onMenuOpen(false) }, hazeState) {

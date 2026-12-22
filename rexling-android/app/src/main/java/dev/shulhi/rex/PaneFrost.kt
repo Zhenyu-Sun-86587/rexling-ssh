@@ -37,8 +37,13 @@ import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.OpticalSizeValue
 import dev.chrisbanes.haze.glass.SurfaceProfile
 import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.hazeSource
 
 internal val LocalGlassEffects=compositionLocalOf {true}
+internal val LocalThemeTransition=compositionLocalOf {false}
+
+@Composable internal fun Modifier.captureHaze(state: HazeState): Modifier =
+    if(LocalThemeTransition.current) this else hazeSource(state)
 
 /** Refract the terminal backdrop while keeping foreground controls crisp. */
 @Composable internal fun Modifier.paneFrost(
@@ -201,6 +206,7 @@ internal fun collapsedChromeTint(surface: Color): Color =
     haze: HazeState, tint: Color, opacity: Float, radius: Dp = 20.dp, desaturate: Boolean = true,
     performanceMode: HazePerformanceMode = HazePerformanceMode.Default,
 ): Modifier {
+    if(LocalThemeTransition.current) return background(tint.copy(alpha=.92f))
     val style = remember(tint, opacity, radius, desaturate) {
         val tintEffect = HazeColorEffect.tint(tint.copy(alpha = opacity))
         val colorEffects = if (desaturate) {

@@ -44,7 +44,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 
 internal class PaneSwipeBackdrop(val side: TabBarPosition) {
     var railWidth by mutableIntStateOf(0)
@@ -170,7 +169,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
             }
         } else Modifier
         Box(Modifier.fillMaxSize().then(railExtension)
-            .then(if(showSwitch || showProgramIndicator || showScrollToLatest || captureBackdrop || (motion && swipeBackdrop!=null)) Modifier.hazeSource(haze) else Modifier)
+            .then(if(showSwitch || showProgramIndicator || showScrollToLatest || captureBackdrop || (motion && swipeBackdrop!=null)) Modifier.captureHaze(haze) else Modifier)
             .clipToBounds().then(pageInset)) {
         for((block,offset) in mountedPages) {
             val outgoing=minimizing?.takeIf {it.id==block.id}
