@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,7 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,67 +32,175 @@ import kotlin.math.roundToInt
     TerminalMenuItem(if(dark) "Toggle Light theme" else "Toggle Dark theme",if(dark) ChromeIcon.SUN else ChromeIcon.MOON,onClick={onDark(!dark)})
 }
 
+private enum class AppearancePage(val title: String) {
+    OVERVIEW("Appearance"), LIGHT_THEME("Light theme"), DARK_THEME("Dark theme"),
+    GLASS("Overlay glass"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun AppearanceSheet(appearance: Appearance,themes: List<AppTheme>,light: AppTheme,dark: AppTheme,
-    onAppearance: (Appearance)->Unit,onTheme: (String)->Unit,hazeState: dev.chrisbanes.haze.HazeState?=null,
+    onAppearance: (Appearance)->Unit,onTheme: (String)->Unit,hazeState: HazeState?=null,
     glassEffects: Boolean=true,onGlassEffects: (Boolean)->Unit={},
     overlayGlassPresets: OverlayGlassPresets=OverlayGlassPresets(),
     onOverlayGlassPreset: (OverlayGlassTheme,NoticeGlassPreset)->Unit={_,_->},
+    fontSizes: Map<TabWidthClass,Float> = emptyMap(),onFontSize: (TabWidthClass,Float)->Unit={_,_->},
+    appZoomLevels: Map<TabWidthClass,Int> = emptyMap(),onAppZoom: (TabWidthClass,Int)->Unit={_,_->},
+    currentWidth: TabWidthClass=currentTabWidth().first,
     onClose: ()->Unit) {
-    var editing by rememberSaveable {mutableStateOf<Boolean?>(null)}
-    SettingsDrawer(if(editing==null) "Appearance" else if(editing==true) "Dark theme" else "Light theme",
-        "Close appearance",onClose,hazeState,onBack=if(editing!=null) ({editing=null}) else null) {
-        val scroll=rememberScrollState()
-        Column(Modifier.fillMaxWidth().heightIn(max=600.dp)
-            .then(if(editing==null) Modifier.verticalScroll(scroll) else Modifier).padding(bottom=12.dp)) {
-            if(editing==null) {
-                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Appearance.entries.forEach {mode->FilterChip(selected=appearance==mode,onClick={onAppearance(mode)},
-                        label={Text(when(mode){Appearance.SYSTEM->"System";Appearance.DARK->"Dark";Appearance.LIGHT->"Light"})})}
+    var page by rememberSaveable {mutableStateOf(AppearancePage.OVERVIEW)}
+    var sizeProfile by rememberSaveable(currentWidth) {mutableStateOf(currentWidth)}
+    val overviewScroll=rememberScrollState()
+    SettingsDrawer(page.title,"Close appearance",onClose,hazeState,
+        onBack=if(page!=AppearancePage.OVERVIEW) ({page=AppearancePage.OVERVIEW}) else null) {
+        val bodySize=if(LocalFullPageSettings.current) Modifier.weight(1f,fill=false) else Modifier.heightIn(max=600.dp)
+        when(page) {
+            AppearancePage.OVERVIEW -> Column(
+                Modifier.fillMaxWidth().then(bodySize).verticalScroll(overviewScroll)
+                    .padding(horizontal=16.dp).padding(top=8.dp,bottom=16.dp),
+                verticalArrangement=Arrangement.spacedBy(16.dp),
+            ) {
+                SettingsSection("Theme") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp),
+                        verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("Color mode",style=SettingsType.row)
+                        PreferenceSegments(listOf(Appearance.SYSTEM,Appearance.LIGHT,Appearance.DARK),appearance,
+                            {mode->when(mode) {
+                                Appearance.SYSTEM->"System"
+                                Appearance.LIGHT->"Light"
+                                Appearance.DARK->"Dark"
+                            }},showCheck=true,onSelect=onAppearance)
+                    }
+                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
+                    AppearanceThemeRow(AppearancePage.LIGHT_THEME.title,light) {page=AppearancePage.LIGHT_THEME}
+                    SettingsDivider()
+                    AppearanceThemeRow(AppearancePage.DARK_THEME.title,dark) {page=AppearancePage.DARK_THEME}
                 }
-                for((label,preset) in listOf("Light theme" to light,"Dark theme" to dark)) {
-                    Row(Modifier.fillMaxWidth().clickable {editing=preset.terminal.dark}.padding(horizontal=16.dp,vertical=12.dp),
-                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        ThemeSwatch(preset)
+                if(fontSizes.isNotEmpty()) {
+                    AppearanceSizeSettings(currentWidth,sizeProfile,{sizeProfile=it},
+                        fontSizes.getValue(sizeProfile),{onFontSize(sizeProfile,it)},
+                        appZoomLevels[sizeProfile] ?: DefaultAppZoom,{onAppZoom(sizeProfile,it)})
+                }
+                SettingsSection("Glass") {
+                    Row(Modifier.fillMaxWidth().toggleable(glassEffects,role=Role.Switch,onValueChange=onGlassEffects)
+                        .padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                            Text(label,style=SettingsType.row)
-                            Text(preset.name,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Glass effects",style=SettingsType.row)
+                            Text("Use refractive glass on drawers and floating controls.",style=SettingsType.detail,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        ChromeSymbol(ChromeIcon.RIGHT,Modifier.size(16.dp),MaterialTheme.colorScheme.onSurfaceVariant)
+                        Switch(checked=glassEffects,onCheckedChange=null)
+                    }
+                    if(glassEffects) {
+                        SettingsDivider()
+                        val summary=if(overlayGlassPresets.light==overlayGlassPresets.dark)
+                            "${overlayGlassPresets.light.label} in both modes"
+                        else "${overlayGlassPresets.light.label} in light · ${overlayGlassPresets.dark.label} in dark"
+                        SettingsRow("Overlay glass",summary,SettingsGlyph.APPEARANCE,{page=AppearancePage.GLASS})
                     }
                 }
-                Row(Modifier.fillMaxWidth().toggleable(glassEffects,role=Role.Switch,onValueChange=onGlassEffects)
-                    .padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,
-                    horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                        Text("Glass effects",style=SettingsType.row)
-                        Text("Use refractive glass on drawers and controls.",style=SettingsType.detail,
-                            color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            AppearancePage.LIGHT_THEME,AppearancePage.DARK_THEME -> {
+                val isDark=page==AppearancePage.DARK_THEME
+                val selected=if(isDark) dark else light
+                val options=remember(themes,isDark) {themes.filter {it.terminal.dark==isDark}}
+                ThemePicker(selected,options,bodySize,onTheme)
+            }
+            AppearancePage.GLASS -> Column(Modifier.fillMaxWidth().then(bodySize).verticalScroll(rememberScrollState())
+                .padding(horizontal=16.dp).padding(top=8.dp,bottom=16.dp)) {
+                OverlayGlassSettings(light,dark,overlayGlassPresets,onOverlayGlassPreset)
+            }
+        }
+    }
+}
+
+@Composable private fun AppearanceSizeSettings(
+    current: TabWidthClass,profile: TabWidthClass,onProfile: (TabWidthClass)->Unit,
+    fontSize: Float,onFontSize: (Float)->Unit,zoom: Int,onZoom: (Int)->Unit,
+) {
+    val detailInk=MaterialTheme.colorScheme.onSurfaceVariant
+    val sizeLabel=fontSizeLabel(fontSize)
+    SettingsSection("Size") {
+        Column(Modifier.fillMaxWidth().testTag("Appearance size").padding(horizontal=16.dp,vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("This window uses ${current.title}.",style=SettingsType.detail,color=detailInk)
+            PreferenceSegments(TabWidthClass.entries,profile,{it.title},onSelect=onProfile)
+        }
+        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
+        Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp,bottom=12.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text("Terminal font size",Modifier.weight(1f),style=SettingsType.row)
+                SizeStepper(sizeLabel,"font size",fontSize>TerminalFontSizes.start,fontSize<TerminalFontSizes.endInclusive,
+                    onDecrease={onFontSize(fontSize-TerminalFontSizeStep)},onIncrease={onFontSize(fontSize+TerminalFontSizeStep)})
+            }
+            Slider(value=fontSize,onValueChange={onFontSize((it/TerminalFontSizeStep).roundToInt()*TerminalFontSizeStep)},
+                valueRange=TerminalFontSizes,steps=((TerminalFontSizes.endInclusive-TerminalFontSizes.start)/TerminalFontSizeStep).toInt()-1,
+                modifier=Modifier.semantics {contentDescription="Font size"})
+            TerminalSettingsPreview(LocalTerminalPalette.current,fontSize,Modifier.clearAndSetSemantics {
+                contentDescription="Terminal preview at $sizeLabel"
+            })
+        }
+        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
+        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("App zoom",style=SettingsType.row)
+                if(zoom!=DefaultAppZoom) {
+                    TextButton(onClick={onZoom(DefaultAppZoom)},contentPadding=PaddingValues(0.dp)) {
+                        Text("Reset",style=SettingsType.detail)
                     }
-                    Switch(checked=glassEffects,onCheckedChange=null)
                 }
-                if(glassEffects) {
-                    OverlayGlassSettings(light,dark,overlayGlassPresets,onOverlayGlassPreset)
-                }
-            } else {
-                val selected=if(editing==true) dark else light
-                val options=remember(themes,editing) {themes.filter {it.terminal.dark==editing}}
-                TerminalSettingsPreview(selected.terminal,12f,
-                    Modifier.padding(horizontal=16.dp,vertical=8.dp).clearAndSetSemantics {
-                        contentDescription="Terminal preview for ${selected.name}"
-                    })
-                LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false),contentPadding=PaddingValues(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    items(options,key={it.id}) {theme->
-                        val active=theme.id==selected.id
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.45f))
-                            .then(if(active) Modifier.border(1.dp,MaterialTheme.colorScheme.primary,RoundedCornerShape(12.dp)) else Modifier)
-                            .semantics(mergeDescendants=true) {contentDescription="Theme ${theme.name}";this.selected=active;role=Role.RadioButton}
-                            .clickable {onTheme(theme.id)}.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                            ThemeSwatch(theme)
-                            Text(theme.name,Modifier.weight(1f),style=if(active) SettingsType.section else SettingsType.row)
-                            if(active) ChromeSymbol(ChromeIcon.CHECK,Modifier.size(18.dp),MaterialTheme.colorScheme.primary)
-                        }
-                    }
+            }
+            SizeStepper("$zoom%","app zoom",zoom>AppZoomRange.first,zoom<AppZoomRange.last,
+                onDecrease={onZoom(zoom-AppZoomStep)},onIncrease={onZoom(zoom+AppZoomStep)})
+        }
+    }
+}
+
+@Composable private fun SizeStepper(
+    value: String,label: String,canDecrease: Boolean,canIncrease: Boolean,onDecrease: ()->Unit,onIncrease: ()->Unit,
+) {
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        IconButton(onClick=onDecrease,enabled=canDecrease,
+            modifier=Modifier.semantics {contentDescription="Decrease $label"}) {Text("−",fontSize=24.sp)}
+        Text(value,Modifier.widthIn(min=52.dp),fontFamily=MonoUi,style=SettingsType.row,textAlign=TextAlign.Center)
+        IconButton(onClick=onIncrease,enabled=canIncrease,
+            modifier=Modifier.semantics {contentDescription="Increase $label"}) {Text("+",fontSize=24.sp)}
+    }
+}
+
+@Composable private fun AppearanceThemeRow(label: String,theme: AppTheme,onClick: ()->Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=onClick).padding(horizontal=16.dp,vertical=10.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        ThemeSwatch(theme)
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            Text(label,style=SettingsType.row)
+            Text(theme.name,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ChromeSymbol(ChromeIcon.RIGHT,Modifier.size(16.dp),MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable private fun ThemePicker(selected: AppTheme,options: List<AppTheme>,modifier: Modifier,onTheme: (String)->Unit) {
+    val colors=MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().then(modifier)) {
+        TerminalSettingsPreview(selected.terminal,12f,
+            Modifier.padding(horizontal=16.dp,vertical=8.dp).clearAndSetSemantics {
+                contentDescription="Terminal preview for ${selected.name}"
+            })
+        LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false),
+            contentPadding=PaddingValues(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            items(options,key={it.id}) {theme->
+                val active=theme.id==selected.id
+                val shape=RoundedCornerShape(12.dp)
+                Row(Modifier.fillMaxWidth().clip(shape)
+                    .background(if(active) colors.primaryContainer else colors.surfaceVariant.copy(alpha=.45f))
+                    .semantics(mergeDescendants=true) {contentDescription="Theme ${theme.name}"}
+                    .selectable(active,role=Role.RadioButton,onClick={onTheme(theme.id)}).padding(12.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    ThemeSwatch(theme)
+                    Text(theme.name,Modifier.weight(1f),style=if(active) SettingsType.section else SettingsType.row,
+                        color=if(active) colors.onPrimaryContainer else colors.onSurface)
+                    if(active) ChromeSymbol(ChromeIcon.CHECK,Modifier.size(18.dp),colors.onPrimaryContainer)
                 }
             }
         }
@@ -109,18 +220,29 @@ import kotlin.math.roundToInt
     }
     val previewPreset=presets.forAppearance(previewDark)
     val selected=previewPreset.takeUnless {target==OverlayGlassTheme.BOTH && presets.light!=presets.dark}
-    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp),
-        verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text("Overlay glass",style=SettingsType.section)
-        PreferenceSegments(OverlayGlassTheme.entries,target,{it.label}) {editing=it}
-        RexThemeTransition(previewDark,if(previewDark) dark else light,LocalGlassEffects.current,previewPreset,
-            modifier=Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))) {displayedDark->
-            NoticeGlassPreview(if(displayedDark) "Dark" else "Light")
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        SettingsSection("Apply to") {
+            Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp)) {
+                PreferenceSegments(OverlayGlassTheme.entries,target,{it.label}) {editing=it}
+            }
         }
-        PreferenceSegments(NoticeGlassPreset.entries,selected,{it.label},showCheck=true) {onPreset(target,it)}
-        if(selected==null) {
-            Text("Light uses ${presets.light.label} · Dark uses ${presets.dark.label}",style=SettingsType.detail,
-                color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(if(previewDark) "Dark preview" else "Light preview",Modifier.padding(start=4.dp),
+                style=SettingsType.section,color=MaterialTheme.colorScheme.primary)
+            RexThemeTransition(previewDark,if(previewDark) dark else light,LocalGlassEffects.current,previewPreset,
+                modifier=Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))) {displayedDark->
+                NoticeGlassPreview(if(displayedDark) "Dark" else "Light")
+            }
+        }
+        SettingsSection("Preset") {
+            Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),
+                verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                PreferenceSegments(NoticeGlassPreset.entries,selected,{it.label},showCheck=true) {onPreset(target,it)}
+                if(selected==null) {
+                    Text("Light uses ${presets.light.label} · Dark uses ${presets.dark.label}",style=SettingsType.detail,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
@@ -178,30 +300,7 @@ import kotlin.math.roundToInt
     }
 }
 
-@Composable internal fun FontSizeDialog(sizes: Map<TabWidthClass,Float>,current: TabWidthClass,
-    onSize: (TabWidthClass,Float)->Unit,hazeState: dev.chrisbanes.haze.HazeState?=null,onClose: ()->Unit) {
-    var editing by rememberSaveable {mutableStateOf<TabWidthClass?>(null)}
-    val profile=editing ?: current
-    val size=sizes.getValue(profile)
-    val sizeLabel=if(size==size.toInt().toFloat()) "${size.toInt()} sp" else "$size sp"
-    SettingsDrawer("Font size","Close font size",onClose,hazeState,subtitle="This window uses ${current.title}") {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),
-            verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            PreferenceSegments(TabWidthClass.entries,profile,{it.title}) {editing=it}
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                IconButton(onClick={onSize(profile,size-TerminalFontSizeStep)},enabled=size>TerminalFontSizes.start,
-                    modifier=Modifier.semantics {contentDescription="Decrease font size"}) {Text("−",fontSize=24.sp)}
-                Text(sizeLabel,fontFamily=MonoUi,style=SettingsType.row)
-                IconButton(onClick={onSize(profile,size+TerminalFontSizeStep)},enabled=size<TerminalFontSizes.endInclusive,
-                    modifier=Modifier.semantics {contentDescription="Increase font size"}) {Text("+",fontSize=24.sp)}
-            }
-            Slider(value=size,onValueChange={onSize(profile,(it/TerminalFontSizeStep).roundToInt()*TerminalFontSizeStep)},
-                valueRange=TerminalFontSizes,steps=((TerminalFontSizes.endInclusive-TerminalFontSizes.start)/TerminalFontSizeStep).toInt()-1,
-                modifier=Modifier.semantics {contentDescription="Font size"})
-            TerminalSettingsPreview(LocalTerminalPalette.current,size,Modifier.clearAndSetSemantics {
-                contentDescription="Terminal preview at $sizeLabel"
-            })
-            TextButton(onClick=onClose,modifier=Modifier.align(Alignment.End)){Text("Done")}
-        }
-    }
+private fun fontSizeLabel(size: Float): String {
+    val text=if(size==size.toInt().toFloat()) size.toInt().toString() else size.toString()
+    return "$text sp"
 }

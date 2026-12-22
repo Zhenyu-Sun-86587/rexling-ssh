@@ -29,6 +29,9 @@ class ImmersiveStatusBarTest {
                 val initialTop=menuButton.fetchSemanticsNode().boundsInWindow.top
                 val option=showPreferences()
                 option.assertIsOff().performClick().assertIsOn()
+                if(ui.onAllNodesWithContentDescription("Back to terminal").fetchSemanticsNodes().isEmpty()) {
+                    ui.onNodeWithContentDescription("Back").performClick()
+                }
                 ui.onNodeWithContentDescription("Back to terminal").performClick()
                 waitForStatusBar(scenario,visible=false)
                 ui.waitUntil(5000) {menuButton.fetchSemanticsNode().boundsInWindow.top<initialTop}
@@ -38,6 +41,9 @@ class ImmersiveStatusBarTest {
             ActivityScenario.launch(MainActivity::class.java).use {scenario->
                 waitForStatusBar(scenario,visible=false)
                 showPreferences().assertIsOn().performClick().assertIsOff()
+                if(ui.onAllNodesWithContentDescription("Back to terminal").fetchSemanticsNodes().isEmpty()) {
+                    ui.onNodeWithContentDescription("Back").performClick()
+                }
                 ui.onNodeWithContentDescription("Back to terminal").performClick()
                 waitForStatusBar(scenario,visible=true)
             }
@@ -49,6 +55,7 @@ class ImmersiveStatusBarTest {
     private fun showPreferences(): SemanticsNodeInteraction {
         ui.onNodeWithContentDescription("Terminal menu").performClick()
         ui.onNodeWithText("Settings").performScrollTo().performClick()
+        ui.onNodeWithText("Workspace").performScrollTo().performClick()
         return ui.onNodeWithText("Immersive mode").performScrollTo()
     }
 

@@ -313,7 +313,7 @@ class FloatingPaneDockTest {
     @Test fun preferenceCanBeEnabledAndDisabled() {
         val enabled=mutableStateOf(false)
         ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
-            PreferencesPage({},{},{},{},{},minimizeFloatingPanes=enabled.value,onMinimizeFloatingPanes={enabled.value=it})
+            PreferencesPage(SettingsCategory.WORKSPACE,{},minimizeFloatingPanes=enabled.value,onMinimizeFloatingPanes={enabled.value=it})
         }}
         val toggle=ui.onNode(hasText("Minimize floating panes") and isToggleable())
         toggle.performScrollTo().assertIsOff().performClick().assertIsOn().performClick().assertIsOff()

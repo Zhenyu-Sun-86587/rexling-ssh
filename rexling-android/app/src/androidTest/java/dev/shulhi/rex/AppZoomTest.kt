@@ -1,6 +1,7 @@
 package dev.shulhi.rex
 
 import android.content.res.Configuration
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -44,10 +46,17 @@ class AppZoomTest {
             CompositionLocalProvider(LocalConfiguration provides configuration) {
                 WithAppZoom(levels) {
                     RexTheme(false,ThemeCatalog.defaults[1]) {
-                        TerminalTabRail(listOf(WindowItem("tab","fish",listOf(BlockItem("pane","fish")))),
-                            "tab",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.ICONS,windowWidthDp=windowWidth) {}
-                        if(showPreferences.value) PreferencesPage({}, {}, {}, {}, {showPreferences.value=false},
-                            tabWidth=currentTabWidth(),appZoomLevels=levels,onAppZoom={profile,percent->levels[profile]=percent})
+                        Box {
+                            TerminalTabRail(listOf(WindowItem("tab","fish",listOf(BlockItem("pane","fish")))),
+                                "tab",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.ICONS,windowWidthDp=windowWidth) {}
+                        }
+                        if(showPreferences.value) CompositionLocalProvider(LocalFullPageSettings provides true) {
+                            AppearanceSheet(Appearance.LIGHT,ThemeCatalog.defaults,ThemeCatalog.defaults[1],ThemeCatalog.defaults[0],
+                                {},{},glassEffects=false,fontSizes=TabWidthClass.entries.associateWith {11f},
+                                currentWidth=currentTabWidth().first,
+                                appZoomLevels=levels,onAppZoom={profile,percent->levels[profile]=percent},
+                                onClose={showPreferences.value=false})
+                        }
                     }
                 }
             }
@@ -57,26 +66,26 @@ class AppZoomTest {
         assertEquals(unscaledRailWidth*1.05f,originalWidth,1f)
 
         ui.runOnIdle {showPreferences.value=true}
-        val increase=ui.onNodeWithContentDescription("Increase app zoom")
+        val increase=ui.onNodeWithContentDescription("Increase app zoom").performScrollTo()
         val originalButton=increase.fetchSemanticsNode().boundsInRoot.height
-        repeat(4) {increase.performClick()}
-        ui.onNodeWithText("120%").assertIsDisplayed()
+        repeat(4) {increase.performScrollTo().performClick()}
+        ui.onNodeWithText("120%").performScrollTo().assertIsDisplayed()
         assertTrue(increase.fetchSemanticsNode().boundsInRoot.height>originalButton)
-        ui.onNode(hasText("Wide") and hasAnyAncestor(hasTestTag("App zoom"))).performClick()
-        ui.onNodeWithText("100%").assertIsDisplayed()
-        repeat(2) {increase.performClick()}
-        ui.onNodeWithText("110%").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Back to terminal").performClick()
+        ui.onNode(hasText("Wide") and hasAnyAncestor(hasTestTag("Appearance size"))).performScrollTo().performClick()
+        ui.onNodeWithText("100%").performScrollTo().assertIsDisplayed()
+        repeat(2) {increase.performScrollTo().performClick()}
+        ui.onNodeWithText("110%").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back").performClick()
         assertEquals(originalWidth*1.2f,tabs.fetchSemanticsNode().boundsInRoot.width,2f)
 
         ui.runOnIdle {width.intValue=900}
         assertEquals(unscaledRailWidth*1.10f*1.10f,tabs.fetchSemanticsNode().boundsInRoot.width,2f)
         ui.runOnIdle {showPreferences.value=true}
-        ui.onNodeWithText("This window uses Wide.").assertIsDisplayed()
-        ui.onNodeWithText("110%").assertIsDisplayed()
-        ui.onNodeWithText("Reset").performClick()
-        ui.onNodeWithText("100%").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Back to terminal").performClick()
+        ui.onNodeWithText("This window uses Wide.").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("110%").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Reset").performScrollTo().performClick()
+        ui.onNodeWithText("100%").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back").performClick()
         assertEquals(unscaledRailWidth*1.10f,tabs.fetchSemanticsNode().boundsInRoot.width,2f)
 
         ui.runOnIdle {width.intValue=350}

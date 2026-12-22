@@ -66,7 +66,7 @@ internal object SettingsType {
     HorizontalDivider(Modifier.padding(start=64.dp,end=16.dp),color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
 }
 
-internal enum class SettingsGlyph { APPEARANCE,FONT,ALERTS,UPLOAD,INFO,SERVER,COMMAND,NETWORK,KEY }
+internal enum class SettingsGlyph { APPEARANCE,FONT,ALERTS,UPLOAD,INFO,SERVER,COMMAND,NETWORK,KEY,WORKSPACE,ADVANCED,PORT_FORWARD }
 
 @Composable internal fun SettingsRow(title: String,subtitle: String,glyph: SettingsGlyph,onClick: ()->Unit,badge: String?=null) {
     val chevronColor=MaterialTheme.colorScheme.onSurfaceVariant
@@ -92,6 +92,9 @@ internal enum class SettingsGlyph { APPEARANCE,FONT,ALERTS,UPLOAD,INFO,SERVER,CO
     Surface(shape=RoundedCornerShape(11.dp),color=color.copy(alpha=.09f)) {
         Box(Modifier.size(36.dp),contentAlignment=Alignment.Center) {
             if(glyph==SettingsGlyph.FONT) Text("Aa",style=SettingsType.row,color=color)
+            else if(glyph==SettingsGlyph.WORKSPACE) ChromeSymbol(ChromeIcon.SPLIT,Modifier.size(20.dp),color)
+            else if(glyph==SettingsGlyph.ADVANCED) ChromeSymbol(ChromeIcon.SETTINGS,Modifier.size(20.dp),color)
+            else if(glyph==SettingsGlyph.PORT_FORWARD) ChromeSymbol(ChromeIcon.PORT_FORWARD,Modifier.size(20.dp),color)
             else Canvas(Modifier.size(20.dp)) {
                 val u=size.minDimension/24f
                 val stroke=Stroke(1.7f*u,cap=StrokeCap.Round)
@@ -125,7 +128,7 @@ internal enum class SettingsGlyph { APPEARANCE,FONT,ALERTS,UPLOAD,INFO,SERVER,CO
                         }
                     }
                     SettingsGlyph.KEY->{drawCircle(color,4f*u,Offset(7f*u,8f*u),style=stroke);line(10f,11f,20f,21f);line(15f,16f,18f,13f);line(18f,19f,21f,16f)}
-                    SettingsGlyph.FONT->Unit
+                    SettingsGlyph.FONT,SettingsGlyph.WORKSPACE,SettingsGlyph.ADVANCED,SettingsGlyph.PORT_FORWARD->Unit
                     SettingsGlyph.COMMAND->{line(9f,6f,3f,12f);line(3f,12f,9f,18f);line(15f,6f,21f,12f);line(21f,12f,15f,18f)}
                 }
             }

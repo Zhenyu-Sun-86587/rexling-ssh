@@ -313,25 +313,17 @@ private data class TerminalCloseTarget(val session: String,val id: String,val la
 
 private data class TabRenameRequest(val target: TerminalRenameTarget,val save: (String)->Boolean)
 
-private enum class WorkspaceDrawer(val settingsSection: SettingsSectionPage?=null) {
-    ACTIONS, MANAGE_SESSION, PANE_CONTROLS, PREFERENCES, APPEARANCE, FONT, ALERTS, ABOUT, NETWORK, SSH_KEYS,
+private enum class WorkspaceDrawer(val settingsCategory: SettingsCategory?=null) {
+    ACTIONS, MANAGE_SESSION, PANE_CONTROLS, PREFERENCES, ALERTS, NETWORK, SSH_KEYS,
     NEOVIM, KEYBOARD, CONTROL, FORWARDS, SERVERS, ADD_SERVER, SCAN_SERVER, PANES, ALL_PANES, NEW_SESSION,
-    SETTINGS_DISPLAY(SettingsSectionPage.DISPLAY), SETTINGS_LAYOUT(SettingsSectionPage.LAYOUT),
-    SETTINGS_KEYBOARD(SettingsSectionPage.KEYBOARD), SETTINGS_CONNECTIONS(SettingsSectionPage.CONNECTIONS),
-    SETTINGS_FORWARDING(SettingsSectionPage.PORT_FORWARDING), SETTINGS_EXPERIMENTAL(SettingsSectionPage.EXPERIMENTAL),
+    APPEARANCE(SettingsCategory.APPEARANCE), SETTINGS_LAYOUT(SettingsCategory.WORKSPACE),
+    SETTINGS_KEYBOARD(SettingsCategory.KEYBOARD), SETTINGS_CONNECTIONS(SettingsCategory.CONNECTIONS),
+    SETTINGS_ADVANCED(SettingsCategory.ADVANCED), ABOUT(SettingsCategory.ABOUT),
 }
 
-private val wideSettingsSections=listOf(
-    WorkspaceDrawer.APPEARANCE to "Appearance",
-    WorkspaceDrawer.SETTINGS_DISPLAY to SettingsSectionPage.DISPLAY.title,
-    WorkspaceDrawer.FONT to "Font size",
-    WorkspaceDrawer.SETTINGS_LAYOUT to SettingsSectionPage.LAYOUT.title,
-    WorkspaceDrawer.SETTINGS_KEYBOARD to SettingsSectionPage.KEYBOARD.title,
-    WorkspaceDrawer.SETTINGS_CONNECTIONS to SettingsSectionPage.CONNECTIONS.title,
-    WorkspaceDrawer.SETTINGS_FORWARDING to SettingsSectionPage.PORT_FORWARDING.title,
-    WorkspaceDrawer.SETTINGS_EXPERIMENTAL to SettingsSectionPage.EXPERIMENTAL.title,
-    WorkspaceDrawer.ABOUT to "About Rexling",
-)
+private val settingsSections=SettingsCategory.entries.map {category->
+    WorkspaceDrawer.entries.first {it.settingsCategory==category} to category
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun RexWorkspace(model: RexModel,client: RexConnection,requestLocalNetwork: LocalNetworkRequest,
@@ -980,6 +972,16 @@ private val wideSettingsSections=listOf(
     FileDownloadDialogs(model.downloads) {action->
         withUploadNetwork(action) {model.downloads.notice="Allow local network access to download from this server."}
     }
+    val portForwardContent: @Composable (()->Unit)->Unit={onBack->
+        PortForwardSheet(model.forwardServers(),model.activeServerId,workspaceHaze,onClose=onBack,onStart={id->
+            val saved=PortForwards.items.firstOrNull {it.id==id}
+            val target=model.forwardServers().firstOrNull {it.profile.id==saved?.serverId && it.profile.endpoint==saved.endpoint}
+            if(saved!=null && target!=null && target.session.isNotBlank()) PortForwards.update(saved.copy(session=target.session,server=target.profile.label))
+            withUploadNetwork({PortForwards.requestStart(context,id)})
+        }) {target,host,port,local->
+            withUploadNetwork({PortForwards.start(context,target.profile,target.session,host,port,local)})
+        }
+    }
     val settingsContent: @Composable (WorkspaceDrawer,()->Unit)->Unit={drawer,onBack->
         CompositionLocalProvider(
             LocalNestedDrawer provides (drawers.size>1),
@@ -989,7 +991,13 @@ private val wideSettingsSections=listOf(
                 if(drawer==WorkspaceDrawer.SSH_KEYS) SshKeysSheet(onClose=onBack,hazeState=workspaceHaze)
                 if(drawer==WorkspaceDrawer.NETWORK) NetworkSheet(model.activeServer,state.connected,hazeState=workspaceHaze,
                     backgroundConnectionMinutes=model.backgroundConnectionMinutes,onBackgroundConnectionMinutes=model::changeBackgroundConnectionMinutes) {onBack()}
-                if(drawer==WorkspaceDrawer.PREFERENCES || drawer.settingsSection!=null) PreferencesPage({pushDrawer(WorkspaceDrawer.APPEARANCE)},{pushDrawer(WorkspaceDrawer.FONT)},{pushDrawer(WorkspaceDrawer.ALERTS)},{pushDrawer(WorkspaceDrawer.ABOUT)},
+                if(drawer==WorkspaceDrawer.PREFERENCES) SettingsHome(settingsSections,::pushDrawer,onBack)
+                if(drawer==WorkspaceDrawer.SERVERS) ServersSheet(model,requestLocalNetwork,hazeState=workspaceHaze,onDismiss=onBack)
+                if(drawer==WorkspaceDrawer.FORWARDS) portForwardContent(onBack)
+                val category=drawer.settingsCategory
+                if(category!=null && category!=SettingsCategory.APPEARANCE && category!=SettingsCategory.ABOUT) PreferencesPage(
+                    section=category,onAlerts={pushDrawer(WorkspaceDrawer.ALERTS)},
+                    onRemoteHosts={pushDrawer(WorkspaceDrawer.SERVERS)},onPortForwards={pushDrawer(WorkspaceDrawer.FORWARDS)},
                     onNetwork={pushDrawer(WorkspaceDrawer.NETWORK)},onSshKeys={pushDrawer(WorkspaceDrawer.SSH_KEYS)},onClose=onBack,shortcutGesture=model.shortcutGesture,onShortcutGesture=model::changeShortcutGesture,
                     onNeovim={pushDrawer(WorkspaceDrawer.NEOVIM)},arrowJoystickEnabled=model.arrowJoystickEnabled,onArrowJoystick=model::changeArrowJoystick,
                     enterSubmits=model.enterSubmits,onEnterSubmits=model::changeEnterSubmits,
@@ -999,14 +1007,12 @@ private val wideSettingsSections=listOf(
                     toolbarSystemColors=model.toolbarSystemColors,onToolbarSystemColors=model::changeToolbarSystemColors,
                     compactHeaderMode=model.compactHeaderMode,onCompactHeaderMode=model::changeCompactHeaderMode,
                     immersiveStatusBar=model.immersiveStatusBar,onImmersiveStatusBar=model::changeImmersiveStatusBar,
-                    appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,
                     tabLayouts=model.tabLayouts,tabWidth=tabWidth,onTabLayout=model::changeTabLayout,
                     paneLayouts=model.paneLayouts,paneOrientation=paneOrientation,onPaneLayout=model::changePaneLayout,
                     paneIndicatorStyle=model.paneIndicatorStyle,onPaneIndicatorStyle=model::changePaneIndicatorStyle,
                     codexTitleAttention=model.experimentalCodexAttention,onCodexTitleAttention=model::changeCodexAttention,
                     minimizeFloatingPanes=model.minimizeFloatingPanes,onMinimizeFloatingPanes=model::changeMinimizeFloatingPanes,
-                    keepScreenAwake=model.keepScreenAwake,onKeepScreenAwake=model::changeKeepScreenAwake,onToolbar={pushDrawer(WorkspaceDrawer.KEYBOARD)},onControlItems={pushDrawer(WorkspaceDrawer.CONTROL)},
-                    section=drawer.settingsSection)
+                    keepScreenAwake=model.keepScreenAwake,onKeepScreenAwake=model::changeKeepScreenAwake,onToolbar={pushDrawer(WorkspaceDrawer.KEYBOARD)},onControlItems={pushDrawer(WorkspaceDrawer.CONTROL)})
                 if(drawer==WorkspaceDrawer.CONTROL) ControlShortcutsSheet(model.controlItems,model::saveControlShortcuts,onClose=onBack,hazeState=workspaceHaze)
                 if(drawer==WorkspaceDrawer.KEYBOARD) KeyboardToolbarSheet(model.toolbarKeys,model::changeToolbar,onClose=onBack,hazeState=workspaceHaze)
                 if(drawer==WorkspaceDrawer.NEOVIM) NeovimShortcutsSheet(model.neovimShortcuts,model::saveNeovimShortcuts,onClose=onBack,
@@ -1018,34 +1024,23 @@ private val wideSettingsSections=listOf(
                 if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),
                     model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
                     onGlassEffects=model::changeGlassEffects,overlayGlassPresets=model.overlayGlassPresets,
-                    onOverlayGlassPreset=model::changeOverlayGlassPreset) {onBack()}
-                if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {onBack()}
+                    onOverlayGlassPreset=model::changeOverlayGlassPreset,fontSizes=model.fontSizes,onFontSize=model::changeFontSize,
+                    appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,currentWidth=tabWidth.first) {onBack()}
             }
         }
     }
     if(fullPagePreferences && drawer!=null) {
         if(tabWidth.first==TabWidthClass.WIDE) {
-            val section=when(val destination=drawers.getOrNull(1)) {
-                WorkspaceDrawer.KEYBOARD,WorkspaceDrawer.CONTROL,WorkspaceDrawer.NEOVIM->WorkspaceDrawer.SETTINGS_KEYBOARD
-                WorkspaceDrawer.NETWORK,WorkspaceDrawer.SSH_KEYS,WorkspaceDrawer.ALERTS->WorkspaceDrawer.SETTINGS_CONNECTIONS
-                else->destination ?: WorkspaceDrawer.APPEARANCE
-            }
+            val section=drawers.getOrNull(1) ?: WorkspaceDrawer.APPEARANCE
             val detail=if(drawer==WorkspaceDrawer.PREFERENCES) section else drawer
             val child=detail!=section
-            WideSettingsPage(wideSettingsSections,section,child,onSelect={selected->
+            WideSettingsPage(settingsSections,section,child,onSelect={selected->
                 if(detail!=selected) {
                     drawers.drop(1).forEach {drawerState.removeState(it.name)}
                     drawers=listOf(WorkspaceDrawer.PREFERENCES,selected)
                 }
             },onClose=::closeDrawers) {
-                settingsContent(detail) {
-                    if(!child) closeDrawers()
-                    else if(drawers.size>2) popDrawer()
-                    else {
-                        drawerState.removeState(detail.name)
-                        drawers=listOf(WorkspaceDrawer.PREFERENCES,section)
-                    }
-                }
+                settingsContent(detail,if(child) ::popDrawer else ::closeDrawers)
             }
         } else {
             settingsContent(drawer,::popDrawer)
@@ -1179,14 +1174,7 @@ private val wideSettingsSections=listOf(
                 }
                 TerminalActionGroupDrawer("Manage panes","Close manage panes",paneActions,::popDrawer,::closeDrawers,workspaceHaze)
             }
-            if(drawer==WorkspaceDrawer.FORWARDS) PortForwardSheet(model.forwardServers(),model.activeServerId,workspaceHaze,onClose=::popDrawer,onStart={id->
-                val saved=PortForwards.items.firstOrNull {it.id==id}
-                val target=model.forwardServers().firstOrNull {it.profile.id==saved?.serverId && it.profile.endpoint==saved.endpoint}
-                if(saved!=null && target!=null && target.session.isNotBlank()) PortForwards.update(saved.copy(session=target.session,server=target.profile.label))
-                withUploadNetwork({PortForwards.requestStart(context,id)})
-            }) {target,host,port,local->
-                withUploadNetwork({PortForwards.start(context,target.profile,target.session,host,port,local)})
-            }
+            if(drawer==WorkspaceDrawer.FORWARDS) portForwardContent(::popDrawer)
             if(drawer==WorkspaceDrawer.SERVERS) ServersSheet(model,requestLocalNetwork,hazeState=workspaceHaze){popDrawer()}
             if(drawer==WorkspaceDrawer.ADD_SERVER || drawer==WorkspaceDrawer.SCAN_SERVER)
                 ServerEditor(null,onClose=::popDrawer,requestLocalNetwork=requestLocalNetwork,scanOnOpen=drawer==WorkspaceDrawer.SCAN_SERVER,hazeState=workspaceHaze,

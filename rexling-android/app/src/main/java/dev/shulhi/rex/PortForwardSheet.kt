@@ -36,73 +36,64 @@ import dev.chrisbanes.haze.HazeState
     var editing by remember {mutableStateOf(false)}
     val listState=rememberLazyListState()
     val canAdd=servers.any {it.connected && it.session.isNotBlank()} && PortForwards.items.size<64
-    // Built outside the sheet on purpose: the frost redraws when its host window draws, and inside the
-    // sheet that host is the sheet's own window, which then redraws itself every frame while open.
-    val frost=Modifier.drawerFrost(hazeState,BottomSheetDefaults.ExpandedShape)
-    if(!editing) DrawerSheet(onClose) {dismiss->
-        Column(frost.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
-            DrawerHandle(dismiss)
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text("Port forwarding",Modifier.weight(1f),style=SettingsType.title)
-                ChromeButton(ChromeIcon.ADD,"Add port forward",enabled=canAdd) {editing=true}
-                ChromeButton(ChromeIcon.CLOSE,"Close port forwarding",onClick=dismiss)
-            }
-            Text("All servers · ${PortForwards.items.count {it.running}} running",Modifier.padding(horizontal=16.dp,vertical=6.dp),style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            PortForwards.notice?.let {notice->
-                Text(notice,Modifier.padding(horizontal=16.dp,vertical=8.dp),style=SettingsType.detail,color=MaterialTheme.colorScheme.error)
-                TextButton(onClick={PortForwards.notice=null}) {Text("Dismiss")}
-            }
-            if(PortForwards.items.isEmpty()) {
-                Text("Tap a localhost link, long-press a web link and choose Forward via Rex, or add a forward.",Modifier.padding(16.dp),style=SettingsType.detail)
-                TextButton(onClick={editing=true},enabled=canAdd,modifier=Modifier.padding(horizontal=8.dp)) {Text("Add port forward")}
-            }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp),state=listState,contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                PortForwards.items.groupBy {it.serverId.ifBlank {it.endpoint}}.forEach {(serverId,entries)->
-                    item(key="server:$serverId") {
-                        val profile=servers.firstOrNull {it.profile.id==serverId}?.profile
-                        Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            ServerGlyph(profile?.icon ?: ServerIcon.GLOBE,Modifier.size(16.dp))
-                            Text(profile?.label ?: entries.first().server,style=SettingsType.section,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+    val subtitle="All servers · ${PortForwards.items.count {it.running}} running"
+    if(!editing) SettingsDrawer("Port forwarding","Close port forwarding",onClose,hazeState,subtitle=subtitle,headerActions={
+        ChromeButton(ChromeIcon.ADD,"Add port forward",enabled=canAdd) {editing=true}
+    }) {
+        PortForwards.notice?.let {notice->
+            Text(notice,Modifier.padding(horizontal=16.dp,vertical=8.dp),style=SettingsType.detail,color=MaterialTheme.colorScheme.error)
+            TextButton(onClick={PortForwards.notice=null}) {Text("Dismiss")}
+        }
+        if(PortForwards.items.isEmpty()) {
+            Text("Tap a localhost link, long-press a web link and choose Forward via Rex, or add a forward.",Modifier.padding(16.dp),style=SettingsType.detail)
+            TextButton(onClick={editing=true},enabled=canAdd,modifier=Modifier.padding(horizontal=8.dp)) {Text("Add port forward")}
+        }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp),state=listState,contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            PortForwards.items.groupBy {it.serverId.ifBlank {it.endpoint}}.forEach {(serverId,entries)->
+                item(key="server:$serverId") {
+                    val profile=servers.firstOrNull {it.profile.id==serverId}?.profile
+                    Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        ServerGlyph(profile?.icon ?: ServerIcon.GLOBE,Modifier.size(16.dp))
+                        Text(profile?.label ?: entries.first().server,style=SettingsType.section,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    items(entries,key={it.id}) {item->
-                        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.45f),RoundedCornerShape(12.dp)).padding(start=4.dp,end=0.dp,top=4.dp,bottom=4.dp)) {
-                            Row(Modifier.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
-                                val stateColor=when(item.phase) {
-                                    "active"->MaterialTheme.colorScheme.primary
-                                    "connecting","reconnecting"->Color(0xFFD69B42)
-                                    "failed"->MaterialTheme.colorScheme.error
-                                    else->MaterialTheme.colorScheme.outline
-                                }
-                                Box(Modifier.size(48.dp),contentAlignment=Alignment.Center) {
-                                    IconButton(onClick={
-                                        if(item.running) PortForwards.stop(context,item.id) else (onStart ?: {id: String->PortForwards.requestStart(context,id)})(item.id)
-                                    },modifier=Modifier.fillMaxSize().semantics {contentDescription=if(item.running) "Stop" else "Start"}) {
-                                        Box(Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha=.09f)),contentAlignment=Alignment.Center) {
-                                            ChromeSymbol(if(item.running) ChromeIcon.STOP else ChromeIcon.PLAY,Modifier.size(19.dp),color=MaterialTheme.colorScheme.primary)
-                                        }
+                }
+                items(entries,key={it.id}) {item->
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.45f),RoundedCornerShape(12.dp)).padding(start=4.dp,end=0.dp,top=4.dp,bottom=4.dp)) {
+                        Row(Modifier.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
+                            val stateColor=when(item.phase) {
+                                "active"->MaterialTheme.colorScheme.primary
+                                "connecting","reconnecting"->Color(0xFFD69B42)
+                                "failed"->MaterialTheme.colorScheme.error
+                                else->MaterialTheme.colorScheme.outline
+                            }
+                            Box(Modifier.size(48.dp),contentAlignment=Alignment.Center) {
+                                IconButton(onClick={
+                                    if(item.running) PortForwards.stop(context,item.id) else (onStart ?: {id: String->PortForwards.requestStart(context,id)})(item.id)
+                                },modifier=Modifier.fillMaxSize().semantics {contentDescription=if(item.running) "Stop" else "Start"}) {
+                                    Box(Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha=.09f)),contentAlignment=Alignment.Center) {
+                                        ChromeSymbol(if(item.running) ChromeIcon.STOP else ChromeIcon.PLAY,Modifier.size(19.dp),color=MaterialTheme.colorScheme.primary)
                                     }
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                Box(Modifier.size(6.dp).background(stateColor,CircleShape).semantics {contentDescription="Forward ${item.phase}"})
-                                Spacer(Modifier.width(6.dp))
-                                Text("${item.boundPort.takeIf {it>0} ?: "auto"}",style=SettingsType.row.copy(fontFamily=MonoUi),color=MaterialTheme.colorScheme.onSurface)
-                                ChromeSymbol(ChromeIcon.RIGHT,Modifier.padding(horizontal=4.dp).size(16.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(item.target,Modifier.weight(1f),style=SettingsType.row.copy(fontFamily=MonoUi),color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                Spacer(Modifier.width(8.dp))
-                                IconButton(onClick={PortForwards.remove(context,item.id)},modifier=Modifier.size(48.dp).semantics {contentDescription="Remove forward to ${item.target}"}) {
-                                    ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(18.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
                             }
-                            if(item.error.isNotBlank()) Text(item.error,Modifier.padding(start=68.dp,bottom=4.dp),style=SettingsType.detail,color=MaterialTheme.colorScheme.error)
-                            if(item.address.isNotBlank() && item.phase=="active") Row(Modifier.padding(start=68.dp).height(32.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Text(item.url,Modifier.weight(1f),style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                TextButton(onClick={PortForwards.openBrowser(context,item.url)},modifier=Modifier.height(32.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)) {Text("Open",style=SettingsType.detail)}
-                                IconButton(onClick={
-                                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Forwarded URL",item.url))
-                                },modifier=Modifier.width(48.dp).height(32.dp).semantics {contentDescription="Copy forwarded URL"}) {
-                                    ChromeSymbol(ChromeIcon.COPY,Modifier.size(19.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.size(6.dp).background(stateColor,CircleShape).semantics {contentDescription="Forward ${item.phase}"})
+                            Spacer(Modifier.width(6.dp))
+                            Text("${item.boundPort.takeIf {it>0} ?: "auto"}",style=SettingsType.row.copy(fontFamily=MonoUi),color=MaterialTheme.colorScheme.onSurface)
+                            ChromeSymbol(ChromeIcon.RIGHT,Modifier.padding(horizontal=4.dp).size(16.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(item.target,Modifier.weight(1f),style=SettingsType.row.copy(fontFamily=MonoUi),color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(8.dp))
+                            IconButton(onClick={PortForwards.remove(context,item.id)},modifier=Modifier.size(48.dp).semantics {contentDescription="Remove forward to ${item.target}"}) {
+                                ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(18.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if(item.error.isNotBlank()) Text(item.error,Modifier.padding(start=68.dp,bottom=4.dp),style=SettingsType.detail,color=MaterialTheme.colorScheme.error)
+                        if(item.address.isNotBlank() && item.phase=="active") Row(Modifier.padding(start=68.dp).height(32.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text(item.url,Modifier.weight(1f),style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            TextButton(onClick={PortForwards.openBrowser(context,item.url)},modifier=Modifier.height(32.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)) {Text("Open",style=SettingsType.detail)}
+                            IconButton(onClick={
+                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Forwarded URL",item.url))
+                            },modifier=Modifier.width(48.dp).height(32.dp).semantics {contentDescription="Copy forwarded URL"}) {
+                                ChromeSymbol(ChromeIcon.COPY,Modifier.size(19.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

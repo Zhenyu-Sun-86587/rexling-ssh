@@ -96,6 +96,8 @@ class AppearanceSheetTest {
                         onOverlayGlassPreset=model::changeOverlayGlassPreset,onClose={})
                 }
             }
+            val overlay=ui.onNodeWithText("Overlay glass")
+            overlay.performScrollTo().performClick()
             val light=ui.onNodeWithText("Light mode")
             val dark=ui.onNodeWithText("Dark mode")
             val both=ui.onNodeWithText("Both")
@@ -117,16 +119,19 @@ class AppearanceSheetTest {
             light.performScrollTo().performClick()
             clear.performScrollTo().performClick().assertIsSelected()
 
+            ui.onNodeWithContentDescription("Back to appearance").performClick()
             val toggle=ui.onNodeWithText("Glass effects")
             toggle.performScrollTo().assertIsOn().performClick().assertIsOff()
             lightPreview.assertDoesNotExist()
             regular.assertDoesNotExist()
+            overlay.assertDoesNotExist()
             ui.runOnUiThread {
                 val recreated=store.rexModel("recreated",name)
                 assertFalse(recreated.glassEffects)
                 assertEquals(OverlayGlassPresets(NoticeGlassPreset.CLEAR,NoticeGlassPreset.REGULAR),recreated.overlayGlassPresets)
             }
             toggle.performClick().assertIsOn()
+            overlay.performScrollTo().performClick()
             light.performScrollTo().performClick()
             clear.performScrollTo().assertIsSelected()
             dark.performScrollTo().performClick()
@@ -138,20 +143,31 @@ class AppearanceSheetTest {
     @Test fun fontSizeChangesHalfAnSpAtATimeForTheSelectedWidth() {
         val sizes=mutableStateMapOf(TabWidthClass.NARROW to 8f,TabWidthClass.MEDIUM to 10f,TabWidthClass.WIDE to 12f)
         var current by mutableStateOf(TabWidthClass.MEDIUM)
-        ui.setContent {MaterialTheme {FontSizeDialog(sizes,current,{width,size->sizes[width]=size},onClose={})}}
-        ui.onNodeWithText("Medium").assertIsSelected()
+        ui.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalFullPageSettings provides true) {
+                    AppearanceSheet(Appearance.LIGHT,themes,ThemeCatalog.defaults[1],ThemeCatalog.defaults[0],
+                        {},{},glassEffects=false,fontSizes=sizes,onFontSize={width,size->sizes[width]=size},
+                        currentWidth=current,onClose={})
+                }
+            }
+        }
+        ui.onNodeWithText("Medium").performScrollTo().assertIsSelected()
         ui.runOnIdle {current=TabWidthClass.WIDE}
-        ui.onNodeWithText("This window uses Wide").assertIsDisplayed()
-        ui.onNodeWithText("Wide").assertIsSelected()
-        ui.onNodeWithText("12 sp").assertIsDisplayed()
-        ui.onNodeWithText("Medium").performClick().assertIsSelected()
-        ui.onNodeWithContentDescription("Increase font size").performClick();ui.onNodeWithText("10.5 sp").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Decrease font size").performClick();ui.onNodeWithText("10 sp").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Font size").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) {it(11.5f)}
-        ui.onNodeWithText("11.5 sp").assertIsDisplayed()
+        ui.onNodeWithText("This window uses Wide.").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Wide").performScrollTo().assertIsSelected()
+        ui.onNodeWithText("12 sp").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Medium").performScrollTo().performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("Increase font size").performScrollTo().performClick()
+        ui.onNodeWithText("10.5 sp").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Decrease font size").performClick()
+        ui.onNodeWithText("10 sp").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Font size").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) {it(11.5f)}
+        ui.onNodeWithText("11.5 sp").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Terminal preview at 11.5 sp").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Narrow").performClick().assertIsSelected()
-        ui.onNodeWithText("8 sp").assertIsDisplayed()
+        ui.onNodeWithText("Narrow").performScrollTo().performClick().assertIsSelected()
+        ui.onNodeWithText("8 sp").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Decrease font size").assertIsNotEnabled()
         ui.runOnIdle {assertEquals(mapOf(TabWidthClass.NARROW to 8f,TabWidthClass.MEDIUM to 11.5f,TabWidthClass.WIDE to 12f),sizes.toMap())}
     }
@@ -248,7 +264,7 @@ class AppearanceSheetTest {
     @Test fun preferencesChooseTheCtrlShortcutGesture() {
         val gesture=mutableStateOf(ControlShortcutGesture.HOLD)
         val joystick=mutableStateOf(true)
-        ui.setContent {MaterialTheme {PreferencesPage({},{},{},{},{},gesture.value,{gesture.value=it},
+        ui.setContent {MaterialTheme {PreferencesPage(SettingsCategory.KEYBOARD,{},shortcutGesture=gesture.value,onShortcutGesture={gesture.value=it},
             arrowJoystickEnabled=joystick.value,onArrowJoystick={joystick.value=it})}}
         ui.onNodeWithText("Hold").performScrollTo().assertIsSelected()
         ui.onNodeWithText("Double tap").performClick().assertIsSelected()

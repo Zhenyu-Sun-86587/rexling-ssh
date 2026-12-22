@@ -39,7 +39,7 @@ class SettingsScreensTest {
         ui.setContent {
             RexTheme(dark,ThemeCatalog.defaults[if(dark) 0 else 1]) {
                 // Match the workspace: no parent Surface providing a text color.
-                PreferencesPage({},{},{},{},{})
+                SettingsHome(SettingsCategory.entries.map {it to it},{},{})
             }
         }
         for(isDark in listOf(false,true)) {
@@ -51,7 +51,7 @@ class SettingsScreensTest {
             }
             val luminance=layout!!.layoutInput.style.color.luminance()
             assertTrue("Preference header must contrast with its background: dark=$isDark luminance=$luminance",if(isDark) luminance>.5f else luminance<.3f)
-            ui.onNodeWithText("Background alerts").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Connections").performScrollTo().assertIsDisplayed()
             ui.onNodeWithText("Portside").assertDoesNotExist()
             capture("preferences",isDark)
 
@@ -60,7 +60,7 @@ class SettingsScreensTest {
     @Test fun editingOneTabProfileDoesNotChangeTheCurrentProfile() {
         val layouts=mutableStateMapOf(TabWidthClass.MEDIUM to TabBarLayout(TabBarPosition.LEFT),TabWidthClass.WIDE to TabBarLayout())
         ui.setContent {RexTheme(false,ThemeCatalog.defaults[1]) {
-            PreferencesPage({},{},{},{},{},tabLayouts=layouts,tabWidth=TabWidthClass.MEDIUM to 555,
+            PreferencesPage(SettingsCategory.WORKSPACE,{},tabLayouts=layouts,tabWidth=TabWidthClass.MEDIUM to 555,
                 onTabLayout={width,layout->layouts[width]=layout})
         }}
         val inTabProfiles=hasAnyAncestor(hasTestTag("Tab width profiles"))
@@ -108,7 +108,7 @@ class SettingsScreensTest {
             ui.setContent {RexTheme(false,ThemeCatalog.defaults[1]) {
                 val configuration=Configuration(LocalConfiguration.current).apply {orientation=windowOrientation}
                 CompositionLocalProvider(LocalConfiguration provides configuration) {
-                    PreferencesPage({},{},{},{},{},paneLayouts=model.paneLayouts,onPaneLayout=model::changePaneLayout)
+                    PreferencesPage(SettingsCategory.WORKSPACE,{},paneLayouts=model.paneLayouts,onPaneLayout=model::changePaneLayout)
                 }
             }}
             val selectable=SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
@@ -137,28 +137,23 @@ class SettingsScreensTest {
         }
     }
 
-    @Test fun compactTopBarAndCtrlShortcutUseSegmentedChoices() {
+    @Test fun compactTopBarUsesSegmentedChoices() {
         var mode by mutableStateOf(CompactHeaderMode.NEVER)
-        var gesture by mutableStateOf(ControlShortcutGesture.HOLD)
         ui.setContent {MaterialTheme {
-            PreferencesPage({},{},{},{},{},compactHeaderMode=mode,onCompactHeaderMode={mode=it},
-                shortcutGesture=gesture,onShortcutGesture={gesture=it})
+            PreferencesPage(SettingsCategory.WORKSPACE,{},compactHeaderMode=mode,onCompactHeaderMode={mode=it})
         }}
         ui.onNodeWithText("Never").performScrollTo().assertIsSelected()
         listOf(CompactHeaderMode.ALWAYS,CompactHeaderMode.WITH_KEYBOARD,CompactHeaderMode.NEVER).forEach {next->
             ui.onNodeWithText(next.label).performScrollTo().performClick().assertIsSelected()
             ui.runOnIdle {assertEquals(next,mode)}
         }
-        ui.onNodeWithText("Hold").performScrollTo().assertIsSelected()
-        ui.onNodeWithText("Double tap").performScrollTo().performClick().assertIsSelected()
-        ui.runOnIdle {assertEquals(ControlShortcutGesture.DOUBLE_TAP,gesture)}
     }
 
     @Test fun toolbarSystemColorsAreOptIn() {
         assumeTrue(Build.VERSION.SDK_INT>=Build.VERSION_CODES.S)
         var enabled by mutableStateOf(false)
         ui.setContent {MaterialTheme {
-            PreferencesPage({},{},{},{},{},toolbarSystemColors=enabled,onToolbarSystemColors={enabled=it})
+            PreferencesPage(SettingsCategory.KEYBOARD,{},toolbarSystemColors=enabled,onToolbarSystemColors={enabled=it})
         }}
         val setting=ui.onNodeWithText("Use system colors for toolbar").performScrollTo()
         setting.assertIsOff().performClick().assertIsOn()
@@ -168,7 +163,7 @@ class SettingsScreensTest {
     @Test fun preferencesFillsThePageWithAHeaderThatStaysVisibleWhileScrolling() {
         var open by mutableStateOf(true)
         ui.setContent {MaterialTheme {
-            if(open) PreferencesPage({},{},{},{},onClose={open=false})
+            if(open) SettingsHome(SettingsCategory.entries.map {it to it},{},onClose={open=false})
         }}
         val page=ui.onNodeWithTag("Full settings page").assertIsDisplayed()
         assertEquals(ui.onRoot().fetchSemanticsNode().boundsInRoot,page.fetchSemanticsNode().boundsInRoot)

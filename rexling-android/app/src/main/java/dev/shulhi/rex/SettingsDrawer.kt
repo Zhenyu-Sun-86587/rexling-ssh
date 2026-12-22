@@ -210,8 +210,40 @@ private val LocalWideSettingsPage=staticCompositionLocalOf<Boolean?> {null}
     }
 }
 
+internal enum class SettingsCategory(val title: String,val summary: String,val glyph: SettingsGlyph) {
+    APPEARANCE("Appearance","Themes, glass, terminal font size, and app zoom",SettingsGlyph.APPEARANCE),
+    WORKSPACE("Workspace","Tabs, sidebar, panes, and top bar",SettingsGlyph.WORKSPACE),
+    KEYBOARD("Keyboard & shortcuts","Toolbar, Enter behavior, and key shortcuts",SettingsGlyph.COMMAND),
+    CONNECTIONS("Connections","Remote hosts, forwarding, and alerts",SettingsGlyph.NETWORK),
+    ADVANCED("Advanced","Experimental features",SettingsGlyph.ADVANCED),
+    ABOUT("About Rexling","Version, updates, and project information",SettingsGlyph.INFO),
+    ;
+
+    val secondary: Boolean get()=this==ADVANCED || this==ABOUT
+}
+
+@Composable internal fun <T> SettingsHome(
+    sections: List<Pair<T,SettingsCategory>>,onSelect: (T)->Unit,onClose: ()->Unit,
+) {
+    SettingsPage("Settings",onBack=onClose,backDescription="Back to terminal") {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+            .padding(horizontal=16.dp).padding(top=8.dp,bottom=16.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            val (primary,secondary)=sections.partition {!it.second.secondary}
+            for(group in listOf(primary,secondary)) {
+                SettingsSection("",compact=true,showTitle=false) {
+                    group.forEachIndexed {index,(destination,category)->
+                        if(index>0) SettingsDivider()
+                        SettingsRow(category.title,category.summary,category.glyph,{onSelect(destination)})
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable internal fun <T> WideSettingsPage(
-    sections: List<Pair<T,String>>,selected: T,isChildPage: Boolean,
+    sections: List<Pair<T,SettingsCategory>>,selected: T,isChildPage: Boolean,
     onSelect: (T)->Unit,onClose: ()->Unit,detail: @Composable ()->Unit,
 ) {
     SettingsPageSurface {
@@ -222,15 +254,17 @@ private val LocalWideSettingsPage=staticCompositionLocalOf<Boolean?> {null}
                 SettingsSurfaceHeader("Settings",onClose,"Back to terminal",null,true,{},Modifier.heightIn(min=56.dp),page=true)
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                     .selectableGroup().padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    sections.forEach { (destination,label)->
+                    sections.forEachIndexed {index,(destination,category)->
+                        if(category.secondary && sections.getOrNull(index-1)?.second?.secondary==false) Spacer(Modifier.height(8.dp))
                         val active=destination==selected
                         val shape=RoundedCornerShape(12.dp)
                         Row(Modifier.fillMaxWidth().clip(shape)
                             .background(if(active) colors.primaryContainer else colors.surfaceVariant.copy(alpha=.35f))
                             .selectable(active,role=Role.Tab,onClick={onSelect(destination)})
                             .heightIn(min=48.dp).padding(horizontal=16.dp,vertical=8.dp),
-                            verticalAlignment=Alignment.CenterVertically) {
-                            Text(label,style=if(active) SettingsType.section else SettingsType.row,
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            SettingsIcon(category.glyph)
+                            Text(category.title,style=if(active) SettingsType.section else SettingsType.row,
                                 color=if(active) colors.onPrimaryContainer else colors.onSurface)
                         }
                     }
