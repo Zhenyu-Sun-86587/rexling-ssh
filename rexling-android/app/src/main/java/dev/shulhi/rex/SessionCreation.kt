@@ -12,12 +12,15 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 
 @Composable internal fun NewSessionSheet(serverLabel: String,enabled: Boolean,onCreate: (String)->Boolean,
-    onDismiss: ()->Unit,onCreated: ()->Unit,hazeState: HazeState?) {
+    onDismiss: ()->Unit,onCreated: ()->Unit,hazeState: HazeState?,connectionStatus: String?=null) {
     var name by rememberSaveable {mutableStateOf("")}
     SettingsDrawer("New session","Cancel new session",onDismiss,hazeState,subtitle=serverLabel) {
         Column(Modifier.fillMaxWidth().weight(1f,fill=false).verticalScroll(rememberScrollState())
                 .padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if(connectionStatus!=null) {
+                Text(connectionStatus,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),singleLine=true,
                 textStyle=SettingsType.row,label={Text("Name (optional)",style=SettingsType.detail)},
                 supportingText={Text("Leave blank for a name from Rex.",style=SettingsType.detail)})

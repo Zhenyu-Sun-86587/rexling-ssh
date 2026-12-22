@@ -286,12 +286,22 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
         }
     }
     val sidebarNavigation=rememberSidebarNavigationState()
+    // Switching hosts replaces RexWorkspace, so keep the sidebar request above its host key.
+    var sidebarNewSessionHost by rememberSaveable {mutableStateOf<String?>(null)}
     val noticeHaze=remember {HazeState()}
     val captureNotice=rememberBackdropCapture(PortForwards.linkNotice!=null)
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalKeepScreenAwake provides model.keepScreenAwake) {
             Box(Modifier.fillMaxSize().then(if(captureNotice) Modifier.captureHaze(noticeHaze) else Modifier)) {
-                key(model.activeServerId) {RexWorkspace(model,client,requestLocalNetwork,onLaunchTerminal,onConnectionReady,sidebarNavigation)}
+                key(model.activeServerId) {
+                    RexWorkspace(model,client,requestLocalNetwork,onLaunchTerminal,onConnectionReady,sidebarNavigation,
+                        onSidebarNewSession={server->
+                            model.connectServer(server,onPermissionRequired={requestLocalNetwork({}, {})})
+                            sidebarNewSessionHost=server.takeIf {it==model.activeServerId}
+                        },
+                        onSidebarNewSessionOpened=if(sidebarNewSessionHost==model.activeServerId) ({sidebarNewSessionHost=null}) else null,
+                    )
+                }
             }
         }
         ForwardLinkUi(Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(end=12.dp,bottom=116.dp),hazeState=noticeHaze)
@@ -325,7 +335,9 @@ private val wideSettingsSections=listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun RexWorkspace(model: RexModel,client: RexConnection,requestLocalNetwork: LocalNetworkRequest,
-    onLaunchTerminal: (TerminalView?)->Unit,onConnectionReady: (RexConnection)->Unit,sidebarNavigation: SidebarNavigationState) {
+    onLaunchTerminal: (TerminalView?)->Unit,onConnectionReady: (RexConnection)->Unit,sidebarNavigation: SidebarNavigationState,
+    onSidebarNewSession: (String)->Unit,onSidebarNewSessionOpened: (()->Unit)?,
+) {
     val state by client.chromeState.collectAsState()
     val connectionRequested=model.activeConnectionRequested
     val localNetworkBlocked=model.needsLocalNetwork(model.activeServerId)
@@ -466,6 +478,13 @@ private val wideSettingsSections=listOf(
     val compactSidebar=tabLayout.side && tabWidth.first!=TabWidthClass.WIDE
     var sidebarOpen by rememberSaveable(tabWidth.first,tabLayout.position,tabLayout.style) {
         mutableStateOf(compactSidebar && tabLayout.style==TabRailStyle.TITLES)
+    }
+    if(onSidebarNewSessionOpened!=null) {
+        LaunchedEffect(Unit) {
+            sidebarOpen=false
+            pushDrawer(WorkspaceDrawer.NEW_SESSION)
+            onSidebarNewSessionOpened()
+        }
     }
     // A foldable's cover screen can fall in the medium tab width class.
     val squarePaneCorners=tabLayout.side || tabWidth.first==TabWidthClass.NARROW || (hasHinge && !unfoldedFullScreen)
@@ -716,8 +735,7 @@ private val wideSettingsSections=listOf(
         newTab={target->if(model.createSessionTab(target)) {sidebarOpen=false;closeDrawers()}},
         newSession={server->
             sidebarOpen=false
-            model.connectServer(server.id,onPermissionRequired={requestLocalNetwork({}, {})})
-            pushDrawer(WorkspaceDrawer.NEW_SESSION)
+            onSidebarNewSession(server.id)
         },
         moveTab=model::moveSidebarTab,
         renameSession={target->sidebarOpen=false;model.clearSessionActionError();renameSessionTarget=target},
@@ -1198,7 +1216,8 @@ private val wideSettingsSections=listOf(
                     model.openCatalogPane(target).also {opened->if(opened) closeDrawers()}
                 }
             }
-            if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionSheet(model.activeServer.label,ready,client::createSession,::popDrawer,::closeDrawers,workspaceHaze)
+            if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionSheet(model.activeServer.label,ready,client::createSession,
+                ::popDrawer,::closeDrawers,workspaceHaze,connectionStatus=connectionNotice?.kind?.title.takeUnless {ready})
         }
     }
     dockFloatingPane?.let {id->
