@@ -410,12 +410,12 @@ internal enum class CompactHeaderMode(val label: String) {
     val scheme=MaterialTheme.colorScheme
     val connectionStatus=if(connected) "Connected" else "Disconnected"
     val connectionTint=if(connected) scheme.primary else scheme.outline
-    val titleHeight=with(LocalDensity.current) {SettingsType.title.lineHeight.toDp()}
+    val titleHeight=with(LocalDensity.current) {SettingsType.section.lineHeight.toDp()}
     val sessionHeight=maxOf(17.dp,with(LocalDensity.current) {SettingsType.detail.lineHeight.toDp()})
     val lineStyle=androidx.compose.ui.text.TextStyle(
         platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false),
         lineHeightStyle=LineHeightStyle(LineHeightStyle.Alignment.Center,LineHeightStyle.Trim.None))
-    val headingStyle=lineStyle.merge(SettingsType.title)
+    val headingStyle=lineStyle.merge(SettingsType.section)
     val contextStyle=lineStyle.merge(SettingsType.detail).copy(color=scheme.onSurfaceVariant)
     val titleBaseline=rememberTextMeasurer().measure("Ag",
         style=androidx.compose.material3.LocalTextStyle.current.merge(headingStyle),

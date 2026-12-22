@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.chrisbanes.haze.HazeState
@@ -46,6 +47,11 @@ class HeaderLineLayoutTest {
     }
     private fun bounds(node: SemanticsNodeInteraction)=node.fetchSemanticsNode().boundsInRoot
     private fun text(value: String)=ui.onNodeWithText(value,useUnmergedTree=true)
+    private fun fontSize(node: SemanticsNodeInteraction): androidx.compose.ui.unit.TextUnit {
+        val layouts=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {it(layouts)}
+        return layouts.single().layoutInput.style.fontSize
+    }
     private fun baseline(node: SemanticsNodeInteraction): Float {
         val coordinates=node.fetchSemanticsNode().layoutInfo.coordinates
         return coordinates.positionInRoot().y+coordinates[FirstBaseline]
@@ -215,7 +221,8 @@ class HeaderLineLayoutTest {
             }
         }}
         text(path).assertIsDisplayed()
-        ui.runOnIdle {width=263.dp}
+        assertEquals(13.sp,fontSize(text(title)))
+        ui.runOnIdle {width=290.dp}
         text(path).assertDoesNotExist()
         text(tail).assertIsDisplayed()
         ui.runOnIdle {width=190.dp}
@@ -224,6 +231,7 @@ class HeaderLineLayoutTest {
 
         ui.runOnIdle {width=400.dp;compact=true}
         val icon=ui.onNodeWithContentDescription("Cloud",useUnmergedTree=true)
+        assertEquals(13.sp,fontSize(text(title)))
         val order=listOf(icon,text(title),text(session),text(path)).map(::bounds)
         for((left,right) in order.zipWithNext()) assertTrue(left.right<=right.left)
         assertEquals(baseline(text(title)),baseline(text(session)),.5f)

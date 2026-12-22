@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,7 +45,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.lerp
@@ -296,6 +299,27 @@ private const val sidebarTransitionMillis=180
     return remember(density,scale) {Density(density.density*scale,density.fontScale/scale)}
 }
 
+private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton: Boolean): Modifier =
+    graphicsLayer {compositingStrategy=CompositingStrategy.Offscreen}.drawWithContent {
+        drawContent()
+        val layout=list.layoutInfo
+        val pinnedAdd=if(hasPinnedAddButton) layout.visibleItemsInfo.firstOrNull {it.key==0} else null
+        val firstScrollableY=pinnedAdd?.let {(it.offset+it.size-layout.viewportStartOffset).toFloat()}
+            ?.coerceIn(0f,size.height) ?: 0f
+        val fade=minOf(16.dp.toPx(),(size.height-firstScrollableY)/2)
+        if(fade<=0f) return@drawWithContent
+        if(list.canScrollBackward) {
+            // Start below the sticky Add tab button, which stays fully visible.
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent,Color.Black),firstScrollableY,firstScrollableY+fade),
+                topLeft=Offset(0f,firstScrollableY),size=Size(size.width,fade),blendMode=BlendMode.DstIn)
+        }
+        if(list.canScrollForward) {
+            val start=size.height-fade
+            drawRect(Brush.verticalGradient(listOf(Color.Black,Color.Transparent),start,size.height),
+                topLeft=Offset(0f,start),size=Size(size.width,fade),blendMode=BlendMode.DstIn)
+        }
+    }
+
 /** A vertical tab list beside the terminal; [actions] (switcher, Activity, keyboard) sit at its foot. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun TerminalTabRail(windows: List<WindowItem>,selectedId: String,enabled: Boolean,
@@ -497,7 +521,10 @@ private const val sidebarTransitionMillis=180
         .then(if(searchFocused && drawerWidth==null) Modifier.imePadding() else Modifier)
         .padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         if(drawerWidth!=null) drawerHeader?.invoke()
-        Box(Modifier.weight(1f).fillMaxWidth().then(if(collapsed) Modifier.clipToBounds() else Modifier)) {
+        val needsOverflowFade by remember(list) {derivedStateOf {list.canScrollBackward || list.canScrollForward}}
+        Box(Modifier.weight(1f).fillMaxWidth()
+            .then(if(collapsed) Modifier.clipToBounds() else Modifier)
+            .then(if(needsOverflowFade) Modifier.sidebarOverflowFade(list,leadingNewTab!=null) else Modifier)) {
             if(collapsed) CollapsedTabSelection(selectionBackdrop,markerWarp,selectedId,selectionGlassEnabled,Modifier.matchParentSize())
             LazyColumn(Modifier.fillMaxSize()
                 .semantics {contentDescription=if(hierarchy!=null) "Sessions and tabs" else "Tabs"}
