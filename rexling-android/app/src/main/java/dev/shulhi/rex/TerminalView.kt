@@ -203,7 +203,7 @@ class TerminalView(context: Context) : View(context) {
         if(value!=null && value!=currentScreen) awake.activity()
         val resetCursor=currentScreen?.let {it.cursorX!=value?.cursorX || it.cursorY!=value?.cursorY || it.cursorStyle!=value?.cursorStyle || it.cursorBlinking!=value?.cursorBlinking || it.scroll.below!=value?.scroll?.below} ?: true
         val columns=currentScreen?.columns;val rows=currentScreen?.rows;currentScreen=value;frameTraceToken=null
-        if(columns!=value?.columns || rows!=value?.rows) {scrollMotion.reset();configureRendering()}
+        if(columns!=value?.columns || rows!=value?.rows) scrollMotion.reset()
         val activeSelection=selection
         if(activeSelection!=null && value!=null) {
             var updated=false
@@ -283,9 +283,6 @@ class TerminalView(context: Context) : View(context) {
     private var cellWidth = 1f
     private var cellHeight = 1f
     private var baseline = 0f
-    private var desiredCellWidth=1f
-    private var desiredCellHeight=1f
-    private var desiredTextSize=1f
     private var dimensions = 0 to 0
     private var composing = ""
     private var imeEditable: android.text.Editable?=null
@@ -331,7 +328,7 @@ class TerminalView(context: Context) : View(context) {
         }
         if (h == insetHorizontal && t == insetTop && b == insetBottom) return
         insetHorizontal = h; insetTop = t; insetBottom = b
-        configureRendering();clearRows();reportDimensions();reportCursorViewport(); invalidate()
+        clearRows();reportDimensions();reportCursorViewport(); invalidate()
     }
     private val paneGesture = PaneGesture(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), 48f * resources.displayMetrics.density)
 
@@ -342,27 +339,19 @@ class TerminalView(context: Context) : View(context) {
     }
     private fun metrics() {
         clearRows();advances.clear()
-        val grid = fonts.configure(paint, textSp)
-        desiredCellWidth=grid.cellWidth;desiredCellHeight=grid.cellHeight;desiredTextSize=paint.textSize
-        configureRendering();reportDimensions();reportCursorViewport()
-    }
-    private fun configureRendering() {
-        // Keep the user's font fixed. Reflow comes from the canonical PTY resize.
-        val fitted=desiredCellWidth
-        val size=desiredTextSize
-        if(cellWidth==fitted && paint.textSize==size) return
-        cellWidth=fitted;paint.textSize=size;paint.typeface=fonts.regular;paint.textScaleX=1f
-        paint.textScaleX=fitted/paint.measureText("M").coerceAtLeast(.01f)
-        val metrics=paint.fontMetrics;cellHeight=ceil(metrics.descent-metrics.ascent).coerceAtLeast(1f);baseline=-metrics.ascent
-        clearRows();advances.clear()
+        val grid=fonts.configure(paint,textSp)
+        cellWidth=grid.cellWidth
+        cellHeight=grid.cellHeight
+        baseline=grid.baseline
+        reportDimensions();reportCursorViewport()
     }
     private fun reportDimensions(force: Boolean=false) {
         if(headerLayoutPending) return
-        // Resize uses the requested font grid, never the temporary read-only fit.
-        val next = max(1, floor(contentWidth / desiredCellWidth).toInt()) to max(1, floor(contentHeight / desiredCellHeight).toInt())
+        // Both drawing and PTY resize use the font's grid.
+        val next = max(1, floor(contentWidth / cellWidth).toInt()) to max(1, floor(contentHeight / cellHeight).toInt())
         if (width > 0 && height > 0 && (force || next != dimensions)) { dimensions = next; onDimensions(next.first, next.second) }
     }
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {scrollMotion.reset();clearSelection();configureRendering();reportDimensions();reportCursorViewport()}
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {scrollMotion.reset();clearSelection();reportDimensions();reportCursorViewport()}
     override fun onDraw(canvas: Canvas) {
         val frame = selection?.frame ?: screen ?: return
         if(drawResizePreview(canvas,frame)) return
@@ -725,7 +714,7 @@ class TerminalView(context: Context) : View(context) {
     private fun sendWheel(lines: Int,col: Int,row: Int) {
         // The program may return several frames over the network for one gesture.
         reuseApplicationRowsUntil=android.os.SystemClock.uptimeMillis()+500
-        onWheel(lines,col,row,desiredCellWidth.roundToInt(),desiredCellHeight.roundToInt())
+        onWheel(lines,col,row,cellWidth.roundToInt(),cellHeight.roundToInt())
     }
     internal fun scrollByPixels(pixels: Float) {
         val frame=screen ?: return
@@ -872,7 +861,7 @@ class TerminalView(context: Context) : View(context) {
             if(lines!=0) {
                 scrollMotion.reset()
                 if(screen?.scrollsInApplication==true && event.metaState and KeyEvent.META_SHIFT_ON==0)
-                    sendWheel(lines,((event.x-insetHorizontal)/desiredCellWidth).toInt(),((event.y-insetTop)/desiredCellHeight).toInt())
+                    sendWheel(lines,((event.x-insetHorizontal)/cellWidth).toInt(),((event.y-insetTop)/cellHeight).toInt())
                 else onScroll(lines)
                 return true
             }
@@ -946,7 +935,7 @@ class TerminalView(context: Context) : View(context) {
         sample.offsetLocation(event.rawX-event.x,event.rawY-event.y)
         touchVelocity?.addMovement(sample);sample.recycle()
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {suppressScrollTap=!scrollFling.isFinished || scrollTranslation!=0f;scrollFling.abortAnimation();scrollMotion.reset();invalidate();rememberPress(event.x,event.y);pressX=event.x;pressY=event.y;removeCallbacks(longPress);postDelayed(longPress,ViewConfiguration.getLongPressTimeout().toLong());wheelCol=((event.x-insetHorizontal)/desiredCellWidth).toInt();wheelRow=((event.y-insetTop)/desiredCellHeight).toInt();scrollFling.abortAnimation();startX=event.rawX;startY=event.rawY;lastScrollY=event.rawY;scrollPixels=0f;scrollMotion.reset();scrolling=false;dragging=false;paneGesture.begin(event.x, event.y)}
+            MotionEvent.ACTION_DOWN -> {suppressScrollTap=!scrollFling.isFinished || scrollTranslation!=0f;scrollFling.abortAnimation();scrollMotion.reset();invalidate();rememberPress(event.x,event.y);pressX=event.x;pressY=event.y;removeCallbacks(longPress);postDelayed(longPress,ViewConfiguration.getLongPressTimeout().toLong());wheelCol=((event.x-insetHorizontal)/cellWidth).toInt();wheelRow=((event.y-insetTop)/cellHeight).toInt();scrollFling.abortAnimation();startX=event.rawX;startY=event.rawY;lastScrollY=event.rawY;scrollPixels=0f;scrollMotion.reset();scrolling=false;dragging=false;paneGesture.begin(event.x, event.y)}
             MotionEvent.ACTION_MOVE -> {
                 if (event.pointerCount != 1) { removeCallbacks(longPress);paneGesture.cancel();onPaneDrag?.invoke(0f,false);dragging=false;scrolling=false }
                 else {
@@ -976,7 +965,7 @@ class TerminalView(context: Context) : View(context) {
                         val delta = (steps - horizontalWheelSteps).coerceIn(-32, 32)
                         if (delta != 0) {
                             horizontalWheelSteps += delta
-                            applicationWheel(delta, wheelCol, wheelRow, desiredCellWidth.roundToInt(), desiredCellHeight.roundToInt())
+                            applicationWheel(delta, wheelCol, wheelRow, cellWidth.roundToInt(), cellHeight.roundToInt())
                         }
                     } else if(scrolling) {dragScroll(lastScrollY-event.rawY);lastScrollY=event.rawY}
                     else if(dragging) onPaneDrag?.invoke(dx,true)

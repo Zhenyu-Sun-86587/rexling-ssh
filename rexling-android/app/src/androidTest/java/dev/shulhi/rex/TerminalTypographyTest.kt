@@ -11,6 +11,22 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TerminalTypographyTest {
+    private fun advance(paint: Paint,text: String): Float =
+        paint.getRunAdvance(text,0,text.length,0,text.length,false,text.length)
+
+    @Test fun adjacentFontSizesKeepProportionalCellWidthsAroundTwelveSp() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val fonts=TerminalFonts(context)
+        val paint=Paint()
+        // JetBrains Mono's regular glyphs occupy 600 of the font's 1000 units per em.
+        for(size in listOf(11f,11.5f,12f,12.5f,13f)) {
+            val grid=fonts.configure(paint,size)
+            val expected=paint.textSize*.6f
+            assertEquals("Grid width at $size sp",expected,grid.cellWidth,.02f)
+            assertEquals("Drawn advance at $size sp",grid.cellWidth,advance(paint,"M"),.001f)
+        }
+    }
+
     @Test fun nerdIconsArePresentAndUseTheSameSingleCellAdvanceAsText() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val fonts=TerminalFonts(context)
@@ -22,23 +38,23 @@ class TerminalTypographyTest {
                 paint.typeface=style
                 for(glyph in glyphs) {
                     assertTrue("Missing Nerd Font glyph ${glyph.codePointAt(0).toString(16)}",paint.hasGlyph(glyph))
-                    assertEquals("Nerd glyph advance at $size sp",grid.cellWidth,paint.measureText(glyph),.03f)
+                    assertEquals("Nerd glyph advance at $size sp",grid.cellWidth,advance(paint,glyph),.03f)
                 }
             }
         }
     }
-    @Test fun bundledStylesKeepAsciiOnAnExactPixelGridAtEverySupportedSize() {
+    @Test fun bundledStylesKeepAsciiAlignedToTheGridAtEverySupportedSize() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val fonts = TerminalFonts(context)
         val paint = Paint()
         for (size in listOf(8f, 10f, 10.5f, 11.5f, 12f, 14f, 16f, 18f, 20f)) {
             val grid = fonts.configure(paint, size)
-            assertEquals(grid.cellWidth.toInt().toFloat(), grid.cellWidth, 0f)
+            assertTrue(grid.cellWidth>0f)
             assertTrue(grid.cellHeight > 0f && grid.baseline in 0f..grid.cellHeight)
             for (style in listOf(fonts.regular, fonts.bold, fonts.italic, fonts.boldItalic)) {
                 paint.typeface = style
-                for (code in 32..126) assertEquals("ASCII $code at $size sp", grid.cellWidth, paint.measureText(code.toChar().toString()), 0.02f)
-                assertEquals(80f * grid.cellWidth, paint.measureText("iW@0 ".repeat(16)), 0.15f)
+                for (code in 32..126) assertEquals("ASCII $code at $size sp", grid.cellWidth, advance(paint,code.toChar().toString()), 0.02f)
+                assertEquals(240f * grid.cellWidth, advance(paint,"iW@0 ".repeat(48)), .25f)
             }
         }
         fonts.configure(paint, 10f)

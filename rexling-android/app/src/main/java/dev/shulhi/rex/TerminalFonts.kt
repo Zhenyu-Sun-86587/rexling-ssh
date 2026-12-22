@@ -11,7 +11,6 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.TypedValue
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 data class TerminalMetrics(val cellWidth: Float, val cellHeight: Float, val baseline: Float)
 
@@ -58,18 +57,32 @@ class TerminalFonts(private val context: Context,private val compositeFallback: 
         }
     }
 
+    private val advancePerPx by lazy {
+        // Measure at a reference size where rasterization cannot distort the design advance.
+        val referenceSize=1000f
+        val reference=Paint().apply {
+            typeface=regular
+            textSize=referenceSize
+            isLinearText=true
+            hinting=Paint.HINTING_OFF
+        }
+        reference.getRunAdvance("M",0,1,0,1,false,1)/referenceSize
+    }
+
     fun configure(paint: Paint, sizeSp: Float): TerminalMetrics {
         paint.typeface = regular
         paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, context.resources.displayMetrics)
         paint.textScaleX = 1f
         paint.isAntiAlias = true
         paint.isSubpixelText = true
-        paint.hinting = Paint.HINTING_ON
+        paint.isLinearText = true
+        paint.hinting = Paint.HINTING_OFF
         paint.fontFeatureSettings = "'liga' 0, 'calt' 0, 'kern' 0"
-        val advance = paint.measureText("M").coerceAtLeast(1f)
-        val width = advance.roundToInt().coerceAtLeast(1).toFloat()
-        // Match glyph advance to the integer pixel grid instead of adding tracking.
-        paint.textScaleX = width / advance
+        // Match the glyph to its design advance without rounding the cell to a whole pixel.
+        val advance = paint.getRunAdvance("M",0,1,0,1,false,1).coerceAtLeast(1f)
+        paint.textScaleX = (paint.textSize*advancePerPx).coerceAtLeast(1f) / advance
+        // Use the actual scaled advance so batched text, cursor positions and column edges agree.
+        val width = paint.getRunAdvance("M",0,1,0,1,false,1).coerceAtLeast(1f)
         val metrics = paint.fontMetrics
         val height = ceil(metrics.descent - metrics.ascent).coerceAtLeast(1f)
         return TerminalMetrics(width, height, -metrics.ascent)
