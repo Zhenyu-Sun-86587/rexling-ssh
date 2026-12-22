@@ -90,7 +90,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HOSTS, ONLINE_HOSTS, CURRENT_HOST, CHEVRON, CHEVRONS_DOWN, SESSIONS, SWITCH_SESSIONS, LAST_WORKSPACE, SCAN_QR, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
+internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HOSTS, ONLINE_HOSTS, CURRENT_HOST, CHEVRON, CHEVRONS_DOWN, SESSIONS, NEW_SESSION, SWITCH_SESSIONS, LAST_WORKSPACE, SCAN_QR, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, ADD_CIRCLE, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
 
 @Composable internal fun ChromeSymbol(icon: ChromeIcon, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     Canvas(modifier.size(19.dp)) {
@@ -140,6 +140,24 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HO
                 line(7f,13f,12f,18f);line(12f,18f,17f,13f)
             }
             ChromeIcon.SESSIONS -> { box(4f,8f,13f,12f); line(8f,4f,20f,4f); line(20f,4f,20f,16f); line(7f,12f,11f,12f); line(7f,16f,13f,16f) }
+            ChromeIcon.NEW_SESSION -> {
+                line(10f,3f,20f,3f)
+                line(8f,6f,21f,6f)
+                val front = Path().apply {
+                    moveTo(6f*u,12f*u)
+                    lineTo(6f*u,11f*u)
+                    quadraticTo(6f*u,9f*u,8f*u,9f*u)
+                    lineTo(21f*u,9f*u)
+                    quadraticTo(23f*u,9f*u,23f*u,11f*u)
+                    lineTo(23f*u,19f*u)
+                    quadraticTo(23f*u,21f*u,21f*u,21f*u)
+                    lineTo(12f*u,21f*u)
+                }
+                drawPath(front, color, style = Stroke(width, cap = StrokeCap.Round))
+                drawCircle(color, 4.5f*u, Offset(5.5f*u,18f*u), style = Stroke(1.4f*u))
+                line(3.5f,18f,7.5f,18f)
+                line(5.5f,16f,5.5f,20f)
+            }
             ChromeIcon.SWITCH_SESSIONS -> {
                 line(4f,8f,20f,8f);line(16f,4f,20f,8f);line(16f,12f,20f,8f)
                 line(20f,16f,4f,16f);line(8f,12f,4f,16f);line(8f,20f,4f,16f)
@@ -235,6 +253,11 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HO
             ChromeIcon.CHECK -> {line(5f,12f,10f,17f);line(10f,17f,20f,6f)}
             ChromeIcon.CLOSE -> {line(6f,6f,18f,18f);line(6f,18f,18f,6f)}
             ChromeIcon.ADD -> { line(5f,12f,19f,12f); line(12f,5f,12f,19f) }
+            ChromeIcon.ADD_CIRCLE -> {
+                drawCircle(color, 9f*u, Offset(12f*u,12f*u), style = Stroke(width))
+                line(8f,12f,16f,12f)
+                line(12f,8f,12f,16f)
+            }
             ChromeIcon.LEFT -> arrow(-1f,0f)
             ChromeIcon.RIGHT -> arrow(1f,0f)
             ChromeIcon.UP -> arrow(0f,-1f)

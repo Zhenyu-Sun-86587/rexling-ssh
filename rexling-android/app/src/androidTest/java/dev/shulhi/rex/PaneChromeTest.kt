@@ -751,39 +751,34 @@ class PaneChromeTest {
         ui.runOnIdle {assertEquals(listOf(other),closed)}
     }
 
-    @Test fun sidebarHostActionsUseFrostAndKeepTheirExactHostTarget() {
-        val host=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
-        val target=SessionTarget(host,SessionItem("s","Work"))
-        var newSessionHost: ServerProfile?=null
-        var managed=0
-        ui.setContent {MaterialTheme {
-            Box(Modifier.size(360.dp,480.dp)) {
-                TerminalTabRail(emptyList(),"",true,{}, {emptyList()},{0},TabBarPosition.LEFT,TabRailStyle.TITLES,
-                    sessions=TabRailSessions(listOf(target),target.key,{},
-                        SessionTreeActions({}, {_,_->},newSession={newSessionHost=it},manageHosts={managed++}))) {}
+    @Test fun sidebarHostButtonsOpenRemoteHostsAndCreateOnTheChosenHost() {
+        val host = ServerProfile("mac", "MacBook", "https://mac.example", ServerIcon.MACBOOK)
+        val target = SessionTarget(host, SessionItem("s", "Work"))
+        val remote = ServerProfile("remote", "Shipyard", "https://shipyard.example", ServerIcon.CLOUD)
+        val other = SessionTarget(remote, SessionItem("r", "ShipPDF"))
+        var managing by mutableStateOf(false)
+        val newSessions = mutableListOf<ServerProfile>()
+        ui.setContent { MaterialTheme {
+            Box(Modifier.size(360.dp, 480.dp)) {
+                TerminalTabRail(emptyList(), "", true, {}, { emptyList() }, { 0 }, TabBarPosition.LEFT, TabRailStyle.TITLES,
+                    sessions = TabRailSessions(listOf(target, other), target.key, {},
+                        SessionTreeActions({}, { _, _ -> }, newTab = {}, newSession = { newSessions.add(it) }, manageHosts = { managing = true }))) {}
             }
-        }}
-        fun screenBounds(node: SemanticsNodeInteraction): androidx.compose.ui.geometry.Rect {
-            val semantics=node.fetchSemanticsNode()
-            val coords=semantics.layoutInfo.coordinates
-            return semantics.boundsInRoot.translate(coords.positionOnScreen()-coords.positionInRoot())
-        }
-        val options=ui.onNodeWithContentDescription("Options for MacBook")
-        val frost=ui.onNodeWithTag("Frosted host actions")
-        options.performClick()
-        val menuBounds=screenBounds(frost.assertIsDisplayed())
-        val railBounds=screenBounds(ui.onNodeWithContentDescription("Sessions and tabs"))
-        assertTrue("Host popup must stay over the sidebar",menuBounds.left>=railBounds.left)
-        assertEquals("The popup’s right edge should meet the sidebar’s right edge",railBounds.right,menuBounds.right,1f)
-        ui.onNodeWithText("New session").performClick()
-        frost.assertDoesNotExist()
-        options.performClick()
-        frost.assertIsDisplayed()
-        ui.onNodeWithText("Remote hosts").performClick()
-        ui.runOnIdle {
-            assertEquals(host,newSessionHost)
-            assertEquals(1,managed)
-        }
+            if (managing) SettingsDrawer("Remote Hosts", "Close remote hosts", { managing = false }) {}
+        } }
+        val newSession = ui.onNodeWithContentDescription("New session on Shipyard").assertIsDisplayed()
+        val newTab = ui.onNodeWithContentDescription("New tab in ShipPDF").assertIsDisplayed()
+        val sessionCenter = newSession.fetchSemanticsNode().boundsInRoot.center
+        val tabCenter = newTab.fetchSemanticsNode().boundsInRoot.center
+        assertEquals(sessionCenter.x, tabCenter.x, 1f)
+        assertEquals(ui.onNodeWithText("Shipyard").fetchSemanticsNode().boundsInRoot.center.y, sessionCenter.y, 1f)
+        assertEquals(ui.onNodeWithText("ShipPDF").fetchSemanticsNode().boundsInRoot.center.y, tabCenter.y, 1f)
+        newSession.performClick()
+        ui.runOnIdle { assertEquals(listOf(remote), newSessions) }
+        ui.onNodeWithContentDescription("Open Remote Hosts for MacBook").performClick()
+        ui.onNodeWithText("Remote Hosts").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Close remote hosts").performClick()
+        ui.onNodeWithText("Remote Hosts").assertDoesNotExist()
     }
 
     @Test fun heldSidebarTabMovesOnlyWithinItsOwnSession() {
@@ -962,8 +957,9 @@ class PaneChromeTest {
         ui.onNodeWithText("Remote build",substring=true).assertIsDisplayed()
         ui.onNodeWithText("Local work").assertDoesNotExist()
         filter.performClick()
-        ui.onNode(isPopup()).assertIsDisplayed()
-        ui.onNode(hasText("Shipyard") and hasAnyAncestor(isPopup()),useUnmergedTree=true).performClick()
+        ui.onNode(isDialog()).assertIsDisplayed()
+        ui.onNode(hasText("Shipyard") and hasAnyAncestor(isDialog()),useUnmergedTree=true).performClick()
+        ui.onNodeWithContentDescription("Close host filter").performClick()
         ui.runOnIdle {currentHost=remote.id}
         search.assertTextContains("~/tools")
         ui.onNodeWithText("No matches").assertIsDisplayed()

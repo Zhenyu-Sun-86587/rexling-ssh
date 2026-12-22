@@ -654,7 +654,11 @@ private enum class WorkspaceDrawer {
     val sessionTreeActions=SessionTreeActions(model::refreshSessionTabs,
         openTab={target,tab->if(model.openSessionTab(target,tab)) {sidebarOpen=false;closeDrawers()}},
         newTab={target->if(model.createSessionTab(target)) {sidebarOpen=false;closeDrawers()}},
-        newSession={server->sidebarOpen=false;model.connectServer(server.id);pushDrawer(WorkspaceDrawer.NEW_SESSION)},
+        newSession={server->
+            sidebarOpen=false
+            model.connectServer(server.id,onPermissionRequired={requestLocalNetwork({}, {})})
+            pushDrawer(WorkspaceDrawer.NEW_SESSION)
+        },
         manageHosts={sidebarOpen=false;pushDrawer(WorkspaceDrawer.SERVERS)},
         moveTab=model::moveSidebarTab,
         renameSession={target->sidebarOpen=false;model.clearSessionActionError();sidebarRenameSession=target},

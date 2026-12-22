@@ -46,7 +46,7 @@ import dev.chrisbanes.haze.HazeState
 private class DrawerPull(val start: ()->Unit,val move: (Float)->Unit,val finish: (Boolean)->Unit)
 private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
 internal val LocalNestedDrawer=staticCompositionLocalOf {false}
-private val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
+internal val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun DrawerSheet(onClose: ()->Unit,animated: Boolean=true,dismissEnabled: Boolean=true,

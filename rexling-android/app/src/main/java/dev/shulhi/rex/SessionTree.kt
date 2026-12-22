@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -27,15 +26,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 
 internal data class SessionTreeActions(
     val refreshTabs: (SessionTarget)->Unit,
@@ -56,41 +51,32 @@ internal fun LazyListScope.sessionTree(
     activity: Map<ServerProfile,Map<Pair<String,String>,SidebarTabActivity>>,animateWorking: Boolean,
     onlineHosts: Set<String>,revealedTab: String?,onTabReveal: (String,Boolean)->Unit,
     drag: TabDrag,tabPlacement: LazyItemScope.(String)->Modifier,canReorder: Boolean,
-    menuFrost: Modifier,hostMenuWidth: Dp,hostOptions: String?,onHostOptions: (String?)->Unit,
     sessionRow: @Composable (SessionTarget)->Unit,currentTabs: LazyListScope.(List<SessionTab>?)->Unit,
 ) {
     groups.forEach {group->
         item(key="server:${group.server.id}") {
-            Box(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(start=sidebarLeadingInset,end=4.dp,top=3.dp),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    val ink=MaterialTheme.colorScheme.onSurfaceVariant
-                    ServerGlyph(group.server.icon,Modifier.offset(x=(-2).dp).size(16.dp),ink)
-                    Column(Modifier.weight(1f)) {
-                        Text(group.server.label,style=SettingsType.section,
-                            color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        if(group.sessions.isEmpty()) Text(if(group.server.id in onlineHosts) "No sessions" else "Offline",
-                            style=sidebarLabelStyle,color=ink)
-                    }
-                    if(actions.newSession!=null || actions.manageHosts!=null) {
-                        ChromeButton(ChromeIcon.MORE,"Options for ${group.server.label}",modifier=Modifier.size(32.dp)) {
-                            onHostOptions(group.server.id)
-                        }
+            Row(
+                Modifier.fillMaxWidth().padding(start = sidebarLeadingInset, end = sidebarActionEndInset, top = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(sidebarActionSpacing),
+            ) {
+                val ink = MaterialTheme.colorScheme.onSurfaceVariant
+                ServerGlyph(group.server.icon, Modifier.offset(x = (-2).dp).size(16.dp), ink)
+                Column(Modifier.weight(1f)) {
+                    Text(group.server.label, style = SettingsType.section,
+                        color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (group.sessions.isEmpty()) {
+                        Text(if (group.server.id in onlineHosts) "No sessions" else "Offline",
+                            style = sidebarLabelStyle, color = ink)
                     }
                 }
-                if(hostOptions==group.server.id) Popup(
-                    popupPositionProvider=rememberSidebarPopupPositioner(alignEnd=true,preferAbove=false),
-                    onDismissRequest={onHostOptions(null)},properties=PopupProperties(focusable=true),
-                ) {
-                    Column(Modifier.width(hostMenuWidth).shadow(5.dp,sidebarMenuShape).then(menuFrost)
-                        .testTag("Frosted host actions").padding(vertical=4.dp)) {
-                        actions.newSession?.let {newSession->
-                            TerminalMenuItem("New session",ChromeIcon.ADD,fontSize=SettingsType.detail.fontSize,onClick={onHostOptions(null);newSession(group.server)})
-                        }
-                        actions.manageHosts?.let {manage->
-                            TerminalMenuItem("Remote hosts",ChromeIcon.SERVER,fontSize=SettingsType.detail.fontSize,onClick={onHostOptions(null);manage()})
-                        }
-                    }
+                actions.newSession?.let { create ->
+                    ChromeButton(ChromeIcon.NEW_SESSION, "New session on ${group.server.label}",
+                        modifier = Modifier.size(sidebarActionSize)) { create(group.server) }
+                }
+                actions.manageHosts?.let { manage ->
+                    ChromeButton(ChromeIcon.MORE, "Open Remote Hosts for ${group.server.label}",
+                        modifier = Modifier.size(sidebarActionSize), onClick = manage)
                 }
             }
         }
@@ -143,15 +129,15 @@ internal fun LazyListScope.sessionTree(
 @Composable internal fun SessionExpandButton(target: SessionTarget,expanded: Boolean,onToggle: ()->Unit) {
     val name=target.session.label
     ChromeButton(ChromeIcon.CHEVRON,if(expanded) "Collapse tabs for $name" else "Expand tabs for $name",
-        modifier=Modifier.size(32.dp).semantics {stateDescription=if(expanded) "Expanded" else "Collapsed"}
+        modifier=Modifier.size(sidebarActionSize).semantics {stateDescription=if(expanded) "Expanded" else "Collapsed"}
             .graphicsLayer {rotationZ=if(expanded) 90f else 0f},onClick=onToggle)
 }
 
 @Composable internal fun SessionAddButton(target: SessionTarget,enabled: Boolean,onAdd: ()->Unit) {
     val ink=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=if(enabled) 1f else .38f)
-    Box(Modifier.size(32.dp).clip(CircleShape).clickable(enabled=enabled,role=Role.Button,onClick=onAdd)
+    Box(Modifier.size(sidebarActionSize).clip(CircleShape).clickable(enabled=enabled,role=Role.Button,onClick=onAdd)
         .semantics {contentDescription="New tab in ${target.session.label}"},contentAlignment=Alignment.Center) {
-        ChromeSymbol(ChromeIcon.ADD,Modifier.size(16.dp),ink)
+        ChromeSymbol(ChromeIcon.ADD_CIRCLE,Modifier.size(19.dp),ink)
     }
 }
 

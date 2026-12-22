@@ -278,6 +278,9 @@ private fun CollapsedTabSelection(backdrop: HazeState,warp: TabMarkerWarp,select
 }
 
 internal val sidebarLeadingInset=24.dp
+internal val sidebarActionSize=32.dp
+internal val sidebarActionEndInset=4.dp
+internal val sidebarActionSpacing=6.dp
 internal val sidebarTabRowInset=5.dp
 internal val sidebarIconWidth=32.dp
 internal val sidebarTitleGap=2.dp
@@ -313,7 +316,6 @@ private const val sidebarTransitionMillis=180
     val hostFilter=navigation.mode
     var searchFocused by remember {mutableStateOf(false)}
     var hostFilterMenuOpen by remember(hierarchy!=null) {mutableStateOf(false)}
-    var hostOptions by remember(hierarchy!=null) {mutableStateOf<String?>(null)}
     val search=query.trim()
     val searching=search.isNotEmpty()
     val hostIds=hierarchy?.hosts.orEmpty().map {it.id}
@@ -335,11 +337,8 @@ private const val sidebarTransitionMillis=180
         } else tree.targets
         remember(hosts,targets,tree.current,search) {SessionCatalog.sidebarGroups(hosts,targets,tree.current,search)}
     }.orEmpty()
-    val hostOptionsVisible=hostOptions!=null && groups.any {it.server.id==hostOptions}
-    LaunchedEffect(hostOptionsVisible) {if(!hostOptionsVisible) hostOptions=null}
-    val menuHaze=remember {HazeState()}
-    val captureMenuBackdrop=rememberBackdropCapture(hostFilterMenuOpen || hostOptionsVisible)
-    val menuFrost=Modifier.paneFrost(menuHaze,sidebarMenuShape,opacity=.60f,blur=20.dp)
+    val filterHaze=remember {HazeState()}
+    val captureFilterBackdrop=rememberBackdropCapture(hostFilterMenuOpen)
     var collapsedSessions by rememberSaveable {mutableStateOf(emptyList<String>())}
     val sessionKeys=hierarchy?.targets.orEmpty().filter {it.server.id in shownHosts}.map {it.key}
     LaunchedEffect(sessionKeys,hierarchy?.current,searching) {
@@ -457,7 +456,7 @@ private const val sidebarTransitionMillis=180
     }
     val selectionBackdrop=drawerBackdrop ?: remember {HazeState()}
     Box(Modifier.zIndex(1f).fillMaxHeight().width(drawerWidth ?: width)
-        .then(if(captureMenuBackdrop) Modifier.hazeSource(menuHaze) else Modifier)) {
+        .then(if(captureFilterBackdrop) Modifier.hazeSource(filterHaze) else Modifier)) {
     if(keepGlass && !swiping && hazeState!=null) {
         Box(Modifier.matchParentSize().hazeSource(hazeState).background(scheme.background))
     }
@@ -546,7 +545,7 @@ private const val sidebarTransitionMillis=180
                             else -> Modifier.background(scheme.surface)
                         }
                         Box(Modifier.fillMaxWidth().then(placement).then(headerSurface),contentAlignment=Alignment.Center) {
-                            ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=leadingNewTab)
+                            ChromeButton(if(titles) ChromeIcon.ADD_CIRCLE else ChromeIcon.ADD,"New tab",enabled=enabled,onClick=leadingNewTab)
                         }
                     }
                     val displayed=if(drag.id in activeKeys) {
@@ -644,7 +643,7 @@ private const val sidebarTransitionMillis=180
                     if(hierarchy!=null && hierarchy.actions.newTab==null && onNewTab!=null) item(key=0) {
                         Box(Modifier.fillMaxWidth().animateItem(fadeInSpec=null,fadeOutSpec=null),
                             contentAlignment=Alignment.Center) {
-                            ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=onNewTab)
+                            ChromeButton(ChromeIcon.ADD_CIRCLE,"New tab",enabled=enabled,onClick=onNewTab)
                         }
                     }
                 }
@@ -660,8 +659,6 @@ private const val sidebarTransitionMillis=180
                     }
                     sessionTree(groups,hierarchy.current,if(searching) emptyList() else collapsedSessions,hierarchy.actions,
                         hierarchy.activity,animateWorking,hierarchy.onlineHosts,revealedTab,::revealTab,drag,tabPlacement,canDrag,
-                        menuFrost,((drawerWidth ?: width)-12.dp).coerceIn(0.dp,176.dp),
-                        hostOptions,{hostOptions=it;if(it!=null) hostFilterMenuOpen=false},
                     sessionRow={target->
                         val expanded=searching || target.key !in collapsedSessions
                         val key="session:${target.key}"
@@ -674,8 +671,9 @@ private const val sidebarTransitionMillis=180
                             }
                         }
                         val header: @Composable ()->Unit={
-                            Row(Modifier.fillMaxWidth().padding(end=3.dp)
-                                .heightIn(min=34.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(end=sidebarActionEndInset)
+                                .heightIn(min=34.dp),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(sidebarActionSpacing)) {
                                 val active=target.key==hierarchy.current
                                 Text(target.session.label,Modifier.weight(1f).semantics {
                                     selected=active
@@ -694,6 +692,8 @@ private const val sidebarTransitionMillis=180
                                     revealTab(key,false)
                                     collapsedSessions=if(expanded) collapsedSessions+target.key else collapsedSessions-target.key
                                     if(!expanded && target.key!=hierarchy.current) hierarchy.actions.refreshTabs(target)
+                                } else if(hierarchy.actions.newTab!=null) {
+                                    Spacer(Modifier.width(sidebarActionSize))
                                 }
                             }
                         }
@@ -705,8 +705,8 @@ private const val sidebarTransitionMillis=180
             }
         }
         if(hierarchy!=null) SidebarNavigationFilters(query,{navigation.query=it},{searchFocused=it},
-            hierarchy.hosts,shownHosts,hostFilter,menuFrost,hostFilterMenuOpen,
-            {hostFilterMenuOpen=it;if(it) hostOptions=null},
+            hierarchy.hosts,shownHosts,hostFilter,filterHaze,hostFilterMenuOpen,
+            {hostFilterMenuOpen=it},
             onFilter={navigation.mode=it},onToggleHost={id->
                 val next=if(id in shownHosts) shownHosts-id else shownHosts+id
                 navigation.hosts=next
