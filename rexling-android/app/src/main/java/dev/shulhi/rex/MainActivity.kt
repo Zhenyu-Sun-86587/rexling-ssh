@@ -311,6 +311,7 @@ private enum class WorkspaceDrawer {
     var endpoint by rememberSaveable {mutableStateOf(client.savedEndpoint)}
     var drawers by rememberSaveable {mutableStateOf(emptyList<WorkspaceDrawer>())}
     val drawer=drawers.lastOrNull()
+    var pendingQuickAppearance by remember { mutableStateOf<Appearance?>(null) }
     val drawerState=rememberSaveableStateHolder()
     fun pushDrawer(child: WorkspaceDrawer) {if(drawers.lastOrNull()!=child) drawers=drawers+child}
     fun popDrawer() {
@@ -614,6 +615,17 @@ private enum class WorkspaceDrawer {
     val paneTitle=if(model.servers.isEmpty()) stringResource(R.string.app_name) else
         (state.programs[chosen] ?: ProgramIdentity.Loading).paneTitle(chosenBlock?.label.orEmpty(),state.titles[chosen].orEmpty())
     val workspaceBackdrop=rememberBackdropCapture(drawer!=null || model.activityVisible || dockFloatingPane!=null || closeTarget!=null || sidebarRenameTab!=null || sidebarCloseTab!=null || sidebarRenameSession!=null || sidebarCloseSession!=null)
+    LaunchedEffect(pendingQuickAppearance, drawer, workspaceBackdrop) {
+        val appearance = pendingQuickAppearance ?: return@LaunchedEffect
+        if (drawer == null && !workspaceBackdrop) {
+            // Let the window draw without the retiring drawer's backdrop
+            // before the theme invalidates the workspace layers.
+            withFrameNanos { }
+            withFrameNanos { }
+            pendingQuickAppearance = null
+            model.changeAppearance(appearance)
+        }
+    }
     val sidebarDrawerVisible=compactSidebar && sidebarOpen && blocks.isNotEmpty()
     if((workspaceBackdrop || sidebarDrawerVisible) && tiles!=null) DisposableEffect(client) {
         client.setMirrorObscured(true)
@@ -935,7 +947,7 @@ private enum class WorkspaceDrawer {
                         } else null,
                         TerminalDrawerAction(if(palette.dark) "Light theme" else "Dark theme",
                             if(palette.dark) ChromeIcon.SUN else ChromeIcon.MOON) {
-                            model.changeAppearance(if(palette.dark) Appearance.LIGHT else Appearance.DARK)
+                            pendingQuickAppearance = if (palette.dark) Appearance.LIGHT else Appearance.DARK
                         },
                     ),
                     actions=listOf(
@@ -1030,7 +1042,10 @@ private enum class WorkspaceDrawer {
                 },openSessions=drawer==WorkspaceDrawer.SESSIONS)
             }
             if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),
-                model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
+                { appearance ->
+                    pendingQuickAppearance = null
+                    model.changeAppearance(appearance)
+                },model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
                 onGlassEffects=model::changeGlassEffects) {popDrawer()}
             if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {popDrawer()}
             if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionSheet(model.activeServer.label,ready,client::createSession,::popDrawer,::closeDrawers,workspaceHaze)
