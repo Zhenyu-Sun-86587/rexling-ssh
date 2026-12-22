@@ -29,6 +29,28 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ConnectionChromeTest {
     @get:Rule val ui=createComposeRule()
+    @Test fun closedTerminalNoticeKeepsCompactLabelsAndSeparateActions() {
+        var undos = 0
+        var dismisses = 0
+        ui.setContent { MaterialTheme {
+            ClosedTerminalNotice(false, remember { HazeState() }, { undos++ }, { dismisses++ },
+                Modifier.testTag("Closed terminal notice"))
+        } }
+        ui.onNodeWithTag("Closed terminal notice").assertHeightIsEqualTo(32.dp)
+        for (label in listOf("Pane closed", "Undo")) {
+            val results = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(label).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
+            assertEquals(12.sp, results.single().layoutInput.style.fontSize)
+        }
+        ui.onNodeWithText("Undo").performClick()
+        ui.onNodeWithContentDescription("Dismiss Undo").performClick()
+        ui.runOnIdle {
+            assertEquals(1, undos)
+            assertEquals(1, dismisses)
+        }
+    }
+
     @Test fun takeoverNoticeIsContextualAndDisappearsWhenTheOtherOwnerLeaves() {
         val other=mutableStateOf(true);var takes=0;var capture=false
         ui.setContent {MaterialTheme {OtherOwnerNotice("b",other.value,true,67 to 25,{takes++},onVisibleChange={capture=it})}}

@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -201,18 +202,38 @@ private fun TopNoticePill(
     }
 }
 
-@Composable internal fun FrostedNoticeButton(label: String,hazeState: dev.chrisbanes.haze.HazeState?,
-    container: Color,ink: Color,opacity: Float,onClick: ()->Unit) {
-    val localHaze=remember {dev.chrisbanes.haze.HazeState()}
-    OutlinedButton(
-        onClick=onClick,
-        modifier=Modifier.heightIn(min=48.dp).paneFrost(hazeState ?: localHaze,CircleShape,edge=false,tint=container,opacity=opacity),
-        shape=CircleShape,
-        border=BorderStroke(1.dp,ink.copy(alpha=.55f)),
-        colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),
-        contentPadding=PaddingValues(horizontal=12.dp),
-    ) {
-        Text(label,style=SettingsType.paneDetail)
+@Composable internal fun ClosedTerminalNotice(
+    tab: Boolean,
+    hazeState: dev.chrisbanes.haze.HazeState,
+    onUndo: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val style = TopNoticeText.copy(fontWeight = FontWeight.SemiBold)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        TopNoticePill(
+            Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
+            hazeState, colors.onSurface,
+        ) {
+            Row(Modifier.padding(start = 11.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (tab) "Tab closed" else "Pane closed",
+                    Modifier.weight(1f, fill = false), style = style,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.size(32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onDismiss)
+                    .semantics { contentDescription = "Dismiss Undo" },
+                    contentAlignment = Alignment.Center) {
+                    ChromeSymbol(ChromeIcon.CLOSE, Modifier.size(14.dp), colors.onSurfaceVariant)
+                }
+            }
+        }
+        TopNoticePill(
+            Modifier.heightIn(min = 32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onUndo),
+            hazeState, colors.primary, outlined = true,
+        ) {
+            Text("Undo", Modifier.padding(horizontal = 11.dp, vertical = 5.dp), style = style, maxLines = 1)
+        }
     }
 }
 

@@ -61,10 +61,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -835,6 +833,7 @@ private enum class WorkspaceDrawer {
                                 }) else null,
                                 onDock=if(placement?.floating==true && tiledCount>0) ({showSinglePaneActions=false;dockFloatingPane=singlePane.id}) else null,
                                 onClose={showSinglePaneActions=false;closeTarget=closePaneTarget(singlePane)},
+                                onManagePanes={showSinglePaneActions=false;pushDrawer(WorkspaceDrawer.PANES)},
                             )
                         }
                         if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,
@@ -875,29 +874,13 @@ private enum class WorkspaceDrawer {
                 }
                 model.images.state?.let {status->ImageUploadOverlay(status,model.images::retry,model.images::cancel,
                     modifier=Modifier.align(Alignment.BottomEnd).padding(horizontal=16.dp).padding(bottom=if(state.connected) if(floating.isNotEmpty()) 152.dp else 112.dp else 16.dp),retryable=model.images.retryable,hazeState=terminalHaze)}
-                undoClose?.let {close->
-                    val colors=MaterialTheme.colorScheme
-                    val opacity=.58f
-                    Row(
-                        Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp)
+                undoClose?.let { close ->
+                    ClosedTerminalNotice(
+                        tab=close.tab,hazeState=terminalHaze,
+                        onUndo={client.undoClose(close.serial)},onDismiss={dismissedUndo=close.serial},
+                        modifier=Modifier.align(Alignment.BottomCenter).padding(horizontal=10.dp)
                             .padding(bottom=if(tabLayout.side) 62.dp else 110.dp),
-                        horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically,
-                    ) {
-                        TransferNoticeSurface(
-                            Modifier.weight(1f,fill=false).semantics {liveRegion=LiveRegionMode.Polite},
-                            terminalHaze,container=colors.surfaceVariant,ink=colors.onSurface,title=null,opacity=opacity,edge=true,
-                        ) {
-                            Row(Modifier.padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Text(if(close.tab) "Tab closed" else "Pane closed",Modifier.weight(1f,fill=false),style=UploadPillText)
-                                IconButton(onClick={dismissedUndo=close.serial},modifier=Modifier.semantics {contentDescription="Dismiss Undo"}) {
-                                    ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(18.dp),colors.onSurfaceVariant)
-                                }
-                            }
-                        }
-                        FrostedNoticeButton("Undo",terminalHaze,colors.surfaceVariant,colors.onSurface,opacity) {
-                            client.undoClose(close.serial)
-                        }
-                    }
+                    )
                 }
                 // Loading feedback must not resize the terminal grid during navigation.
                 if((state.creating || navigation.pending) && !LocalLaunchCursorVisible.current)

@@ -478,7 +478,7 @@ class PaneChromeTest {
         assertTrue(frosted.zip(solid).all {(live,flat)->live.green-live.red>flat.green-flat.red+.08f})
     }
 
-    @Test fun singlePaneCornerPillShowsSplitFloatDockAndCloseInOneRow() {
+    @Test fun singlePaneCornerPillShowsSplitFloatDockManageAndCloseInOneRow() {
         var floating by mutableStateOf(false)
         val actions=mutableListOf<String>()
         ui.setContent {MaterialTheme {
@@ -487,13 +487,14 @@ class PaneChromeTest {
                 Box(Modifier.fillMaxSize().hazeSource(haze).background(Color.Magenta))
                 PaneCornerActions(Modifier.align(Alignment.TopEnd),enabled=true,hazeState=haze,
                     onSplit={actions+=it.label},onFloat=if(!floating) ({actions+="float";floating=true}) else null,
-                    onDock=if(floating) ({actions+="dock";floating=false}) else null,onClose={actions+="close"})
+                    onDock=if(floating) ({actions+="dock";floating=false}) else null,onClose={actions+="close"},
+                    onManagePanes={actions+="manage"})
             }
         }}
         ui.onNodeWithContentDescription("More pane actions").assertDoesNotExist()
         ui.onNodeWithContentDescription("Zoom pane").assertDoesNotExist()
         ui.onNodeWithContentDescription("Dock pane").assertDoesNotExist()
-        val buttons=listOf(PaneSplit.RIGHT.label,PaneSplit.BELOW.label,"Float pane","Close pane")
+        val buttons=listOf(PaneSplit.RIGHT.label,PaneSplit.BELOW.label,"Float pane","Manage panes","Close pane")
             .map {ui.onNodeWithContentDescription(it).assertIsDisplayed()}
         val bounds=buttons.map {it.fetchSemanticsNode().boundsInRoot}
         val host=ui.onNodeWithTag("Pane toolbar host")
@@ -516,8 +517,9 @@ class PaneChromeTest {
         buttons.take(3).forEach {it.performClick()}
         ui.onNodeWithContentDescription("Float pane").assertDoesNotExist()
         ui.onNodeWithContentDescription("Dock pane").performClick()
+        ui.onNodeWithContentDescription("Manage panes").performClick()
         buttons.last().performClick()
-        ui.runOnIdle {assertEquals(listOf(PaneSplit.RIGHT.label,PaneSplit.BELOW.label,"float","dock","close"),actions)}
+        ui.runOnIdle {assertEquals(listOf(PaneSplit.RIGHT.label,PaneSplit.BELOW.label,"float","dock","manage","close"),actions)}
     }
 
     @Test fun paneToolbarOpensPaneManagementInlineAndFromOverflow() {
