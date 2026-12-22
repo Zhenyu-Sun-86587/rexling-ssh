@@ -120,7 +120,7 @@ import androidx.compose.ui.unit.dp
                     .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                         Text("Use joystick for arrows",style=SettingsType.row)
-                        Text(if(arrowJoystickEnabled) "Hold and slide; double-tap for arrow buttons" else "Tap for arrow buttons",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if(arrowJoystickEnabled) "Tap for arrow buttons. Slide for one step or push farther to repeat." else "Tap for arrow buttons",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked=arrowJoystickEnabled,onCheckedChange=null)
                 }
