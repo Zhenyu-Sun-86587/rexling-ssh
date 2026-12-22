@@ -23,10 +23,16 @@ class TerminalActionsDrawerTest {
 
     @Test fun actionsScrollWhileHeaderStaysVisible() {
         val open = mutableStateOf(true)
+        val paneControls = mutableStateOf(false)
         val events = mutableListOf<String>()
         ui.setContent {
             RexTheme(true, ThemeCatalog.defaults[0]) {
-                if (open.value) TerminalActionsDrawer(
+                if (paneControls.value) PaneControlsDrawer(
+                    actions = listOf(TerminalDrawerAction("Split right", ChromeIcon.SPLIT_RIGHT) {}),
+                    onDismiss = { paneControls.value = false },
+                    onRunAction = { open.value = false },
+                    hazeState = null,
+                ) else if (open.value) TerminalActionsDrawer(
                     title = "nvim",
                     subtitle = "Work · Shipyard",
                     status = "Viewing terminal",
@@ -47,6 +53,7 @@ class TerminalActionsDrawerTest {
                         TerminalDrawerAction("Refresh sessions", ChromeIcon.REFRESH) {},
                     ),
                     onPreferences = {},
+                    onPaneControls = { paneControls.value = true },
                     onClosePane = { events += "close pane" },
                     onDismiss = { open.value = false; events += "dismiss" },
                 )
@@ -67,6 +74,10 @@ class TerminalActionsDrawerTest {
         ui.onNodeWithText("Close pane").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Close terminal menu").assertIsDisplayed()
         ui.onNodeWithContentDescription("Preferences").assertIsDisplayed()
+        ui.onNodeWithText("Pane controls").performScrollTo().performClick()
+        ui.onNodeWithText("Split right").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Close pane controls").performClick()
+        ui.onNodeWithText("Close pane").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Close pane").performClick()
         ui.runOnIdle { assertEquals(listOf("dismiss", "close pane"), events) }
     }

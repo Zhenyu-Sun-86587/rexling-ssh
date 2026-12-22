@@ -45,6 +45,7 @@ internal data class TerminalDrawerAction(
     quickActions: List<TerminalDrawerAction>,
     actions: List<TerminalDrawerAction>,
     onPreferences: () -> Unit,
+    onPaneControls: (() -> Unit)?,
     onClosePane: (() -> Unit)?,
     onDismiss: () -> Unit,
     hazeState: HazeState? = null,
@@ -56,7 +57,7 @@ internal data class TerminalDrawerAction(
         action()
     }
     SettingsDrawer(title, "Close terminal menu", onDismiss, hazeState, subtitle = subtitle.ifBlank { null }, headerActions = {
-        ChromeButton(ChromeIcon.SETTINGS, "Preferences") { onPreferences() }
+        ChromeButton(ChromeIcon.SETTINGS, "Preferences", onClick = onPreferences)
     }) {
         val colors = MaterialTheme.colorScheme
         Column(
@@ -100,7 +101,7 @@ internal data class TerminalDrawerAction(
                     }
                 }
             }
-            SettingsCard {
+            if (showProgramResume || actions.isNotEmpty()) SettingsCard {
                 Column(Modifier.fillMaxWidth()) {
                     if (showProgramResume) {
                         ProgramResumeRow(programResume)
@@ -112,10 +113,45 @@ internal data class TerminalDrawerAction(
                     }
                 }
             }
-            if (onClosePane != null) {
+            if (onPaneControls != null || onClosePane != null) {
                 SettingsCard {
-                    TerminalDrawerRow(TerminalDrawerAction("Close pane", ChromeIcon.CLOSE, run = onClosePane), destructive = true) {
-                        dispatch(onClosePane)
+                    Column(Modifier.fillMaxWidth()) {
+                        if (onPaneControls != null) {
+                            TerminalDrawerRow(TerminalDrawerAction("Pane controls", ChromeIcon.SPLIT, opensDrawer = true,
+                                run = onPaneControls), onClick = onPaneControls)
+                        }
+                        if (onClosePane != null) {
+                            if (onPaneControls != null) SettingsDivider()
+                            TerminalDrawerRow(TerminalDrawerAction("Close pane", ChromeIcon.CLOSE, run = onClosePane), destructive = true) {
+                                dispatch(onClosePane)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun PaneControlsDrawer(
+    actions: List<TerminalDrawerAction>,
+    onDismiss: () -> Unit,
+    onRunAction: () -> Unit,
+    hazeState: HazeState?,
+) {
+    SettingsDrawer("Pane controls", "Close pane controls", onDismiss, hazeState) {
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+            if (actions.isEmpty()) {
+                Text("Pane controls are unavailable", style = SettingsType.detail, modifier = Modifier.padding(8.dp))
+            } else SettingsCard {
+                Column(Modifier.fillMaxWidth()) {
+                    actions.forEachIndexed { index, action ->
+                        if (index > 0) SettingsDivider()
+                        TerminalDrawerRow(action) {
+                            if (!action.opensDrawer) onRunAction()
+                            action.run()
+                        }
                     }
                 }
             }

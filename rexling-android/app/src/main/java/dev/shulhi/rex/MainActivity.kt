@@ -250,7 +250,7 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
 private data class TerminalCloseTarget(val session: String,val id: String,val label: String,val tab: Boolean,val blocks: List<String>)
 
 private enum class WorkspaceDrawer {
-    ACTIONS, PREFERENCES, APPEARANCE, FONT, ALERTS, ABOUT, NETWORK, SSH_KEYS,
+    ACTIONS, PANE_CONTROLS, PREFERENCES, APPEARANCE, FONT, ALERTS, ABOUT, NETWORK, SSH_KEYS,
     NEOVIM, KEYBOARD, CONTROL, FORWARDS, SERVERS, ADD_SERVER, SCAN_SERVER, SESSIONS, TABS, PANES, NEW_SESSION
 }
 
@@ -808,7 +808,6 @@ private enum class WorkspaceDrawer {
                             floatingPanes=floatingOverlay,allowFloat=allowFloatingOverlay && tiles.size>1,
                             onMinimizeFloating=::minimizeFloating,onDockFloating={dockFloatingPane=it},
                             onClosePane={id->blocks.firstOrNull {it.id==id}?.let {closeTarget=closePaneTarget(it)}},
-                            onManagePanes={pushDrawer(WorkspaceDrawer.PANES)},
                             floatingMotion=floatingMotion,tabOutlineOpacity={tabFade.value},
                         )
                         else LiveTerminal(client,carouselBlocks,chosen,liveBlock,state.programs,controlled,fontSize,
@@ -833,7 +832,6 @@ private enum class WorkspaceDrawer {
                                 }) else null,
                                 onDock=if(placement?.floating==true && tiledCount>0) ({showSinglePaneActions=false;dockFloatingPane=singlePane.id}) else null,
                                 onClose={showSinglePaneActions=false;closeTarget=closePaneTarget(singlePane)},
-                                onManagePanes={showSinglePaneActions=false;pushDrawer(WorkspaceDrawer.PANES)},
                             )
                         }
                         if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,
@@ -906,23 +904,26 @@ private enum class WorkspaceDrawer {
                         onDispose {client.watchProgramResume(state,false)}
                     }
                 }
-                val canTakeControl=ready && client.hasScreen
-                val canAttach=controlled && model.images.state==null
+                val paneControlled=controlled && chosen==liveBlock
+                val canTakeControl=ready && chosen.isNotBlank() && chosen==liveBlock && client.hasScreen
+                val canAttach=paneControlled && model.images.state==null
+                val canCopy=if(chosen==liveBlock) client.hasScreen else chosen in client.paneFrames
                 TerminalActionsDrawer(
                     title=if(chosenBlock==null) "Terminal actions" else paneTitle,
                     subtitle=listOfNotNull(sessionLabel,model.activeServer.label.takeIf {model.servers.isNotEmpty()}).joinToString(" · "),
-                    status=if(state.connected) if(controlled) "In control" else "Viewing terminal" else connectionNotice?.kind?.title ?: state.phase,
-                    dimensions=client.screenDimensions,
-                    controlled=controlled,
+                    status=if(state.connected) if(paneControlled) "In control" else "Viewing terminal" else connectionNotice?.kind?.title ?: state.phase,
+                    dimensions=if(chosen==liveBlock) client.screenDimensions else null,
+                    controlled=paneControlled,
                     ownership=if(canTakeControl) ({
                         if(controlled) client.releaseControl() else client.takeControl()
                     }) else null,
                     quickActions=listOfNotNull(
-                        TerminalDrawerAction("Paste",ChromeIcon.PASTE,enabled=controlled) {pasteClipboard()},
+                        TerminalDrawerAction("Paste",ChromeIcon.PASTE,enabled=paneControlled) {pasteClipboard()},
                         TerminalDrawerAction("Image",ChromeIcon.IMAGE,enabled=canAttach,run=::chooseImage),
                         TerminalDrawerAction("Attach file",ChromeIcon.FILE,enabled=canAttach,run=::chooseFile),
-                        TerminalDrawerAction("Copy viewport",ChromeIcon.COPY,enabled=client.hasScreen) {
-                            client.terminal.value?.let {screen->
+                        TerminalDrawerAction("Copy viewport",ChromeIcon.COPY,enabled=canCopy) {
+                            val visibleScreen=if(chosen==liveBlock) client.terminal.value else client.paneFrames[chosen]
+                            visibleScreen?.let {screen->
                                 (getClipboard(context) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Rex terminal",screen.plainText()))
                             }
                         },
@@ -934,7 +935,7 @@ private enum class WorkspaceDrawer {
                         } else null,
                         TerminalDrawerAction(if(palette.dark) "Light theme" else "Dark theme",
                             if(palette.dark) ChromeIcon.SUN else ChromeIcon.MOON) {
-                            pendingQuickAppearance = if (palette.dark) Appearance.LIGHT else Appearance.DARK
+                            pendingQuickAppearance=if(palette.dark) Appearance.LIGHT else Appearance.DARK
                         },
                     ),
                     actions=listOf(
@@ -943,16 +944,56 @@ private enum class WorkspaceDrawer {
                         TerminalDrawerAction("Remote Hosts · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)},
                         TerminalDrawerAction("Refresh sessions",ChromeIcon.REFRESH,enabled=state.connected) {client.refresh()},
                     ),
-                    showProgramResume=showProgramResume,
-                    programResume=state.programResume,
                     onPreferences={
                         closeDrawers()
                         pushDrawer(WorkspaceDrawer.PREFERENCES)
                     },
+                    onPaneControls=if(ready && window!=null && chosenBlock!=null) ({pushDrawer(WorkspaceDrawer.PANE_CONTROLS)}) else null,
+                    showProgramResume=showProgramResume,
+                    programResume=state.programResume,
                     onClosePane=chosenBlock?.takeIf {ready}?.let {block-> {closeTarget=closePaneTarget(block)} },
                     onDismiss=::popDrawer,
                     hazeState=workspaceHaze,
                 )
+            }
+            if(drawer==WorkspaceDrawer.PANE_CONTROLS) {
+                val paneActions=buildList {
+                    if(ready && window!=null && chosenBlock!=null) {
+                        val placement=window.layout.firstOrNull {it.id==chosen}
+                        val tiledCount=window.tiledPanes().size
+                        val zoomed=window.zoomed==chosen
+                        if(!zoomed || tiles==null) {
+                            add(TerminalDrawerAction(PaneSplit.RIGHT.label,ChromeIcon.SPLIT_RIGHT) {
+                                client.createPane(PaneSplit.RIGHT,chosen,keepTiled=floatingOverlay.any {it.id==chosen})
+                            })
+                            add(TerminalDrawerAction(PaneSplit.BELOW.label,ChromeIcon.SPLIT_BELOW) {
+                                client.createPane(PaneSplit.BELOW,chosen,keepTiled=floatingOverlay.any {it.id==chosen})
+                            })
+                            if(placement?.floating==false && tiledCount>1 && (tiles==null || allowFloatingOverlay)) {
+                                add(TerminalDrawerAction("Float pane",ChromeIcon.FLOAT) {
+                                    client.editTerminal(displayedSession,window.id,chosen,"float_pane",focus=tiles!=null)
+                                })
+                            }
+                            if(placement?.floating==true && tiledCount>0) {
+                                add(TerminalDrawerAction("Dock pane",ChromeIcon.FLOAT,opensDrawer=true) {
+                                    closeDrawers()
+                                    dockFloatingPane=chosen
+                                })
+                            }
+                        }
+                        if(zoomed || (tiles!=null && tiledCount>1)) {
+                            add(TerminalDrawerAction(if(zoomed) "Restore pane layout" else "Zoom pane",
+                                if(zoomed) ChromeIcon.UNZOOM else ChromeIcon.ZOOM) {client.zoom(chosen,!zoomed)})
+                        }
+                        if(activeFloating!=null) {
+                            add(TerminalDrawerAction("Minimize floating pane",ChromeIcon.MINIMIZE) {minimizeFloating(chosen)})
+                        }
+                        add(TerminalDrawerAction("Manage panes",ChromeIcon.SPLIT,opensDrawer=true) {
+                            pushDrawer(WorkspaceDrawer.PANES)
+                        })
+                    }
+                }
+                PaneControlsDrawer(paneActions,::popDrawer,::closeDrawers,workspaceHaze)
             }
             if(drawer==WorkspaceDrawer.SSH_KEYS) SshKeysSheet(onClose=::popDrawer,hazeState=workspaceHaze)
             if(drawer==WorkspaceDrawer.NETWORK) NetworkSheet(model.activeServer,state.connected,hazeState=workspaceHaze,

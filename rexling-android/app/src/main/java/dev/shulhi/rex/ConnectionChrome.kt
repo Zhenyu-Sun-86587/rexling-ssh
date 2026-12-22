@@ -3,6 +3,7 @@ package dev.shulhi.rex
 import android.animation.ValueAnimator
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -171,7 +172,11 @@ internal fun connectionFeedback(
             }
         }
         if (floatingPill) {
-            TopNoticePill(announce.widthIn(max=280.dp),hazeState,ink,content=notice)
+            TopNoticePill(
+                announce.widthIn(max=280.dp),hazeState,ink,
+                tint=if(failed) scheme.error.copy(alpha=if(darkPill) .16f else .12f) else Color.Transparent,
+                content=notice,
+            )
         } else if (host==null) {
             TransferNoticeSurface(announce,hazeState,container=container,ink=ink,title=null,shape=NoticeCardShape,content=notice)
         } else Surface(announce.widthIn(max=280.dp),shape=NoticeCardShape,
@@ -190,13 +195,14 @@ internal fun connectionFeedback(
 @Composable
 private fun TopNoticePill(
     modifier: Modifier, hazeState: dev.chrisbanes.haze.HazeState?, ink: Color,
-    outlined: Boolean = false, content: @Composable () -> Unit,
+    outlined: Boolean = false, tint: Color = Color.Transparent, content: @Composable () -> Unit,
 ) {
     val localHaze=remember {dev.chrisbanes.haze.HazeState()}
     Box(modifier,contentAlignment=Alignment.Center) {
         val outline=if(outlined) Modifier.border(.75.dp,ink.copy(alpha=.55f),CircleShape) else Modifier
         Box(Modifier.matchParentSize()
             .controlPillFrost(hazeState ?: localHaze,CircleShape,opacity=TopNoticeFrostOpacity,blur=24.dp)
+            .background(tint,CircleShape)
             .then(outline))
         CompositionLocalProvider(LocalContentColor provides ink,content=content)
     }
