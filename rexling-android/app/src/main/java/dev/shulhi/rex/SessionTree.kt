@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -151,12 +152,17 @@ internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
     return RoundedCornerShape(topStart=top,topEnd=top,bottomStart=bottom,bottomEnd=bottom)
 }
 
-@Composable internal fun Modifier.sessionTabBackground(shape: RoundedCornerShape): Modifier {
+@Composable internal fun sessionTabBackgroundColor(): Color {
     val scheme=MaterialTheme.colorScheme
-    val amount=if(scheme.surface.luminance()<.45f) .16f else .075f
-    val fill=lerp(scheme.surface,scheme.onSurface,amount).copy(alpha=1f)
-    return padding(start=sidebarTabRowInset,end=sidebarTabTrailingInset).background(fill,shape)
+    return if(scheme.surface.luminance()<.45f) {
+        lerp(scheme.surface,scheme.onSurface,.16f).copy(alpha=1f)
+    } else {
+        scheme.switcherSearchTint.compositeOver(scheme.surface)
+    }
 }
+
+@Composable internal fun Modifier.sessionTabBackground(shape: RoundedCornerShape): Modifier =
+    padding(start=sidebarTabRowInset,end=sidebarTabTrailingInset).background(sessionTabBackgroundColor(),shape)
 
 @Composable internal fun SessionTabTitle(title: String,directory: String,color: Color,modifier: Modifier=Modifier) {
     val muted=MaterialTheme.colorScheme.onSurfaceVariant

@@ -66,6 +66,7 @@ import kotlin.math.abs
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -305,18 +306,24 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HO
     }
 }
 
+internal val scrollToLatestHitSize=48.dp
+internal val scrollToLatestGlassSize=36.dp
+
 @Composable internal fun ScrollToLatestButton(
-    hazeState: HazeState,modifier: Modifier=Modifier,launchDestination: Boolean=false,onClick: ()->Unit,
+    hazeState: HazeState,modifier: Modifier=Modifier,launchDestination: Boolean=false,
+    visualOffset: Dp=0.dp,onClick: ()->Unit,
 ) {
     val scheme=MaterialTheme.colorScheme
     val reportTarget=LocalLaunchLatestTarget.current.takeIf {launchDestination}
     val targetModifier=if(reportTarget==null) Modifier else {
         val location=remember {arrayOfNulls<LayoutCoordinates>(1)}
         val ink by rememberUpdatedState(scheme.onSurface)
+        val visualOffsetPixels by rememberUpdatedState(with(LocalDensity.current) {visualOffset.roundToPx()})
         DisposableEffect(reportTarget) {
             reportTarget {
                 val coordinates=location[0]?.takeIf {it.isAttached} ?: return@reportTarget null
-                val center=coordinates.localToScreen(Offset(coordinates.size.width/2f,coordinates.size.height/2f))
+                val center=coordinates.localToScreen(
+                    Offset(coordinates.size.width/2f,coordinates.size.height/2f+visualOffsetPixels))
                 val halfWidth=coordinates.size.width/16f
                 val halfHeight=coordinates.size.height/8f
                 if(!center.x.isFinite() || !center.y.isFinite()) null else
@@ -327,9 +334,9 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HO
         }
         Modifier.onGloballyPositioned {location[0]=it}
     }
-    Box(modifier.size(48.dp).then(targetModifier).clickable(role=Role.Button,onClick=onClick)
+    Box(modifier.size(scrollToLatestHitSize).then(targetModifier).clickable(role=Role.Button,onClick=onClick)
         .semantics {contentDescription="Scroll to latest"},contentAlignment=Alignment.Center) {
-        Box(Modifier.size(36.dp).noticeGlass(hazeState,CircleShape),
+        Box(Modifier.offset(y=visualOffset).size(scrollToLatestGlassSize).noticeGlass(hazeState,CircleShape),
             contentAlignment=Alignment.Center) {
             ChromeSymbol(ChromeIcon.CHEVRONS_DOWN,color=scheme.onSurface)
         }

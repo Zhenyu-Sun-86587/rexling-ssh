@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -189,7 +191,7 @@ private val LocalSidebarMoving=compositionLocalOf {false}
                 .clip(shape)
                 .pointerInput(Unit) {awaitEachGesture {awaitFirstDown(requireUnconsumed=false)}}) {
                 val drawerBlur=if(scheme.surface.luminance()<.45f) {
-                    Modifier.collapsedChromeFrost(backdrop,scheme.surface,radius=16.dp,
+                    Modifier.chromeBlur(backdrop,collapsedChromeTint(scheme.surface),opacity=.78f,radius=24.dp,
                         performanceMode=HazePerformanceMode.Performance)
                 } else {
                     Modifier.chromeBlur(backdrop,drawerGlassTint(scheme.surface),opacity=DrawerFrostOpacity,radius=16.dp,
@@ -217,15 +219,32 @@ internal data class TabRailSessions(val targets: List<SessionTarget>,val current
     val currentHost: String?=targets.firstOrNull {it.key==current}?.server?.id,
     val sidebarNavigation: SidebarNavigationState?=null)
 private val SidebarTabSelectionShape=ContinuousRoundedCornerShape(12.dp)
+private const val SidebarTabAccentAlpha=.21f
 
 @Composable
-private fun Modifier.sidebarTabSelection(backdrop: HazeState,liveGlass: Boolean,shadow: Boolean=true): Modifier {
+private fun Modifier.sidebarTabSelection(
+    backdrop: HazeState,liveGlass: Boolean,markerColor: Color,markerCenter: Dp,shadow: Boolean=true,
+): Modifier {
     val scheme=MaterialTheme.colorScheme
     val dark=scheme.surface.luminance()<.45f
     val tone=lerp(scheme.surface,scheme.onSurface,if(dark) .16f else .08f)
     return if(liveGlass) {
         paneIndicatorGlass(backdrop,SidebarTabSelectionShape,blur=4.dp,tintOpacity=.40f,
             tint=tone,standaloneShadow=shadow,refraction=12.dp,innerShadow=false)
+            .drawBehind {
+                // Keep the surface highlight visible even when the refracted backdrop is dark.
+                val x=markerCenter.toPx()
+                val center=Offset(if(layoutDirection==LayoutDirection.Ltr) x else size.width-x,size.height/2f)
+                val radius=16.dp.toPx()
+                val highlight=Brush.radialGradient(
+                    0f to markerColor.copy(alpha=SidebarTabAccentAlpha),
+                    1f to markerColor.copy(alpha=0f),
+                    center=center,radius=radius,
+                )
+                scale(scaleX=1f,scaleY=1.15f,pivot=center) {
+                    drawCircle(highlight,radius,center)
+                }
+            }
     } else {
         background(tone.copy(alpha=if(LocalGlassEffects.current) .70f else 1f),SidebarTabSelectionShape)
             .border(.5.dp,scheme.onSurface.copy(alpha=.12f),SidebarTabSelectionShape)
@@ -234,11 +253,13 @@ private fun Modifier.sidebarTabSelection(backdrop: HazeState,liveGlass: Boolean,
 
 @Composable
 private fun CollapsedTabSelection(backdrop: HazeState,warp: TabMarkerWarp,selected: String,
-    liveGlass: Boolean,modifier: Modifier) {
+    markerColor: Color,liveGlass: Boolean,modifier: Modifier) {
+    val pillStart=2.dp
+    val markerCenter=collapsedSidebarMarkerInset+1.5.dp-pillStart
     Layout(
         content={
-            Box(Modifier.sidebarTabSelection(backdrop,liveGlass))
-            if(liveGlass) Box(Modifier.sidebarTabSelection(backdrop,true,shadow=false))
+            Box(Modifier.sidebarTabSelection(backdrop,liveGlass,markerColor,markerCenter))
+            if(liveGlass) Box(Modifier.sidebarTabSelection(backdrop,true,markerColor,markerCenter,shadow=false))
         },
         modifier=modifier.layout {measurable,constraints->
             val marker=warp.currentMarker(selected)
@@ -252,7 +273,7 @@ private fun CollapsedTabSelection(backdrop: HazeState,warp: TabMarkerWarp,select
                 val edgePadding=restPadding+minOf(3.dp.toPx(),stretch*.2f)
                 val top=(marker.top-edgePadding).roundToInt()
                 val bottom=(marker.bottom+edgePadding).roundToInt()
-                val start=2.dp.roundToPx()
+                val start=pillStart.roundToPx()
                 val pill=measurable.measure(Constraints.fixed(
                     (width-start-4.dp.roundToPx()).coerceAtLeast(0),bottom-top,
                 ))
@@ -525,7 +546,29 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
         Box(Modifier.weight(1f).fillMaxWidth()
             .then(if(collapsed) Modifier.clipToBounds() else Modifier)
             .then(if(needsOverflowFade) Modifier.sidebarOverflowFade(list,leadingNewTab!=null) else Modifier)) {
-            if(collapsed) CollapsedTabSelection(selectionBackdrop,markerWarp,selectedId,selectionGlassEnabled,Modifier.matchParentSize())
+            if(selectionGlassEnabled) {
+                // Feed a small accent source into the glass while keeping the marker itself above it.
+                Box(Modifier.matchParentSize().captureHaze(selectionBackdrop).drawBehind {
+                    if(!collapsed && !markerWarp.stationary(selectedId)) return@drawBehind
+                    val marker=markerWarp.currentMarker(selectedId) ?: return@drawBehind
+                    val radius=10.dp.toPx()
+                    val center=marker.center
+                    val glow=Brush.radialGradient(
+                        0f to selectedColor.copy(alpha=SidebarTabAccentAlpha),
+                        1f to selectedColor.copy(alpha=0f),
+                        center=center,radius=radius,
+                    )
+                    val verticalRadius=marker.height/2+3.dp.toPx()
+                    val startInset=if(hierarchy==null) 2.dp.toPx() else 3.dp.toPx()
+                    val ltr=layoutDirection==LayoutDirection.Ltr
+                    clipRect(left=if(ltr) startInset else 0f,right=if(ltr) size.width else size.width-startInset) {
+                        scale(scaleX=1f,scaleY=verticalRadius/radius,pivot=center) {
+                            drawCircle(glow,radius,center)
+                        }
+                    }
+                })
+            }
+            if(collapsed) CollapsedTabSelection(selectionBackdrop,markerWarp,selectedId,selectedColor,selectionGlassEnabled,Modifier.matchParentSize())
             LazyColumn(Modifier.fillMaxSize()
                 .semantics {contentDescription=if(hierarchy!=null) "Sessions and tabs" else "Tabs"}
                 .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent,showRim=false))
@@ -610,9 +653,11 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
                         val tabContent: @Composable ()->Unit={
                             Box(Modifier.fillMaxWidth().height(if(hierarchy!=null) 38.dp else if(titles) 44.dp else 48.dp)) {
                                 if(active && !collapsed) {
+                                    val pillStart=if(hierarchy==null) 2.dp else 3.dp
                                     Box(Modifier.matchParentSize()
-                                        .padding(start=if(hierarchy==null) 2.dp else 3.dp,end=4.dp,top=2.dp,bottom=2.dp)
-                                        .sidebarTabSelection(selectionBackdrop,selectionGlassEnabled))
+                                        .padding(start=pillStart,end=4.dp,top=2.dp,bottom=2.dp)
+                                        .sidebarTabSelection(selectionBackdrop,selectionGlassEnabled,
+                                            indicator,markerInset+1.5.dp-pillStart))
                                 }
                                 Row(Modifier.fillMaxSize()
                                     .then(markerWarp.item(w.id,density,direction,leading=markerInset))

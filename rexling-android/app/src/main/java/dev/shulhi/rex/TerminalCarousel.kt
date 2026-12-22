@@ -134,6 +134,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
         val offsets=when(blocks.size) {0->emptyList();1->listOf(0);2->listOf(0,if(drag>0) -1 else 1);else->listOf(-1,0,1)}
         val showSwitch=(dragging || settling || toast) && blocks.size>1 && blocks.getOrNull(candidate)!=null
         val showProgramIndicator=blocks.size>1 && paneIndicatorStyle==PaneIndicatorStyle.PROGRAM_ICONS
+        val programIndicatorLift=if(showProgramIndicator) 4.dp else 0.dp
         val showScrollToLatest by remember(visualId,liveBlock,liveScreen,previewFrame) {
             derivedStateOf {
                 val frame=liveScreen.takeIf {visualId==liveBlock} ?: previewFrame(visualId) ?: imeHandoff.frame(visualId)
@@ -266,8 +267,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                 onDragStopped={velocity->if(dragging && !settling) finish(drag,velocity)},
             ).clickable(role=Role.Button,onClick=onPanes)
                 .semantics {contentDescription="Pane position indicator";stateDescription="Pane ${candidate+1} of ${blocks.size}"}
-                .then(if(blocks.size==2) Modifier.padding(horizontal=6.dp,vertical=2.dp) else Modifier)
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottomOverlayInset).fillMaxWidth()
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottomOverlayInset+programIndicatorLift).fillMaxWidth()
                 .height(paneIndicatorStripHeight),contentAlignment=Alignment.Center) {
                 when(paneIndicatorStyle) {
                     PaneIndicatorStyle.DOTS -> PanePositionIndicator(index,blocks.size,offset={-drag/stride},modifier=indicatorControl)
@@ -293,15 +293,24 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
             }
         }
         if(showScrollToLatest && !motion && minimizing==null) {
-            val indicatorClearance=if(showProgramIndicator && maxWidth<300.dp) 24.dp else 0.dp
+            val edge=8.dp
+            val hasRoomBesideIndicator=maxWidth>=programIndicatorWidth(blocks.size)+(scrollToLatestHitSize+edge*2)*2
+            val alignWithIndicator=showProgramIndicator && hasRoomBesideIndicator && bottomControlsInset==0.dp
+            val indicatorClearance=if(showProgramIndicator && !hasRoomBesideIndicator) 24.dp else 0.dp
+            val latestBottomInset=if(alignWithIndicator) 0.dp else edge+maxOf(bottomControlsInset,indicatorClearance)
+            val indicatorSlack=paneIndicatorStripHeight-programIndicatorHeight
+            val indicatorBottomInset=programIndicatorLift+if(keyboardOpen) indicatorSlack else indicatorSlack/2
+            val latestGlassInset=(scrollToLatestHitSize-scrollToLatestGlassSize)/2
+            // Align the glass edges while keeping the full button target inside the viewport.
+            val latestOffset=if(alignWithIndicator) latestGlassInset-indicatorBottomInset else 0.dp
             ScrollToLatestButton(haze,Modifier.align(Alignment.BottomEnd)
-                .padding(end=8.dp,bottom=8.dp+maxOf(bottomControlsInset,indicatorClearance)+bottomOverlayInset),
-                launchDestination=visualId==liveBlock,onClick=onBottom)
+                .padding(end=edge,bottom=latestBottomInset+bottomOverlayInset),
+                launchDestination=visualId==liveBlock,visualOffset=latestOffset,onClick=onBottom)
         }
         if(showSwitch) {
             val block=blocks[candidate]
             val program=programs[block.id] ?: ProgramIdentity.Loading
-            Column(Modifier.align(Alignment.BottomCenter).padding(bottom=34.dp+bottomOverlayInset)
+            Column(Modifier.align(Alignment.BottomCenter).padding(bottom=34.dp+bottomOverlayInset+programIndicatorLift)
                 .widthIn(max=(maxWidth-32.dp).coerceIn(80.dp,240.dp))
                 .semantics {contentDescription="Pane switch indicator";stateDescription=block.id},
                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {

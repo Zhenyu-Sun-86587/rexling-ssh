@@ -15,23 +15,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+internal val ColorScheme.switcherSearchTint: Color
+    get() = surfaceVariant.copy(alpha = .45f)
+
 @Composable internal fun SwitcherSearchField(
     query: String, onQuery: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier,
     keyboardOptions: KeyboardOptions=KeyboardOptions.Default,keyboardActions: KeyboardActions=KeyboardActions.Default,
-    trailing: (@Composable ()->Unit)?=null,
+    containerColor: Color?=null,trailing: (@Composable ()->Unit)?=null,
 ) {
     val colors = MaterialTheme.colorScheme
     val searchStyle = SettingsType.paneTitle.copy(fontWeight = FontWeight.Normal)
     BasicTextField(
         query, onQuery,
         modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
-            .background(colors.surfaceVariant.copy(alpha = .45f)).padding(horizontal = 12.dp, vertical = 10.dp),
+            .background(containerColor ?: colors.switcherSearchTint).padding(horizontal = 12.dp, vertical = 10.dp),
         textStyle = searchStyle.copy(color = colors.onSurface),
         singleLine = true,
         keyboardOptions = keyboardOptions,

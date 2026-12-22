@@ -93,7 +93,7 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
         filterButton()
         SwitcherSearchField(query,onQuery,"Search",Modifier.weight(1f).onFocusChanged {onSearchFocus(it.isFocused)},
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
-            keyboardActions=KeyboardActions(onDone={focus.clearFocus()})) {
+            keyboardActions=KeyboardActions(onDone={focus.clearFocus()}),containerColor=sessionTabBackgroundColor()) {
             if(query.isNotEmpty()) ChromeButton(ChromeIcon.CLOSE,"Clear sidebar search",modifier=Modifier.size(22.dp)) {onQuery("")}
         }
     }

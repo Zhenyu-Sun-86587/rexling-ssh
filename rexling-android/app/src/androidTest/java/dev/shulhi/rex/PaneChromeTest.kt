@@ -2,6 +2,7 @@ package dev.shulhi.rex
 
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +47,8 @@ class PaneChromeTest {
     private val selected=mutableListOf<String>()
     private var opened=0
     private var scrolledToLatest=0
-    private fun carousel(initial: String="a",count: Int=3,history: Boolean=false,titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),colored: Boolean=false,dark: Boolean=false) {
+    private fun carousel(initial: String="a",count: Int=3,history: Boolean=false,titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),colored: Boolean=false,dark: Boolean=false,
+        indicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS) {
         val blocks=listOf(BlockItem("a","shell"),BlockItem("b","shell"),BlockItem("c","shell")).take(count)
         val cells=if(colored) (0 until 60).flatMap {y->(0 until 80).map {x->TerminalCell(x,y,"",-1,if(x%2==0) 0xffff0000.toInt() else 0xff0000ff.toInt(),0,1)}} else emptyList()
         val screen=TerminalScreen(if(colored) 80 else 20,if(colored) 60 else 10,null,null,-1,0,cells,if(history) TerminalScroll(80,10,10) else TerminalScroll())
@@ -55,7 +58,8 @@ class PaneChromeTest {
                 TerminalCarousel(blocks,selected,selected,screen,{screen},
                     mapOf("a" to ProgramIdentity(ProgramKind.TERMINAL,"fish"),
                         "b" to ProgramIdentity(ProgramKind.CODEX,"Codex"),"c" to ProgramIdentity(ProgramKind.NEOVIM,"Neovim")),
-                    false,10f,{},{},{_,_,_,_,_->},{},{scrolledToLatest++},{_,_->},{selected=it;this@PaneChromeTest.selected.add(it)},{opened++},{terminal=it},Modifier.size(320.dp,480.dp),paneLayout=listOf(PanePlacement("a",0f,0f,.5f,1f),PanePlacement("b",.5f,0f,.5f,.5f),PanePlacement("c",.5f,.5f,.5f,.5f)).filter {p->blocks.any {it.id==p.id}},titles=titles,directories=directories)
+                    false,10f,{},{},{_,_,_,_,_->},{},{scrolledToLatest++},{_,_->},{selected=it;this@PaneChromeTest.selected.add(it)},{opened++},{terminal=it},Modifier.size(320.dp,480.dp).testTag("Terminal carousel"),paneLayout=listOf(PanePlacement("a",0f,0f,.5f,1f),PanePlacement("b",.5f,0f,.5f,.5f),PanePlacement("c",.5f,.5f,.5f,.5f)).filter {p->blocks.any {it.id==p.id}},titles=titles,directories=directories,
+                    paneIndicatorStyle=indicatorStyle)
             }
         }
         ui.mainClock.autoAdvance=false
@@ -89,7 +93,29 @@ class PaneChromeTest {
         assertEquals(collapsed,glass())
     }
 
-    @Test fun collapsedActiveTabHasANeutralGlassHighlight() =
+    @Test fun darkSlideOutSidebarSoftensBrightTerminalBands() {
+        ui.setContent {
+            MaterialTheme(colorScheme=darkColorScheme()) {
+                Box(Modifier.size(280.dp,320.dp).testTag("Sidebar workspace")) {
+                    SidebarWorkspace(TabBarPosition.LEFT,open=true,onClose={},drawer={_,_->}) {
+                        Box(Modifier.fillMaxSize().drawBehind {
+                            drawRect(Color.White,size=Size(size.width,size.height/2))
+                            drawRect(Color.Black,topLeft=Offset(0f,size.height/2),
+                                size=Size(size.width,size.height/2))
+                        })
+                    }
+                }
+            }
+        }
+        val pixels=ui.onNodeWithTag("Sidebar workspace").captureToImage().toPixelMap()
+        val x=(pixels.width*.45f).toInt()
+        val bright=pixels[x,pixels.height/4]
+        val dark=pixels[x,pixels.height*3/4]
+        assertTrue("The subdued backdrop should still show through: $bright and $dark",
+            bright.red-dark.red in 0.08f..0.30f)
+    }
+
+    @Test fun collapsedActiveTabKeepsTheAccentNearTheMarker() =
         checkActiveTabHighlight(TabRailStyle.ICONS)
 
     @Test fun collapsedTabHighlightStretchesTowardTheNextTab() {
@@ -116,15 +142,21 @@ class PaneChromeTest {
         assertEquals(start.height,end.height,1f)
     }
 
-    @Test fun expandedActiveTabHasANeutralHighlightWithoutAnAccentRim() =
+    @Test fun expandedActiveTabKeepsTheAccentNearTheMarker() =
         checkActiveTabHighlight(TabRailStyle.TITLES)
 
-    @Test fun groupedActiveTabKeepsTheMarkerColorOutOfTheGlass() =
+    @Test fun groupedActiveTabKeepsTheAccentNearTheMarker() =
         checkActiveTabHighlight(TabRailStyle.TITLES,grouped=true)
 
-    private fun checkActiveTabHighlight(style: TabRailStyle,grouped: Boolean=false) {
+    @Test fun groupedDarkActiveTabKeepsTheAccentNearTheMarker() =
+        checkActiveTabHighlight(TabRailStyle.TITLES,grouped=true,dark=true)
+
+    private fun checkActiveTabHighlight(style: TabRailStyle,grouped: Boolean=false,dark: Boolean=false) {
+        val surface=if(dark) Color(0xff222222) else Color.White
+        val colors=if(dark) darkColorScheme(surface=surface,background=surface,primary=Color(0xff7799ff))
+            else lightColorScheme(surface=surface,background=surface,primary=Color.Blue)
         ui.setContent {
-            MaterialTheme(colorScheme=lightColorScheme(surface=Color.White,background=Color.White,primary=Color.Blue)) {
+            MaterialTheme(colorScheme=colors) {
                 val haze=remember {HazeState()}
                 val tabs=listOf("fish","bash").map {WindowItem(it,it,listOf(BlockItem(it,it)))}
                 Box(Modifier.size(220.dp,300.dp)) {
@@ -176,7 +208,7 @@ class PaneChromeTest {
         val leadingEdge=markerCenter-with(ui.density) {4.dp.roundToPx()}
         val nearMarker=markerCenter-with(ui.density) {2.5.dp.roundToPx()}
         val accent=(leadingEdge..nearMarker).maxOf {x->active[x,center].run {blue-red}}
-        assertTrue("The glass beside the marker should stay neutral: $accent",accent<.025f)
+        assertTrue("The glass beside the marker should pick up a localized accent: $accent",accent in 0.09f..0.40f)
     }
 
     private fun inlineSidebarKeepsGlassAtRest(style: TabRailStyle) {
@@ -348,23 +380,27 @@ class PaneChromeTest {
         ui.runOnIdle {assertEquals(1,opened)}
     }
     @Test fun twoPaneIndicatorHasALocalTapTargetAndStillStartsASwipe() {
-        carousel(count=2)
+        carousel(count=2,indicatorStyle=PaneIndicatorStyle.PROGRAM_ICONS)
         val indicator=ui.onNodeWithContentDescription("Pane position indicator")
         val target=indicator.fetchSemanticsNode().boundsInRoot
         val paneWidth=terminal.width
-        assertTrue("The tap target should stay close to the two marks",target.width<paneWidth/3f)
+        val carousel=ui.onNodeWithTag("Terminal carousel").fetchSemanticsNode().boundsInRoot
+        assertEquals(with(ui.density) {6.dp.toPx()},carousel.bottom-target.bottom,1f)
+        assertTrue("The tap target should stay close to the pill",target.width<paneWidth/3f)
+        indicator.performTouchInput {click()}
+        ui.runOnIdle {assertEquals(1,opened)}
         indicator.performTouchInput {
             swipe(center,center-Offset(paneWidth*.4f,0f))
         }
         ui.mainClock.advanceTimeBy(400)
         ui.runOnIdle {
             assertEquals(listOf("b"),selected)
-            assertEquals(0,opened)
+            assertEquals(1,opened)
         }
     }
 
     @Test fun theProgramLabelDoesNotOverlapTheReturnToLatestButton() {
-        carousel(history=true)
+        carousel(history=true,indicatorStyle=PaneIndicatorStyle.PROGRAM_ICONS)
         val dx=-terminal.width*.4f
         ui.runOnIdle {terminal.onPaneDrag?.invoke(dx,true)}
         ui.mainClock.advanceTimeByFrame()
@@ -373,6 +409,10 @@ class PaneChromeTest {
         val latestButton=ui.onNodeWithContentDescription("Scroll to latest")
             .assertHasClickAction().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
         val latest=latestButton.fetchSemanticsNode().boundsInRoot
+        val indicator=ui.onNodeWithContentDescription("Pane position indicator").fetchSemanticsNode().boundsInRoot
+        val latestGlassBottom=latest.bottom-with(ui.density) {6.dp.roundToPx()}
+        assertEquals(indicator.bottom,latestGlassBottom,1f)
+        assertFalse(latest.overlaps(indicator))
         val program=badge().fetchSemanticsNode().boundsInRoot
         assertFalse("$latest overlaps $program",latest.overlaps(program))
         latestButton.performClick()

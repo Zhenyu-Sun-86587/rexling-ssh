@@ -64,6 +64,15 @@ internal fun paneIndicatorMarks(index: Int,count: Int,offset: Float): List<PaneI
     }
 }
 
+private val programIndicatorSlotWidth=26.dp
+private val programIndicatorHorizontalInset=3.dp
+private val programIndicatorVerticalInset=2.dp
+private val programIndicatorSlotHeight=20.dp
+internal val programIndicatorHeight=programIndicatorSlotHeight+programIndicatorVerticalInset*2
+
+internal fun programIndicatorWidth(count: Int)=
+    programIndicatorSlotWidth*minOf(count,7)+programIndicatorHorizontalInset*2
+
 @Composable internal fun ProgramPanePositionIndicator(
     index: Int,blocks: List<BlockItem>,programs: Map<String,ProgramIdentity>,haze: HazeState,
     modifier: Modifier=Modifier,offset: ()->Float,
@@ -73,17 +82,15 @@ internal fun paneIndicatorMarks(index: Int,count: Int,offset: Float): List<PaneI
     val dark=LocalTerminalPalette.current.dark
     val selectionTint=lerp(colors.surfaceVariant,colors.onSurface,if(dark) .34f else .16f)
     val mask=remember {Paint().apply {blendMode=BlendMode.DstIn}}
-    val slotWidth=26.dp
-    val slotHeight=20.dp
-    val inset=3.dp
     BoxWithConstraints(modifier) {
-        val visible=minOf(blocks.size,7,((maxWidth-inset*2)/slotWidth).toInt().coerceAtLeast(1))
+        val availableSlots=((maxWidth-programIndicatorHorizontalInset*2)/programIndicatorSlotWidth).toInt()
+        val visible=minOf(blocks.size,7,availableSlots.coerceAtLeast(1))
         val first=paneIndicatorWindowStart(index,blocks.size,visible)
         val shown=first until first+visible
         Box(Modifier.clearAndSetSemantics {}) {
             Box(Modifier.matchParentSize().captureHaze(selectionHaze)
                 .paneIndicatorGlass(haze,CircleShape))
-            Box(Modifier.matchParentSize().padding(horizontal=inset,vertical=2.dp)
+            Box(Modifier.matchParentSize().padding(horizontal=programIndicatorHorizontalInset,vertical=programIndicatorVerticalInset)
                 .graphicsLayer {compositingStrategy=CompositingStrategy.Offscreen}
                 .drawWithContent {
                     drawContent()
@@ -120,9 +127,9 @@ internal fun paneIndicatorMarks(index: Int,count: Int,offset: Float): List<PaneI
                     }
                 }.paneFrost(selectionHaze,RectangleShape,edge=false,tint=selectionTint,opacity=.68f,blur=8.dp,
                     performanceMode=HazePerformanceMode.Performance,darkOutline=false))
-            Row(Modifier.padding(horizontal=inset,vertical=2.dp)) {
+            Row(Modifier.padding(horizontal=programIndicatorHorizontalInset,vertical=programIndicatorVerticalInset)) {
                 for(page in shown) {
-                    Box(Modifier.size(slotWidth,slotHeight),contentAlignment=Alignment.Center) {
+                    Box(Modifier.size(programIndicatorSlotWidth,programIndicatorSlotHeight),contentAlignment=Alignment.Center) {
                         ProgramIcon(programs[blocks[page].id] ?: ProgramIdentity.Terminal,
                             Modifier.size(15.dp),colors.onSurface)
                     }
