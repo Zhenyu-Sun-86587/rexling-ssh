@@ -149,14 +149,29 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         glassEffects=enabled
         preferences.edit {putBoolean("glass_effects",enabled)}
     }
-    internal var noticeGlassPreset by mutableStateOf(preferences.getString("notice_glass_preset",null).let {name->
-        NoticeGlassPreset.entries.firstOrNull {it.name==name} ?: NoticeGlassPreset.CLEAR
+    private fun readOverlayGlassPreset(key: String,default: NoticeGlassPreset): NoticeGlassPreset {
+        val name=preferences.getString(key,null)
+        return NoticeGlassPreset.entries.firstOrNull {it.name==name} ?: default
+    }
+    internal var overlayGlassPresets by mutableStateOf(OverlayGlassPresets().let {defaults->
+        OverlayGlassPresets(
+            light=readOverlayGlassPreset("notice_glass_light",defaults.light),
+            dark=readOverlayGlassPreset("notice_glass_dark",defaults.dark),
+        )
     })
         private set
-    internal fun changeNoticeGlassPreset(preset: NoticeGlassPreset) {
-        if(noticeGlassPreset==preset) return
-        noticeGlassPreset=preset
-        preferences.edit {putString("notice_glass_preset",preset.name)}
+    internal fun changeOverlayGlassPreset(theme: OverlayGlassTheme,preset: NoticeGlassPreset) {
+        val updated=when(theme) {
+            OverlayGlassTheme.LIGHT -> overlayGlassPresets.copy(light=preset)
+            OverlayGlassTheme.DARK -> overlayGlassPresets.copy(dark=preset)
+            OverlayGlassTheme.BOTH -> OverlayGlassPresets(light=preset,dark=preset)
+        }
+        if(overlayGlassPresets==updated) return
+        overlayGlassPresets=updated
+        preferences.edit {
+            putString("notice_glass_light",updated.light.name)
+            putString("notice_glass_dark",updated.dark.name)
+        }
     }
     internal var immersiveStatusBar by mutableStateOf(preferences.getBoolean("immersive_status_bar",false))
         private set

@@ -44,6 +44,17 @@ internal val LocalThemeTransition=compositionLocalOf {false}
 internal enum class NoticeGlassPreset(val label: String) { CLEAR("Clear"), REGULAR("Regular") }
 internal val LocalNoticeGlassPreset=compositionLocalOf {NoticeGlassPreset.CLEAR}
 
+internal enum class OverlayGlassTheme(val label: String) {
+    LIGHT("Light mode"), DARK("Dark mode"), BOTH("Both"),
+}
+
+internal data class OverlayGlassPresets(
+    val light: NoticeGlassPreset=NoticeGlassPreset.REGULAR,
+    val dark: NoticeGlassPreset=NoticeGlassPreset.CLEAR,
+) {
+    fun forAppearance(dark: Boolean) = if(dark) this.dark else light
+}
+
 @Composable internal fun Modifier.captureHaze(state: HazeState): Modifier =
     if(LocalThemeTransition.current) this else hazeSource(state)
 
@@ -166,11 +177,12 @@ internal fun Modifier.paneIndicatorGlass(
 @Composable internal fun Modifier.noticeGlass(
     haze: HazeState,shape: Shape,tint: Color?=null,frosted: Boolean=false,
     blur: Dp=if(frosted) 24.dp else 3.dp,tintOpacity: Float?=if(frosted) .82f else null,
+    standaloneShadow: Boolean=true,
 ): Modifier {
     val refraction=if(frosted) 4.dp else 18.dp
     if(LocalNoticeGlassPreset.current==NoticeGlassPreset.CLEAR) {
         return paneIndicatorGlass(haze,shape,blur=blur,tintOpacity=tintOpacity,tint=tint,
-            refraction=refraction,innerShadow=!frosted)
+            standaloneShadow=standaloneShadow,refraction=refraction,innerShadow=!frosted)
     }
     val surface=MaterialTheme.colorScheme.surface
     val dark=surface.luminance()<.45f

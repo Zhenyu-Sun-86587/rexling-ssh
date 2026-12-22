@@ -347,7 +347,7 @@ private fun paneLayoutLabel(multiple: Boolean)=if(multiple) "Multiple panes" els
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun <T> PreferenceSegments(options: List<T>,selected: T,label: (T)->String,showCheck: Boolean=false,onSelect: (T)->Unit) {
+@Composable internal fun <T> PreferenceSegments(options: List<T>,selected: T?,label: (T)->String,showCheck: Boolean=false,onSelect: (T)->Unit) {
     val colors=MaterialTheme.colorScheme
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed {index,option->

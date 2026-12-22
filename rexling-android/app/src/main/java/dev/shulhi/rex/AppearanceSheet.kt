@@ -33,7 +33,8 @@ import kotlin.math.roundToInt
 @Composable internal fun AppearanceSheet(appearance: Appearance,themes: List<AppTheme>,light: AppTheme,dark: AppTheme,
     onAppearance: (Appearance)->Unit,onTheme: (String)->Unit,hazeState: dev.chrisbanes.haze.HazeState?=null,
     glassEffects: Boolean=true,onGlassEffects: (Boolean)->Unit={},
-    noticeGlassPreset: NoticeGlassPreset=NoticeGlassPreset.CLEAR,onNoticeGlassPreset: (NoticeGlassPreset)->Unit={},
+    overlayGlassPresets: OverlayGlassPresets=OverlayGlassPresets(),
+    onOverlayGlassPreset: (OverlayGlassTheme,NoticeGlassPreset)->Unit={_,_->},
     onClose: ()->Unit) {
     var editing by rememberSaveable {mutableStateOf<Boolean?>(null)}
     SettingsDrawer(if(editing==null) "Appearance" else if(editing==true) "Dark theme" else "Light theme",
@@ -68,13 +69,7 @@ import kotlin.math.roundToInt
                     Switch(checked=glassEffects,onCheckedChange=null)
                 }
                 if(glassEffects) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp),
-                        verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text("Notice glass",style=SettingsType.section)
-                        NoticeGlassPreview()
-                        PreferenceSegments(NoticeGlassPreset.entries,noticeGlassPreset,{it.label},showCheck=true,
-                            onSelect=onNoticeGlassPreset)
-                    }
+                    OverlayGlassSettings(light,dark,overlayGlassPresets,onOverlayGlassPreset)
                 }
             } else {
                 val selected=if(editing==true) dark else light
@@ -101,10 +96,39 @@ import kotlin.math.roundToInt
     }
 }
 
-@Composable private fun NoticeGlassPreview() {
+@Composable private fun OverlayGlassSettings(
+    light: AppTheme,dark: AppTheme,presets: OverlayGlassPresets,onPreset: (OverlayGlassTheme,NoticeGlassPreset)->Unit,
+) {
+    var editing by rememberSaveable {mutableStateOf<OverlayGlassTheme?>(null)}
+    val appDark=LocalTerminalPalette.current.dark
+    val target=editing ?: if(appDark) OverlayGlassTheme.DARK else OverlayGlassTheme.LIGHT
+    val previewDark=when(target) {
+        OverlayGlassTheme.LIGHT -> false
+        OverlayGlassTheme.DARK -> true
+        OverlayGlassTheme.BOTH -> appDark
+    }
+    val previewPreset=presets.forAppearance(previewDark)
+    val selected=previewPreset.takeUnless {target==OverlayGlassTheme.BOTH && presets.light!=presets.dark}
+    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp),
+        verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Text("Overlay glass",style=SettingsType.section)
+        PreferenceSegments(OverlayGlassTheme.entries,target,{it.label}) {editing=it}
+        RexThemeTransition(previewDark,if(previewDark) dark else light,LocalGlassEffects.current,previewPreset,
+            modifier=Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))) {displayedDark->
+            NoticeGlassPreview(if(displayedDark) "Dark" else "Light")
+        }
+        PreferenceSegments(NoticeGlassPreset.entries,selected,{it.label},showCheck=true) {onPreset(target,it)}
+        if(selected==null) {
+            Text("Light uses ${presets.light.label} · Dark uses ${presets.dark.label}",style=SettingsType.detail,
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable private fun NoticeGlassPreview(mode: String) {
     val haze=remember {HazeState()}
     TerminalSettingsPreview(LocalTerminalPalette.current,12f,
-        modifier=Modifier.clearAndSetSemantics {contentDescription="Notice glass preview with a connection notice and pane switch caption"},
+        modifier=Modifier.clearAndSetSemantics {contentDescription="$mode overlay glass preview with a connection notice and pane switch caption"},
         haze=haze) {
         CompositionLocalProvider(LocalLaunchLoadingPosition provides null,LocalLaunchCursorVisible provides false) {
             Column(Modifier.fillMaxWidth().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally,

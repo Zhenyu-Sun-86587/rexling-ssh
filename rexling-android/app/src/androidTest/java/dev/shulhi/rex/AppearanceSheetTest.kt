@@ -82,7 +82,7 @@ class AppearanceSheetTest {
         ui.onNodeWithContentDescription("Terminal preview for Abyssal Trench").assertIsDisplayed()
         ui.runOnIdle {assertEquals("abyssal-trench",dark.id);assertEquals(Appearance.SYSTEM,mode)}
     }
-    @Test fun glassEffectsToggleAppliesAndPersists() {
+    @Test fun overlayGlassCanBeSetPerThemeOrForBothAndSurvivesTogglingGlass() {
         val name="rexlink-glass-test-${System.nanoTime()}"
         val store=ViewModelStore()
         lateinit var model: RexModel
@@ -92,25 +92,44 @@ class AppearanceSheetTest {
                 MaterialTheme {
                     AppearanceSheet(model.appearance,themes,model.theme(false),model.theme(true),
                         model::changeAppearance,model::chooseTheme,glassEffects=model.glassEffects,
-                        onGlassEffects=model::changeGlassEffects,noticeGlassPreset=model.noticeGlassPreset,
-                        onNoticeGlassPreset=model::changeNoticeGlassPreset,onClose={})
+                        onGlassEffects=model::changeGlassEffects,overlayGlassPresets=model.overlayGlassPresets,
+                        onOverlayGlassPreset=model::changeOverlayGlassPreset,onClose={})
                 }
             }
-            val preview=ui.onNodeWithContentDescription("Notice glass preview with a connection notice and pane switch caption")
+            val light=ui.onNodeWithText("Light mode")
+            val dark=ui.onNodeWithText("Dark mode")
+            val both=ui.onNodeWithText("Both")
+            val lightPreview=ui.onNodeWithContentDescription("Light overlay glass preview with a connection notice and pane switch caption")
+            val darkPreview=ui.onNodeWithContentDescription("Dark overlay glass preview with a connection notice and pane switch caption")
             val regular=ui.onNodeWithText("Regular")
-            ui.onNodeWithText("Clear").performScrollTo().assertIsSelected()
-            preview.performScrollTo().assertIsDisplayed()
-            regular.performScrollTo().performClick().assertIsSelected()
+            val clear=ui.onNodeWithText("Clear")
+            dark.performScrollTo().performClick().assertIsSelected()
+            darkPreview.performScrollTo().assertIsDisplayed()
+            clear.performScrollTo().assertIsSelected()
+            light.performScrollTo().performClick().assertIsSelected()
+            lightPreview.performScrollTo().assertIsDisplayed()
+            regular.performScrollTo().assertIsSelected()
+
+            both.performScrollTo().performClick().assertIsSelected()
+            clear.performScrollTo().assertIsNotSelected()
+            regular.performScrollTo().assertIsNotSelected().performClick().assertIsSelected()
+            ui.runOnIdle {assertEquals(OverlayGlassPresets(NoticeGlassPreset.REGULAR,NoticeGlassPreset.REGULAR),model.overlayGlassPresets)}
+            light.performScrollTo().performClick()
+            clear.performScrollTo().performClick().assertIsSelected()
+
             val toggle=ui.onNodeWithText("Glass effects")
             toggle.performScrollTo().assertIsOn().performClick().assertIsOff()
-            preview.assertDoesNotExist()
+            lightPreview.assertDoesNotExist()
             regular.assertDoesNotExist()
             ui.runOnUiThread {
                 val recreated=store.rexModel("recreated",name)
                 assertFalse(recreated.glassEffects)
-                assertEquals(NoticeGlassPreset.REGULAR,recreated.noticeGlassPreset)
+                assertEquals(OverlayGlassPresets(NoticeGlassPreset.CLEAR,NoticeGlassPreset.REGULAR),recreated.overlayGlassPresets)
             }
             toggle.performClick().assertIsOn()
+            light.performScrollTo().performClick()
+            clear.performScrollTo().assertIsSelected()
+            dark.performScrollTo().performClick()
             regular.performScrollTo().assertIsSelected()
         } finally {
             ui.runOnUiThread {store.clear();app.deleteSharedPreferences(name)}

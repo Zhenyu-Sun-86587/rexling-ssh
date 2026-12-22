@@ -623,7 +623,7 @@ private data class PaneCornerAction(val icon: ChromeIcon,val label: String,val r
     content: @Composable RowScope.()->Unit,
 ) {
     val tint = MaterialTheme.colorScheme.primaryContainer.takeIf { active }
-    Row(modifier.paneIndicatorGlass(haze,CircleShape,blur=18.dp,
+    Row(modifier.noticeGlass(haze,CircleShape,blur=18.dp,
         tintOpacity=if(active) .62f else .56f,tint=tint,standaloneShadow=standaloneShadow)
         .padding(horizontal=if(circular) 2.dp else 4.dp,vertical=2.dp),
         verticalAlignment=Alignment.CenterVertically,content=content)

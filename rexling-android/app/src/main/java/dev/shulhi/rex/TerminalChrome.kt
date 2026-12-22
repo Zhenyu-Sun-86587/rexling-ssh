@@ -329,7 +329,7 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HO
     }
     Box(modifier.size(48.dp).then(targetModifier).clickable(role=Role.Button,onClick=onClick)
         .semantics {contentDescription="Scroll to latest"},contentAlignment=Alignment.Center) {
-        Box(Modifier.size(36.dp).paneIndicatorGlass(hazeState,CircleShape),
+        Box(Modifier.size(36.dp).noticeGlass(hazeState,CircleShape),
             contentAlignment=Alignment.Center) {
             ChromeSymbol(ChromeIcon.CHEVRONS_DOWN,color=scheme.onSurface)
         }

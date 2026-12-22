@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
                 LocalLaunchLatestTarget provides recordLaunchLatestTarget,
             ) {
                 WithAppZoom(model.appZoomLevels) {
-                    RexThemeTransition(dark,model.theme(dark),model.glassEffects,model.noticeGlassPreset) { displayedDark ->
+                    RexThemeTransition(dark,model.theme(dark),model.glassEffects,model.overlayGlassPresets.forAppearance(dark)) { displayedDark ->
                         SideEffect {WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=!displayedDark}
                         RexApp(model,::setLaunchTerminal,::warpConnectionCursor)
                     }
@@ -212,7 +212,7 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
 
 @Composable internal fun RexThemeTransition(
     dark: Boolean,theme: AppTheme,glassEffects: Boolean,noticeGlassPreset: NoticeGlassPreset=NoticeGlassPreset.CLEAR,
-    content: @Composable (Boolean)->Unit,
+    modifier: Modifier=Modifier.fillMaxSize(),content: @Composable (Boolean)->Unit,
 ) {
     val requested=dark to theme
     var displayed by remember {mutableStateOf(requested)}
@@ -240,13 +240,14 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
         settling=false
         if(animate) overlayAlpha.animateTo(0f,tween(180,easing=LinearOutSlowInEasing))
     }
+    val detachGlass=transitioning || LocalThemeTransition.current
     CompositionLocalProvider(
-        LocalThemeTransition provides transitioning,
+        LocalThemeTransition provides detachGlass,
         LocalNoticeGlassPreset provides displayedPreset,
-        LocalGlassEffects provides (glassEffects && !transitioning),
+        LocalGlassEffects provides (glassEffects && !detachGlass),
     ) {
         RexTheme(displayed.first,displayed.second) {
-            Box(Modifier.fillMaxSize()) {
+            Box(modifier) {
                 content(displayed.first)
                 Box(Modifier.matchParentSize().drawBehind {
                     val alpha=overlayAlpha.value
@@ -998,8 +999,8 @@ private val wideSettingsSections=listOf(
                 if(drawer==WorkspaceDrawer.ALERTS) BackgroundAlertsDialog(model,hazeState=workspaceHaze) {onBack()}
                 if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),
                     model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
-                    onGlassEffects=model::changeGlassEffects,noticeGlassPreset=model.noticeGlassPreset,
-                    onNoticeGlassPreset=model::changeNoticeGlassPreset) {onBack()}
+                    onGlassEffects=model::changeGlassEffects,overlayGlassPresets=model.overlayGlassPresets,
+                    onOverlayGlassPreset=model::changeOverlayGlassPreset) {onBack()}
                 if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {onBack()}
             }
         }
