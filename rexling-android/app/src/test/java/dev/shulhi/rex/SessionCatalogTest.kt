@@ -33,7 +33,7 @@ class SessionCatalogTest {
     }
     @Test fun groupsPutCurrentServerThenCurrentSessionFirst() {
         val targets=listOf(SessionTarget(linux,SessionItem("1","shell")),SessionTarget(mac,SessionItem("1","other")),SessionTarget(mac,SessionItem("2","editor")))
-        val groups=SessionCatalog.groups(targets,targets[2].key,"")
+        val groups=SessionCatalog.sidebarGroups(listOf(linux,mac),targets,targets[2].key,"")
         assertEquals(listOf("b","a"),groups.map {it.server.id})
         assertEquals(listOf("2","1"),groups[0].sessions.map {it.session.id})
     }
@@ -52,9 +52,9 @@ class SessionCatalogTest {
     }
     @Test fun groupSearchMatchesServersAndDropsEmptyGroups() {
         val targets=listOf(SessionTarget(linux,SessionItem("1","shell")),SessionTarget(mac,SessionItem("1","editor")))
-        assertEquals(listOf("b"),SessionCatalog.groups(targets,"","Mac").map {it.server.id})
-        assertEquals("editor",SessionCatalog.groups(targets,"","editor").single().sessions.single().session.label)
-        assertTrue(SessionCatalog.groups(targets,"","missing").isEmpty())
+        assertEquals(listOf("b"),SessionCatalog.sidebarGroups(listOf(linux,mac),targets,"","Mac").map {it.server.id})
+        assertEquals("editor",SessionCatalog.sidebarGroups(listOf(linux,mac),targets,"","editor").single().sessions.single().session.label)
+        assertTrue(SessionCatalog.sidebarGroups(listOf(linux,mac),targets,"","missing").isEmpty())
     }
 
 }

@@ -32,6 +32,7 @@ internal data class TerminalDrawerAction(
     val icon: ChromeIcon,
     val enabled: Boolean = true,
     val opensDrawer: Boolean = false,
+    val destructive: Boolean = false,
     val run: () -> Unit,
 )
 
@@ -44,8 +45,8 @@ internal data class TerminalDrawerAction(
     ownership: (() -> Unit)?,
     quickActions: List<TerminalDrawerAction>,
     actions: List<TerminalDrawerAction>,
-    onPreferences: () -> Unit,
-    onPaneControls: (() -> Unit)?,
+    onManageSession: () -> Unit,
+    onManagePanes: (() -> Unit)?,
     onClosePane: (() -> Unit)?,
     onDismiss: () -> Unit,
     hazeState: HazeState? = null,
@@ -56,9 +57,7 @@ internal data class TerminalDrawerAction(
         onDismiss()
         action()
     }
-    SettingsDrawer(title, "Close terminal menu", onDismiss, hazeState, subtitle = subtitle.ifBlank { null }, headerActions = {
-        ChromeButton(ChromeIcon.SETTINGS, "Preferences", onClick = onPreferences)
-    }) {
+    SettingsDrawer(title, "Close terminal menu", onDismiss, hazeState, subtitle = subtitle.ifBlank { null }) {
         val colors = MaterialTheme.colorScheme
         Column(
             Modifier.weight(1f, fill = false).fillMaxWidth()
@@ -96,7 +95,7 @@ internal data class TerminalDrawerAction(
                             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                         ) {
                             ChromeSymbol(action.icon, Modifier.size(20.dp), tint)
-                            Text(action.label, style = SettingsType.detail, color = tint, textAlign = TextAlign.Center)
+                            Text(action.label, style = SettingsType.row, color = tint, textAlign = TextAlign.Center)
                         }
                     }
                 }
@@ -113,18 +112,19 @@ internal data class TerminalDrawerAction(
                     }
                 }
             }
-            if (onPaneControls != null || onClosePane != null) {
-                SettingsCard {
-                    Column(Modifier.fillMaxWidth()) {
-                        if (onPaneControls != null) {
-                            TerminalDrawerRow(TerminalDrawerAction("Pane controls", ChromeIcon.SPLIT, opensDrawer = true,
-                                run = onPaneControls), onClick = onPaneControls)
-                        }
-                        if (onClosePane != null) {
-                            if (onPaneControls != null) SettingsDivider()
-                            TerminalDrawerRow(TerminalDrawerAction("Close pane", ChromeIcon.CLOSE, run = onClosePane), destructive = true) {
-                                dispatch(onClosePane)
-                            }
+            SettingsCard {
+                Column(Modifier.fillMaxWidth()) {
+                    TerminalDrawerRow(TerminalDrawerAction("Manage session", ChromeIcon.SESSIONS, opensDrawer = true,
+                        run = onManageSession), onClick = onManageSession)
+                    if (onManagePanes != null) {
+                        SettingsDivider()
+                        TerminalDrawerRow(TerminalDrawerAction("Manage panes", ChromeIcon.SPLIT, opensDrawer = true,
+                            run = onManagePanes), onClick = onManagePanes)
+                    }
+                    if (onClosePane != null) {
+                        SettingsDivider()
+                        TerminalDrawerRow(TerminalDrawerAction("Close pane", ChromeIcon.CLOSE, destructive = true, run = onClosePane)) {
+                            dispatch(onClosePane)
                         }
                     }
                 }
@@ -133,17 +133,20 @@ internal data class TerminalDrawerAction(
     }
 }
 
-@Composable internal fun PaneControlsDrawer(
+@Composable internal fun TerminalActionGroupDrawer(
+    title: String,
+    closeDescription: String,
     actions: List<TerminalDrawerAction>,
     onDismiss: () -> Unit,
     onRunAction: () -> Unit,
     hazeState: HazeState?,
+    subtitle: String? = null,
 ) {
-    SettingsDrawer("Pane controls", "Close pane controls", onDismiss, hazeState) {
+    SettingsDrawer(title, closeDescription, onDismiss, hazeState, subtitle = subtitle) {
         Column(Modifier.weight(1f, fill = false).fillMaxWidth()
             .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
             if (actions.isEmpty()) {
-                Text("Pane controls are unavailable", style = SettingsType.detail, modifier = Modifier.padding(8.dp))
+                Text("No actions available", style = SettingsType.detail, modifier = Modifier.padding(8.dp))
             } else SettingsCard {
                 Column(Modifier.fillMaxWidth()) {
                     actions.forEachIndexed { index, action ->
@@ -196,11 +199,11 @@ internal data class TerminalDrawerAction(
     }
 }
 
-@Composable private fun TerminalDrawerRow(action: TerminalDrawerAction, destructive: Boolean = false, onClick: () -> Unit) {
+@Composable private fun TerminalDrawerRow(action: TerminalDrawerAction, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val tint = when {
         !action.enabled -> colors.onSurface.copy(alpha = .38f)
-        destructive -> colors.error
+        action.destructive -> colors.error
         else -> colors.onSurface
     }
     Row(
@@ -209,7 +212,7 @@ internal data class TerminalDrawerAction(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ChromeSymbol(action.icon, Modifier.size(20.dp), if (destructive || !action.enabled) tint else colors.onSurfaceVariant)
+        ChromeSymbol(action.icon, Modifier.size(20.dp), if (action.destructive || !action.enabled) tint else colors.onSurfaceVariant)
         Text(action.label, Modifier.weight(1f), style = SettingsType.row, color = tint)
         if (action.opensDrawer) ChromeSymbol(ChromeIcon.CHEVRON, Modifier.size(16.dp).rotate(-90f), colors.onSurfaceVariant)
     }

@@ -129,21 +129,26 @@ import kotlinx.coroutines.delay
     if(message!=null) {
         val ready=message.url.isNotBlank() && message.error.isBlank()
         val record=PortForwards.items.firstOrNull {it.id==message.id}
-        val ink=androidx.compose.ui.graphics.Color(0xff202a3c)
+        val colors=MaterialTheme.colorScheme
+        val ink=colors.onSurface
+        val action=noticeActionInk(colors,LocalTerminalPalette.current.dark)
         val label=when {
-            message.error.isNotBlank()->"Forwarding failed"
             ready->"Forwarding ${record?.target ?: message.url.substringAfter("://").substringBefore('/')}"
             PortForwards.conflict?.id==message.id->"Choose a phone port"
             else->"Starting forward…"
         }
-        TransferNoticeSurface(modifier,hazeState,title="Port forwarding",
-            shape=if(message.error.isNotBlank()) NoticeCardShape else CircleShape) {
-            Column {
+        val failed=message.error.isNotBlank()
+        TransferNoticeSurface(modifier,hazeState,container=colors.surfaceVariant.takeIf {failed},ink=ink,
+            title="Port forwarding",shape=if(failed) NoticeCardShape else CircleShape) {
+            if(message.error.isNotBlank()) {
+                TransferFailureContent("Forwarding failed",message.error,ChromeIcon.RIGHT,colors.error,
+                    ink,"Dismiss forwarding notice",PortForwards::dismissLinkNotice)
+            } else {
                 Row(Modifier.padding(start=8.dp,end=2.dp).heightIn(min=32.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    if(!ready && message.error.isBlank() && PortForwards.conflict==null)
+                    if(!ready && PortForwards.conflict==null)
                         CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=2.dp)
-                    else ChromeSymbol(ChromeIcon.RIGHT,Modifier.size(14.dp),color=MaterialTheme.colorScheme.primary)
+                    else ChromeSymbol(ChromeIcon.RIGHT,Modifier.size(14.dp),color=action)
                     Text(label,Modifier.weight(1f,fill=false).clip(RoundedCornerShape(4.dp))
                         .clickable(enabled=ready,role=Role.Button,onClick={PortForwards.openBrowser(context,message.url)})
                         .semantics {contentDescription=if(ready) "Open forwarded link" else "Forwarding status"},
@@ -151,13 +156,12 @@ import kotlinx.coroutines.delay
                     if(ready) IconButton(onClick={
                         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Forwarded link",message.url))
                     },modifier=Modifier.size(32.dp).semantics {contentDescription="Copy forwarded link"}) {
-                        ChromeSymbol(ChromeIcon.COPY,Modifier.size(13.dp),color=MaterialTheme.colorScheme.primary)
+                        ChromeSymbol(ChromeIcon.COPY,Modifier.size(13.dp),color=action)
                     }
                     IconButton(onClick={PortForwards.dismissLinkNotice()},modifier=Modifier.size(32.dp).semantics {contentDescription="Dismiss forwarding notice"}) {
                         ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(13.dp),color=ink.copy(alpha=.6f))
                     }
                 }
-                if(message.error.isNotBlank()) Text(message.error,Modifier.padding(start=8.dp,end=8.dp,bottom=8.dp),style=SettingsType.detail,color=ink.copy(alpha=.75f))
             }
         }
     }

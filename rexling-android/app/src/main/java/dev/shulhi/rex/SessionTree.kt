@@ -41,7 +41,6 @@ internal data class SessionTreeActions(
     val openTab: (SessionTarget,SessionTab)->Unit,
     val newTab: ((SessionTarget)->Unit)?=null,
     val newSession: ((ServerProfile)->Unit)?=null,
-    val manageHosts: (()->Unit)?=null,
     val tabActions: (SidebarTabTarget)->List<SwitcherRowAction> = {emptyList()},
     val moveTab: ((SidebarTabTarget,String?)->Boolean)?=null,
     val renameSession: ((SessionTarget)->Unit)?=null,
@@ -71,7 +70,7 @@ internal fun LazyListScope.sessionTree(
                         color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (group.sessions.isEmpty()) {
                         Text(if (group.server.id in onlineHosts) "No sessions" else "Offline",
-                            style = sidebarLabelStyle, color = ink)
+                            style = SettingsType.detail, color = ink)
                     }
                 }
                 actions.newSession?.let { create ->
@@ -163,10 +162,10 @@ internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
     val muted=MaterialTheme.colorScheme.onSurfaceVariant
     Text(buildAnnotatedString {
         append(title)
-        if(directory.isNotBlank()) withStyle(SpanStyle(color=muted,fontSize=sidebarLabelStyle.fontSize)) {
+        if(directory.isNotBlank()) withStyle(SpanStyle(color=muted,fontSize=SettingsType.detail.fontSize)) {
             append("  ");append(directory)
         }
-    },modifier,style=sidebarTabTitleStyle,color=color,maxLines=1,overflow=TextOverflow.Ellipsis)
+    },modifier,style=SettingsType.row,color=color,maxLines=1,overflow=TextOverflow.Ellipsis)
 }
 
 @Composable internal fun SidebarTabIcon(id: String,programs: List<ProgramIdentity>,focus: Int,unread: Int,background: Color,

@@ -31,14 +31,20 @@ class AppearanceSheetTest {
                 requireNotNull(modelClass.cast(RexModel(app,preferenceName)))
         })[key,RexModel::class.java]
 
-    @Test fun themeChangesDetachGlassBeforeApplyingThePalette() {
+    @Test fun themeChangesDetachGlassBeforeApplyingThePaletteAndKeepContentMounted() {
         val light=ThemeCatalog.defaults.first { !it.terminal.dark }
         val dark=ThemeCatalog.defaults.first { it.terminal.dark }
         val otherDark=themes.first { it.terminal.dark && it.terminal.background!=dark.terminal.background }
         var theme by mutableStateOf(light)
         val frames=mutableListOf<Triple<Int,Boolean,Boolean>>()
+        var mounts=0
+        var disposals=0
         ui.setContent {
             RexThemeTransition(theme.terminal.dark,theme,glassEffects=true) {
+                DisposableEffect(Unit) {
+                    mounts++
+                    onDispose {disposals++}
+                }
                 val frame=Triple(LocalTerminalPalette.current.background,LocalGlassEffects.current,LocalThemeTransition.current)
                 SideEffect {if(frames.lastOrNull()!=frame) frames.add(frame)}
                 Text("Theme transition")
@@ -56,15 +62,25 @@ class AppearanceSheetTest {
         }
         checkSwitch(light,dark)
         checkSwitch(dark,otherDark)
+        checkSwitch(otherDark,light)
+        ui.runOnIdle {
+            assertEquals(1,mounts)
+            assertEquals(0,disposals)
+        }
     }
 
     @Test fun defaultRemainsFirstAndDarkThemeSelectionDoesNotChangeAppearanceMode() {
-        var chosen="";var mode=Appearance.SYSTEM
-        ui.setContent {MaterialTheme {AppearanceSheet(mode,themes,ThemeCatalog.defaults[1],ThemeCatalog.defaults[0],{mode=it},{chosen=it},onClose={})}}
+        var dark by mutableStateOf(ThemeCatalog.defaults[0])
+        var mode by mutableStateOf(Appearance.SYSTEM)
+        ui.setContent {MaterialTheme {
+            AppearanceSheet(mode,themes,ThemeCatalog.defaults[1],dark,{mode=it},{id->dark=themes.first {it.id==id}},onClose={})
+        }}
         ui.onNodeWithText("Dark theme").performClick()
         ui.onNodeWithContentDescription("Theme Rexling Default").assertIsSelected()
-        ui.onNodeWithContentDescription("Theme Abyssal Trench").performClick()
-        ui.runOnIdle {assertEquals("abyssal-trench",chosen);assertEquals(Appearance.SYSTEM,mode)}
+        ui.onNodeWithContentDescription("Terminal preview for Rexling Default").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Theme Abyssal Trench").performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("Terminal preview for Abyssal Trench").assertIsDisplayed()
+        ui.runOnIdle {assertEquals("abyssal-trench",dark.id);assertEquals(Appearance.SYSTEM,mode)}
     }
     @Test fun glassEffectsToggleAppliesAndPersists() {
         val name="rexlink-glass-test-${System.nanoTime()}"
@@ -76,16 +92,26 @@ class AppearanceSheetTest {
                 MaterialTheme {
                     AppearanceSheet(model.appearance,themes,model.theme(false),model.theme(true),
                         model::changeAppearance,model::chooseTheme,glassEffects=model.glassEffects,
-                        onGlassEffects=model::changeGlassEffects,onClose={})
+                        onGlassEffects=model::changeGlassEffects,noticeGlassPreset=model.noticeGlassPreset,
+                        onNoticeGlassPreset=model::changeNoticeGlassPreset,onClose={})
                 }
             }
+            val preview=ui.onNodeWithContentDescription("Notice glass preview with a connection notice and pane switch caption")
+            val regular=ui.onNodeWithText("Regular")
+            ui.onNodeWithText("Clear").performScrollTo().assertIsSelected()
+            preview.performScrollTo().assertIsDisplayed()
+            regular.performScrollTo().performClick().assertIsSelected()
             val toggle=ui.onNodeWithText("Glass effects")
-            toggle.assertIsOn().performClick().assertIsOff()
+            toggle.performScrollTo().assertIsOn().performClick().assertIsOff()
+            preview.assertDoesNotExist()
+            regular.assertDoesNotExist()
             ui.runOnUiThread {
                 val recreated=store.rexModel("recreated",name)
                 assertFalse(recreated.glassEffects)
+                assertEquals(NoticeGlassPreset.REGULAR,recreated.noticeGlassPreset)
             }
             toggle.performClick().assertIsOn()
+            regular.performScrollTo().assertIsSelected()
         } finally {
             ui.runOnUiThread {store.clear();app.deleteSharedPreferences(name)}
         }
@@ -104,6 +130,7 @@ class AppearanceSheetTest {
         ui.onNodeWithContentDescription("Decrease font size").performClick();ui.onNodeWithText("10 sp").assertIsDisplayed()
         ui.onNodeWithContentDescription("Font size").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) {it(11.5f)}
         ui.onNodeWithText("11.5 sp").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Terminal preview at 11.5 sp").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Narrow").performClick().assertIsSelected()
         ui.onNodeWithText("8 sp").assertIsDisplayed()
         ui.onNodeWithContentDescription("Decrease font size").assertIsNotEnabled()
@@ -202,7 +229,7 @@ class AppearanceSheetTest {
     @Test fun preferencesChooseTheCtrlShortcutGesture() {
         val gesture=mutableStateOf(ControlShortcutGesture.HOLD)
         val joystick=mutableStateOf(true)
-        ui.setContent {MaterialTheme {PreferencesSheet({},{},{},{},{},gesture.value,{gesture.value=it},
+        ui.setContent {MaterialTheme {PreferencesPage({},{},{},{},{},gesture.value,{gesture.value=it},
             arrowJoystickEnabled=joystick.value,onArrowJoystick={joystick.value=it})}}
         ui.onNodeWithText("Hold").performScrollTo().assertIsSelected()
         ui.onNodeWithText("Double tap").performClick().assertIsSelected()

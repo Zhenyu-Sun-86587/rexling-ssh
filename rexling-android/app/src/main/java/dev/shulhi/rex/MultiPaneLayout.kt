@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.chrisbanes.haze.HazeState
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.app.MultiWindowModeChangedInfo
 import androidx.core.util.Consumer
@@ -386,7 +385,7 @@ internal fun MultiPaneLayout(
                     if(paneWaiting) {
                         val label=Modifier.align(Alignment.Center).background(scheme.surface).padding(6.dp)
                         if(paneFrame==null) OpeningTerminalLabel(scheme.onSurfaceVariant,label,mirrored=true)
-                        else Text("Reconnecting…",label,color=scheme.onSurfaceVariant,fontSize=11.sp)
+                        else Text("Reconnecting…",label,color=scheme.onSurfaceVariant,style=SettingsType.detail)
                     } else if(showScrollToLatest) {
                         ScrollToLatestButton(paneHaze,Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             onClick={client.scrollMirror(session,window,pane.id,0,bottom=true)})

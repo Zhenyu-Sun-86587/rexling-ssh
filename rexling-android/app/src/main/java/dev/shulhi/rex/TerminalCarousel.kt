@@ -33,11 +33,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -252,7 +250,7 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                             else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
                                 val color=MaterialTheme.colorScheme.onSurfaceVariant
                                 if(center) OpeningTerminalLabel(color)
-                                else Text(block.label,fontFamily=MonoUi,fontSize=12.sp,color=color)
+                                else Text(block.label,fontFamily=MonoUi,style=SettingsType.row,color=color)
                             }
                         }
                     }
@@ -301,30 +299,34 @@ internal class PaneSwipeBackdrop(val side: TabBarPosition) {
                 launchDestination=visualId==liveBlock,onClick=onBottom)
         }
         if(showSwitch) {
-            val colors=MaterialTheme.colorScheme
-            val darkBadge=colors.surface.luminance()<.45f
+            val block=blocks[candidate]
+            val program=programs[block.id] ?: ProgramIdentity.Loading
             Column(Modifier.align(Alignment.BottomCenter).padding(bottom=34.dp+bottomOverlayInset)
                 .widthIn(max=(maxWidth-32.dp).coerceIn(80.dp,240.dp))
-                .semantics {contentDescription="Pane switch indicator";stateDescription=blocks[candidate].id},
+                .semantics {contentDescription="Pane switch indicator";stateDescription=block.id},
                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    if(hasMinimap) PaneSwitchMinimap(switchLayout,blocks[candidate].id,Modifier.size(56.dp,36.dp),hazeState=haze)
-                    Row(Modifier.paneIndicatorGlass(haze,CircleShape,blur=18.dp,tintOpacity=.56f)
-                        .semantics {contentDescription="Pane switch caption"}
-                        .padding(horizontal=12.dp,vertical=4.dp),
-                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                        val block=blocks[candidate]
-                        val program=programs[block.id] ?: ProgramIdentity.Loading
-                        PaneProgramTile(program,Modifier.size(22.dp,18.dp),false,0f)
-                        Column(Modifier.weight(1f,fill=false)) {
-                            Text(program.paneTitle(block.label,titles[block.id].orEmpty()),
-                                color=colors.onSurface,fontWeight=FontWeight.Bold,fontSize=12.sp,lineHeight=18.sp,letterSpacing=0.sp,
-                                style=androidx.compose.ui.text.TextStyle(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Text(directories[block.id].orEmpty(),fontFamily=MonoUi,fontSize=10.sp,lineHeight=14.sp,letterSpacing=0.sp,maxLines=1,
-                                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                color=if(darkBadge) colors.onSurface else colors.onSurfaceVariant)
-                        }
-                    }
+                if(hasMinimap) PaneSwitchMinimap(switchLayout,block.id,Modifier.size(74.dp,48.dp),hazeState=haze)
+                PaneSwitchCaption(haze,program,program.paneTitle(block.label,titles[block.id].orEmpty()),
+                    directories[block.id].orEmpty())
             }
+        }
+    }
+}
+
+@Composable internal fun PaneSwitchCaption(haze: HazeState,program: ProgramIdentity,title: String,directory: String) {
+    val colors=MaterialTheme.colorScheme
+    val darkBadge=colors.surface.luminance()<.45f
+    Row(Modifier.noticeGlass(haze,CircleShape,blur=18.dp,tintOpacity=.56f)
+        .semantics {contentDescription="Pane switch caption"}.padding(horizontal=12.dp,vertical=4.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+        PaneProgramTile(program,Modifier.size(22.dp,18.dp),false,0f)
+        Column(Modifier.weight(1f,fill=false)) {
+            Text(title,color=colors.onSurface,
+                style=SettingsType.section.copy(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)),
+                maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(directory,fontFamily=MonoUi,style=SettingsType.detail,maxLines=1,
+                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                color=if(darkBadge) colors.onSurface else colors.onSurfaceVariant)
         }
     }
 }

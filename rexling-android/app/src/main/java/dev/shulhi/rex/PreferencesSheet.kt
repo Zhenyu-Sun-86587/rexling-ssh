@@ -33,38 +33,38 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal enum class SettingsSectionPage(val title: String) {
+    DISPLAY("Display"), LAYOUT("Tabs and panes"), KEYBOARD("Keyboard"),
+    CONNECTIONS("Connections"), PORT_FORWARDING("Port forwarding"), EXPERIMENTAL("Experimental"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun PreferencesSheet(onAppearance: ()->Unit,onFont: ()->Unit,onAlerts: ()->Unit,onAbout: ()->Unit,onClose: ()->Unit,
+@Composable internal fun PreferencesPage(onAppearance: ()->Unit,onFont: ()->Unit,onAlerts: ()->Unit,onAbout: ()->Unit,onClose: ()->Unit,
     shortcutGesture: ControlShortcutGesture=ControlShortcutGesture.HOLD,onShortcutGesture: (ControlShortcutGesture)->Unit={},onNeovim: ()->Unit={},
     arrowJoystickEnabled: Boolean=true,onArrowJoystick: (Boolean)->Unit={},enterSubmits: Boolean=false,onEnterSubmits: (Boolean)->Unit={},toolbarWithKeyboardOnly: Boolean=false,onToolbarWithKeyboardOnly: (Boolean)->Unit={},tabLayouts: Map<TabWidthClass,TabBarLayout> = emptyMap(),tabWidth: Pair<TabWidthClass,Int> = TabWidthClass.NARROW to 0,onTabLayout: (TabWidthClass,TabBarLayout)->Unit={_,_->},codexTitleAttention: Boolean=false,onCodexTitleAttention: (Boolean)->Unit={},
     paneLayouts: Map<PaneOrientation,Boolean> = emptyMap(),paneOrientation: PaneOrientation=currentPaneOrientation(),
     onPaneLayout: (PaneOrientation,Boolean)->Unit={_,_->},
     minimizeFloatingPanes: Boolean=false,onMinimizeFloatingPanes: (Boolean)->Unit={},onNetwork: ()->Unit={},
     paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS,onPaneIndicatorStyle: (PaneIndicatorStyle)->Unit={},
-    keepScreenAwake: KeepScreenAwake=KeepScreenAwake.SYSTEM,onKeepScreenAwake: (KeepScreenAwake)->Unit={},onToolbar: ()->Unit={},onControlItems: ()->Unit={},onSshKeys: ()->Unit={},hazeState: dev.chrisbanes.haze.HazeState?=null,
+    keepScreenAwake: KeepScreenAwake=KeepScreenAwake.SYSTEM,onKeepScreenAwake: (KeepScreenAwake)->Unit={},onToolbar: ()->Unit={},onControlItems: ()->Unit={},onSshKeys: ()->Unit={},
     compactHeaderMode: CompactHeaderMode=CompactHeaderMode.NEVER,onCompactHeaderMode: (CompactHeaderMode)->Unit={},
     immersiveStatusBar: Boolean=false,onImmersiveStatusBar: (Boolean)->Unit={},
     toolbarSystemColors: Boolean=false,onToolbarSystemColors: (Boolean)->Unit={},
     hideKeyboardAfterSending: Boolean=false,onHideKeyboardAfterSending: (Boolean)->Unit={},
     separateSendAndNewline: Boolean=false,onSeparateSendAndNewline: (Boolean)->Unit={},
-    appZoomLevels: Map<TabWidthClass,Int> = emptyMap(),onAppZoom: (TabWidthClass,Int)->Unit={_,_->}) {
-    // Built outside the sheet on purpose: the frost redraws when its host window draws, and inside the
-    // sheet that host is the sheet's own window, which then redraws itself every frame while open.
-    val frost=Modifier.drawerFrost(hazeState,BottomSheetDefaults.ExpandedShape)
+    appZoomLevels: Map<TabWidthClass,Int> = emptyMap(),onAppZoom: (TabWidthClass,Int)->Unit={_,_->},
+    section: SettingsSectionPage?=null) {
     val scroll=rememberScrollState()
-    DrawerSheet(onClose) {dismiss->
-        Column(frost.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
-            DrawerHandle(dismiss)
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text("Preferences",Modifier.weight(1f),style=SettingsType.row,fontWeight=FontWeight.Bold)
-                ChromeButton(ChromeIcon.CLOSE,"Close preferences",onClick=dismiss)
-            }
-        Column(Modifier.fillMaxWidth().heightIn(max=600.dp).verticalScroll(scroll).padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            SettingsSection("Display",compact=true) {
-                SettingsRow("Appearance","Themes and light or dark mode",SettingsGlyph.APPEARANCE,onAppearance)
-                SettingsDivider()
-                SettingsRow("Font size","Terminal text size by window width",SettingsGlyph.FONT,onFont)
-                SettingsDivider()
+    SettingsPage(section?.title ?: "Settings",onBack=onClose,backDescription=if(section==null) "Back to terminal" else "Back") {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)
+            .padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if(section==null || section==SettingsSectionPage.DISPLAY) SettingsSection("Display",compact=true,showTitle=section==null) {
+                if(section==null) {
+                    SettingsRow("Appearance","Themes and light or dark mode",SettingsGlyph.APPEARANCE,onAppearance)
+                    SettingsDivider()
+                    SettingsRow("Font size","Terminal text size by window width",SettingsGlyph.FONT,onFont)
+                    SettingsDivider()
+                }
                 AppZoomPreference(appZoomLevels,tabWidth.first,onAppZoom)
                 SettingsDivider()
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -96,15 +96,17 @@ import androidx.compose.ui.unit.sp
                     }
                 }
             }
-            TabLayoutPreferences(tabLayouts,tabWidth,onTabLayout)
-            PaneLayoutPreferences(paneLayouts,paneOrientation,onPaneLayout,minimizeFloatingPanes,onMinimizeFloatingPanes)
-            SettingsSection("Pane indicator",compact=true) {
-                Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp)) {
-                    PreferenceSegments(PaneIndicatorStyle.entries,paneIndicatorStyle,{it.title},
-                        showCheck=true,onSelect=onPaneIndicatorStyle)
+            if(section==null || section==SettingsSectionPage.LAYOUT) {
+                TabLayoutPreferences(tabLayouts,tabWidth,onTabLayout)
+                PaneLayoutPreferences(paneLayouts,paneOrientation,onPaneLayout,minimizeFloatingPanes,onMinimizeFloatingPanes)
+                SettingsSection("Pane indicator",compact=true) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp)) {
+                        PreferenceSegments(PaneIndicatorStyle.entries,paneIndicatorStyle,{it.title},
+                            showCheck=true,onSelect=onPaneIndicatorStyle)
+                    }
                 }
             }
-            SettingsSection("Keyboard",compact=true) {
+            if(section==null || section==SettingsSectionPage.KEYBOARD) SettingsSection("Keyboard",compact=true,showTitle=section==null) {
                 SettingsRow("Keyboard toolbar","Choose and arrange up to seven buttons",SettingsGlyph.COMMAND,onToolbar)
                 SettingsDivider()
                 Row(Modifier.fillMaxWidth().toggleable(toolbarWithKeyboardOnly,role=androidx.compose.ui.semantics.Role.Switch,onValueChange=onToolbarWithKeyboardOnly)
@@ -177,14 +179,14 @@ import androidx.compose.ui.unit.sp
                 SettingsDivider()
                 SettingsRow("Neovim shortcuts","Customize the floating key menu",SettingsGlyph.COMMAND,onNeovim)
             }
-            SettingsSection("Connections",compact=true) {
+            if(section==null || section==SettingsSectionPage.CONNECTIONS) SettingsSection("Connections",compact=true,showTitle=section==null) {
                 SettingsRow("Network","Built-in Tailscale and control server",SettingsGlyph.NETWORK,onNetwork)
                 SettingsDivider()
                 SettingsRow("SSH keys","Save and reuse private keys across servers",SettingsGlyph.KEY,onSshKeys)
                 SettingsDivider()
                 SettingsRow("Background alerts","Task completions and attention alerts",SettingsGlyph.ALERTS,onAlerts)
             }
-            SettingsSection("Port forwarding",compact=true) {
+            if(section==null || section==SettingsSectionPage.PORT_FORWARDING) SettingsSection("Port forwarding",compact=true,showTitle=section==null) {
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp)) {
                     Text("When the phone port is in use",style=SettingsType.row)
                     Text("Prefer the remote port number. Only Rexling forwards can be replaced.",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -196,7 +198,7 @@ import androidx.compose.ui.unit.sp
                     }
                 }
             }
-            SettingsSection("Experimental",compact=true) {
+            if(section==null || section==SettingsSectionPage.EXPERIMENTAL) SettingsSection("Experimental",compact=true,showTitle=section==null) {
                 Row(Modifier.fillMaxWidth().toggleable(value=codexTitleAttention,role=androidx.compose.ui.semantics.Role.Switch,onValueChange=onCodexTitleAttention)
                     .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
@@ -206,10 +208,9 @@ import androidx.compose.ui.unit.sp
                     Switch(checked=codexTitleAttention,onCheckedChange=null)
                 }
             }
-            SettingsSection("App",compact=true) {
+            if(section==null) SettingsSection("App",compact=true) {
                 SettingsRow("About Rexling","Version, build and project information",SettingsGlyph.INFO,onAbout)
             }
-        }
         }
     }
 }
@@ -354,7 +355,7 @@ private fun paneLayoutLabel(multiple: Boolean)=if(multiple) "Multiple panes" els
             SegmentedButton(selected=active,onClick={onSelect(option)},
                 shape=SegmentedButtonDefaults.itemShape(index,options.size),icon={if(showCheck) SegmentedButtonDefaults.Icon(active)},
                 colors=SegmentedButtonDefaults.colors(activeContainerColor=colors.primaryContainer,activeContentColor=colors.onPrimaryContainer)) {
-                Text(label(option),style=SettingsType.paneDetail,fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,
+                Text(label(option),style=SettingsType.row,fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
         }

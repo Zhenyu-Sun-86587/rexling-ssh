@@ -15,35 +15,30 @@ class TerminalEditActionsTest {
     private val window=mutableStateOf(WindowItem("w","Project",listOf(BlockItem("a","shell"),BlockItem("b","shell"),BlockItem("f","shell")),
         listOf(PanePlacement("a",0f,0f,.5f,1f),PanePlacement("b",.5f,0f,.5f,1f),PanePlacement("f",.1f,.1f,.7f,.7f,floating=true))))
     private val calls=mutableListOf<String>()
-    private fun show(page: Int) {
+    private fun show() {
         ui.setContent {RexTheme(false,ThemeCatalog.defaults[1]) {
-            TabPaneSwitcher(listOf(window.value),"w","a",mapOf("a" to ProgramIdentity.resolve(listOf("fish")),"b" to ProgramIdentity.resolve(listOf("claude")),"f" to ProgramIdentity.resolve(listOf("codex"))),
-                mapOf("b" to "Agent task","f" to "Floating task"),emptyMap(),{0},true,true,true,
-                {calls+="open-tab"},{calls+="open-pane"},{},{_,_->},{},{},{},initialPage=page,
-                onRenameTab={id,label->calls+="rename-tab:$id:$label";true},onRenamePane={tab,id,label->calls+="rename-pane:$tab:$id:$label";true},
+            ManagePanesDrawer(window.value,"a",mapOf("a" to ProgramIdentity.resolve(listOf("fish")),"b" to ProgramIdentity.resolve(listOf("claude")),"f" to ProgramIdentity.resolve(listOf("codex"))),
+                mapOf("b" to "Agent task","f" to "Floating task"),emptyMap(),true,true,
+                {calls+="open-pane"},{_,_->},{},{},
+                onRenamePane={tab,id,label->calls+="rename-pane:$tab:$id:$label";true},
                 onFloatPane={tab,id->calls+="float:$tab:$id";window.value=window.value.copy(layout=window.value.layout.map {if(it.id==id) it.copy(floating=true) else it});true},
                 onDockPane={tab,id,anchor,split->calls+="dock:$tab:$id:$anchor:${split.name}";true})
         }}
     }
-    @Test fun tabAndPaneRenameActionsNeverOpenTheTerminal() {
-        show(0)
-        ui.onNodeWithContentDescription("Tab Project").swipeForSwitcherActions()
-        ui.onNodeWithContentDescription("Rename tab").performClick()
-        ui.onNode(hasSetTextAction()).performTextReplacement("Release")
-        ui.onNodeWithText("Save").performClick()
-        ui.onNodeWithText("Panes").performClick()
+    @Test fun paneRenameDoesNotOpenTheTerminal() {
+        show()
         ui.onNodeWithContentDescription("Pane fish").swipeForSwitcherActions()
         ui.onNodeWithContentDescription("Rename pane").performClick()
         ui.onNode(hasSetTextAction()).performTextReplacement("Console")
         ui.onNodeWithText("Save").performClick()
-        ui.runOnIdle {assertEquals(listOf("rename-tab:w:Release","rename-pane:w:a:Console"),calls)}
+        ui.runOnIdle {assertEquals(listOf("rename-pane:w:a:Console"),calls)}
     }
     @Test fun dockingChoosesTheTargetAndSideWhileFloatingKeepsOneTiledPane() {
-        show(1)
+        show()
         ui.onNodeWithContentDescription("Pane Floating task").swipeForSwitcherActions()
         ui.onNodeWithContentDescription("Dock pane").performClick()
         ui.onNodeWithContentDescription("Close dock pane").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Close tab and pane switcher").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Close pane list").assertDoesNotExist()
         ui.onNodeWithContentDescription("Close dock pane").performClick()
         ui.onNodeWithContentDescription("Pane Floating task").swipeForSwitcherActions()
         ui.onNodeWithContentDescription("Dock pane").performClick()

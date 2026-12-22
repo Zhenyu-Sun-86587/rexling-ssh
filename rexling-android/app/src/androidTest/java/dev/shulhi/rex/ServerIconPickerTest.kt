@@ -61,6 +61,6 @@ class ServerIconPickerTest {
         ui.onNodeWithText("Remove host").performScrollTo().performClick()
         ui.onNodeWithText("Remove").performClick()
         ui.runOnIdle {assertEquals(1,removes)}
-        ui.onNodeWithText("Edit Remote Host").assertDoesNotExist()
+        ui.onNodeWithText("Edit Remote host").assertDoesNotExist()
     }
 }

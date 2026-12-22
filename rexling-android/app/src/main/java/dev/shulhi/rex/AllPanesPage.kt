@@ -51,12 +51,26 @@ import androidx.compose.ui.unit.dp
     )
 }
 
-@Composable internal fun AllPanesPage(
+@Composable internal fun AllPanesDrawer(
+    sources: List<PaneCatalogSource>,currentServer: String,currentSession: String,currentBlock: String,
+    onBack: () -> Unit,onRefresh: () -> Unit,hazeState: dev.chrisbanes.haze.HazeState?=null,
+    onOpen: (PaneCatalogTarget) -> Boolean,
+) {
+    SettingsDrawer("All panes","Close all panes",onBack,hazeState,
+        onBack=onBack,backDescription="Back to pane list",showClose=false) {
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f,fill=false)) {
+            Column(Modifier.fillMaxWidth().height(minOf(540.dp,maxHeight))) {
+                AllPanesPage(sources,currentServer,currentSession,currentBlock,onRefresh,onOpen)
+            }
+        }
+    }
+}
+
+@Composable private fun AllPanesPage(
     sources: List<PaneCatalogSource>,
     currentServer: String,
     currentSession: String,
     currentBlock: String,
-    onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpen: (PaneCatalogTarget) -> Boolean,
 ) {
@@ -76,7 +90,6 @@ import androidx.compose.ui.unit.dp
             Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            ChromeButton(ChromeIcon.LEFT, "Back to sessions", onClick = onBack)
             SwitcherSearchField(search, { search = it }, "Find a pane…", Modifier.weight(1f))
             ChromeButton(ChromeIcon.REFRESH, "Refresh panes", enabled = !loading && sources.isNotEmpty()) {
                 missedPane = false

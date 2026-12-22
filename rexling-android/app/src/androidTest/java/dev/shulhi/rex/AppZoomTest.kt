@@ -46,7 +46,7 @@ class AppZoomTest {
                     RexTheme(false,ThemeCatalog.defaults[1]) {
                         TerminalTabRail(listOf(WindowItem("tab","fish",listOf(BlockItem("pane","fish")))),
                             "tab",true,{}, {emptyList()}, {0},TabBarPosition.LEFT,TabRailStyle.ICONS,windowWidthDp=windowWidth) {}
-                        if(showPreferences.value) PreferencesSheet({}, {}, {}, {}, {showPreferences.value=false},
+                        if(showPreferences.value) PreferencesPage({}, {}, {}, {}, {showPreferences.value=false},
                             tabWidth=currentTabWidth(),appZoomLevels=levels,onAppZoom={profile,percent->levels[profile]=percent})
                     }
                 }
@@ -66,7 +66,7 @@ class AppZoomTest {
         ui.onNodeWithText("100%").assertIsDisplayed()
         repeat(2) {increase.performClick()}
         ui.onNodeWithText("110%").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Close preferences").performClick()
+        ui.onNodeWithContentDescription("Back to terminal").performClick()
         assertEquals(originalWidth*1.2f,tabs.fetchSemanticsNode().boundsInRoot.width,2f)
 
         ui.runOnIdle {width.intValue=900}
@@ -76,7 +76,7 @@ class AppZoomTest {
         ui.onNodeWithText("110%").assertIsDisplayed()
         ui.onNodeWithText("Reset").performClick()
         ui.onNodeWithText("100%").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Close preferences").performClick()
+        ui.onNodeWithContentDescription("Back to terminal").performClick()
         assertEquals(unscaledRailWidth*1.10f,tabs.fetchSemanticsNode().boundsInRoot.width,2f)
 
         ui.runOnIdle {width.intValue=350}

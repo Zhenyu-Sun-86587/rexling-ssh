@@ -45,7 +45,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -365,7 +364,7 @@ internal fun neovimWheelAnchorRange(pane: Rect,window: Rect,diameter: Float,edge
                         translationY=rotated.y+offset.y-label.y
                         scaleX=zoom;scaleY=zoom
                         alpha=((progress-.1f)/.9f).coerceIn(0f,1f)
-                    },fontFamily=MonoUi,fontSize=10.sp,lineHeight=12.sp,letterSpacing=0.sp,fontWeight=FontWeight.Medium,
+                    },fontFamily=MonoUi,style=SettingsType.detail,
                         maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,color=Color.White)
                 }
             }
@@ -384,11 +383,11 @@ internal fun neovimWheelAnchorRange(pane: Rect,window: Rect,diameter: Float,edge
                 onClick {if(wheel.open) wheel.center() else wheel.show();true}
             },horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
                 val selected=visible.getOrNull(wheel.highlighted)
-                if(selected!=null) Text(selected.label,Modifier.clearAndSetSemantics {},fontSize=10.sp,lineHeight=12.sp,maxLines=3,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,color=Color.White)
+                if(selected!=null) Text(selected.label,Modifier.clearAndSetSemantics {},style=SettingsType.detail,maxLines=3,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,color=Color.White)
                 else if(wheel.group.isEmpty()) ChromeSymbol(ChromeIcon.CLOSE,Modifier.size(18.dp),Color.White.copy(alpha=.8f))
-                else {ChromeSymbol(ChromeIcon.LEFT,Modifier.size(18.dp),Color.White);Text(wheel.group,fontSize=9.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color.White)}
+                else {ChromeSymbol(ChromeIcon.LEFT,Modifier.size(18.dp),Color.White);Text(wheel.group,style=SettingsType.detail,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color.White)}
                 if(wheel.pages>1) {
-                    Text("${wheel.page+1}/${wheel.pages}",fontFamily=MonoUi,fontSize=9.sp,lineHeight=11.sp,color=Color.White)
+                    Text("${wheel.page+1}/${wheel.pages}",fontFamily=MonoUi,style=SettingsType.detail,color=Color.White)
                     Canvas(Modifier.width(30.dp).height(4.dp)) {
                         val count=wheel.pages.coerceAtMost(7)
                         repeat(count) {index->drawCircle(if(index==wheel.page%count) accent else Color.White.copy(alpha=.3f),radius=1.dp.toPx(),center=Offset(size.width*(index+.5f)/count,size.height/2))}

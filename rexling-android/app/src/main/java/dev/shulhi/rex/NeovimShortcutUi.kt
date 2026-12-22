@@ -35,9 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Popup
@@ -134,7 +132,7 @@ import kotlin.math.roundToInt
         Column(Modifier.padding(5.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
             if(hasGroups) Row(Modifier.fillMaxWidth().height(28.dp),verticalAlignment=Alignment.CenterVertically) {
                 if(group.isNotEmpty()) ChromeButton(ChromeIcon.LEFT,"Back to all shortcuts",modifier=Modifier.size(28.dp)) {group=""}
-                Text(group.ifEmpty {"Shortcuts"},Modifier.weight(1f).padding(horizontal=8.dp),fontSize=12.sp,fontWeight=FontWeight.Medium,
+                Text(group.ifEmpty {"Shortcuts"},Modifier.weight(1f).padding(horizontal=8.dp),style=SettingsType.section,
                     maxLines=1,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             VerticalPager(pager,Modifier.fillMaxWidth().height((rows*40+(rows-1)*2).dp)
@@ -153,7 +151,7 @@ import kotlin.math.roundToInt
                                         is NeovimShortcutEntry.Action->onChoose(item.shortcut)
                                         is NeovimShortcutEntry.Group->{rootPage=pager.currentPage%pages.coerceAtLeast(1);group=item.label}
                                     }},contentAlignment=Alignment.Center) {
-                                    Text(item.label,Modifier.padding(horizontal=4.dp),fontFamily=MonoUi,fontSize=13.sp,lineHeight=16.sp,fontWeight=FontWeight.Bold,
+                                    Text(item.label,Modifier.padding(horizontal=4.dp),fontFamily=MonoUi,style=SettingsType.section,
                                         maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,color=MaterialTheme.colorScheme.onSurface)
                                 }
                             }
@@ -163,9 +161,9 @@ import kotlin.math.roundToInt
             }
             Row(Modifier.fillMaxWidth().height(28.dp),verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(11.dp)).clickable(role=Role.Button,onClick=onCustomize),contentAlignment=Alignment.CenterStart) {
-                    Text("Customize shortcuts",Modifier.padding(horizontal=8.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.primary)
+                    Text("Customize shortcuts",Modifier.padding(horizontal=8.dp),style=SettingsType.row,color=MaterialTheme.colorScheme.primary)
                 }
-                if(pages>1) Text("${pager.currentPage%pages+1}/$pages",Modifier.padding(horizontal=8.dp),fontFamily=MonoUi,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(pages>1) Text("${pager.currentPage%pages+1}/$pages",Modifier.padding(horizontal=8.dp),fontFamily=MonoUi,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 ChromeButton(ChromeIcon.CLOSE,"Close Neovim shortcuts",modifier=Modifier.size(28.dp),onClick=onDismiss)
             }
         }

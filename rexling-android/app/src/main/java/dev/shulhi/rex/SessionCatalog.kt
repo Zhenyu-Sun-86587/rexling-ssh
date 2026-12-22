@@ -11,12 +11,6 @@ internal fun sessionKey(serverId: String,sessionId: String): String="${serverId.
 
 internal data class SessionGroup(val server: ServerProfile,val sessions: List<SessionTarget>)
 internal object SessionCatalog {
-    fun groups(targets: List<SessionTarget>,current: String,query: String): List<SessionGroup> {
-        val currentServer=targets.firstOrNull {it.key==current}?.server?.id
-        return targets.filter {it.session.label.contains(query,true) || it.server.label.contains(query,true)}
-            .groupBy {it.server.id}.values.map {items->SessionGroup(items.first().server,items.sortedBy {if(it.key==current) 0 else 1})}
-            .sortedBy {if(it.server.id==currentServer) 0 else 1}
-    }
     fun sidebarGroups(hosts: List<ServerProfile>,targets: List<SessionTarget>,current: String,query: String): List<SessionGroup> {
         val sessions=targets.groupBy {it.server.id}
         val currentHost=targets.firstOrNull {it.key==current}?.server?.id

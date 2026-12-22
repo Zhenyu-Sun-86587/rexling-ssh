@@ -9,11 +9,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.Manifest
+import android.animation.ValueAnimator
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.ui.platform.LocalContext
@@ -31,8 +34,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -42,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -62,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,7 +74,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import java.lang.ref.WeakReference
 
@@ -168,7 +170,7 @@ class MainActivity : ComponentActivity() {
                 LocalLaunchLatestTarget provides recordLaunchLatestTarget,
             ) {
                 WithAppZoom(model.appZoomLevels) {
-                    RexThemeTransition(dark,model.theme(dark),model.glassEffects) { displayedDark ->
+                    RexThemeTransition(dark,model.theme(dark),model.glassEffects,model.noticeGlassPreset) { displayedDark ->
                         SideEffect {WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=!displayedDark}
                         RexApp(model,::setLaunchTerminal,::warpConnectionCursor)
                     }
@@ -204,32 +206,54 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
 
 @Composable internal fun RexTheme(dark: Boolean,theme: AppTheme,content: @Composable ()->Unit) {
     CompositionLocalProvider(LocalTerminalPalette provides theme.terminal) {
-        MaterialTheme(colorScheme=rexColorScheme(dark,theme.ui),content=content)
+        MaterialTheme(colorScheme=rexColorScheme(dark,theme.ui),typography=SettingsType.material,content=content)
     }
 }
 
 @Composable internal fun RexThemeTransition(
-    dark: Boolean,theme: AppTheme,glassEffects: Boolean,content: @Composable (Boolean)->Unit,
+    dark: Boolean,theme: AppTheme,glassEffects: Boolean,noticeGlassPreset: NoticeGlassPreset=NoticeGlassPreset.CLEAR,
+    content: @Composable (Boolean)->Unit,
 ) {
     val requested=dark to theme
     var displayed by remember {mutableStateOf(requested)}
+    var displayedPreset by remember {mutableStateOf(noticeGlassPreset)}
     var settling by remember {mutableStateOf(false)}
-    val transitioning=settling || requested!=displayed
-    LaunchedEffect(requested) {
+    val overlayAlpha=remember {Animatable(0f)}
+    var overlayColor by remember {mutableStateOf(Color.Transparent)}
+    val transitioning=settling || requested!=displayed || noticeGlassPreset!=displayedPreset
+    LaunchedEffect(requested,noticeGlassPreset) {
         if(!transitioning) return@LaunchedEffect
         settling=true
+        val animate=requested!=displayed && ValueAnimator.areAnimatorsEnabled()
+        if(animate) {
+            if(overlayAlpha.value==0f) {
+                overlayColor=rexColorScheme(displayed.first,displayed.second.ui).background
+            }
+            overlayAlpha.animateTo(1f,tween(90,easing=LinearEasing))
+        } else overlayAlpha.snapTo(0f)
         // Give HWUI a frame with the old backdrop sources and effects detached before changing colors.
         repeat(2) {withFrameNanos {}}
         displayed=requested
+        displayedPreset=noticeGlassPreset
         // The new palette must render before glass starts capturing the workspace again.
         repeat(2) {withFrameNanos {}}
         settling=false
+        if(animate) overlayAlpha.animateTo(0f,tween(180,easing=LinearOutSlowInEasing))
     }
     CompositionLocalProvider(
         LocalThemeTransition provides transitioning,
+        LocalNoticeGlassPreset provides displayedPreset,
         LocalGlassEffects provides (glassEffects && !transitioning),
     ) {
-        RexTheme(displayed.first,displayed.second) {content(displayed.first)}
+        RexTheme(displayed.first,displayed.second) {
+            Box(Modifier.fillMaxSize()) {
+                content(displayed.first)
+                Box(Modifier.matchParentSize().drawBehind {
+                    val alpha=overlayAlpha.value
+                    if(alpha>0f) drawRect(overlayColor.copy(alpha=alpha))
+                })
+            }
+        }
     }
 }
 
@@ -276,10 +300,27 @@ internal val LocalUnzoomedDensity=staticCompositionLocalOf<Density?> {null}
 
 private data class TerminalCloseTarget(val session: String,val id: String,val label: String,val tab: Boolean,val blocks: List<String>)
 
-private enum class WorkspaceDrawer {
-    ACTIONS, PANE_CONTROLS, PREFERENCES, APPEARANCE, FONT, ALERTS, ABOUT, NETWORK, SSH_KEYS,
-    NEOVIM, KEYBOARD, CONTROL, FORWARDS, SERVERS, ADD_SERVER, SCAN_SERVER, SESSIONS, TABS, PANES, NEW_SESSION
+private data class TabRenameRequest(val target: TerminalRenameTarget,val save: (String)->Boolean)
+
+private enum class WorkspaceDrawer(val settingsSection: SettingsSectionPage?=null) {
+    ACTIONS, MANAGE_SESSION, PANE_CONTROLS, PREFERENCES, APPEARANCE, FONT, ALERTS, ABOUT, NETWORK, SSH_KEYS,
+    NEOVIM, KEYBOARD, CONTROL, FORWARDS, SERVERS, ADD_SERVER, SCAN_SERVER, PANES, ALL_PANES, NEW_SESSION,
+    SETTINGS_DISPLAY(SettingsSectionPage.DISPLAY), SETTINGS_LAYOUT(SettingsSectionPage.LAYOUT),
+    SETTINGS_KEYBOARD(SettingsSectionPage.KEYBOARD), SETTINGS_CONNECTIONS(SettingsSectionPage.CONNECTIONS),
+    SETTINGS_FORWARDING(SettingsSectionPage.PORT_FORWARDING), SETTINGS_EXPERIMENTAL(SettingsSectionPage.EXPERIMENTAL),
 }
+
+private val wideSettingsSections=listOf(
+    WorkspaceDrawer.APPEARANCE to "Appearance",
+    WorkspaceDrawer.SETTINGS_DISPLAY to SettingsSectionPage.DISPLAY.title,
+    WorkspaceDrawer.FONT to "Font size",
+    WorkspaceDrawer.SETTINGS_LAYOUT to SettingsSectionPage.LAYOUT.title,
+    WorkspaceDrawer.SETTINGS_KEYBOARD to SettingsSectionPage.KEYBOARD.title,
+    WorkspaceDrawer.SETTINGS_CONNECTIONS to SettingsSectionPage.CONNECTIONS.title,
+    WorkspaceDrawer.SETTINGS_FORWARDING to SettingsSectionPage.PORT_FORWARDING.title,
+    WorkspaceDrawer.SETTINGS_EXPERIMENTAL to SettingsSectionPage.EXPERIMENTAL.title,
+    WorkspaceDrawer.ABOUT to "About Rexling",
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun RexWorkspace(model: RexModel,client: RexConnection,requestLocalNetwork: LocalNetworkRequest,
@@ -336,6 +377,7 @@ private enum class WorkspaceDrawer {
     var endpoint by rememberSaveable {mutableStateOf(client.savedEndpoint)}
     var drawers by rememberSaveable {mutableStateOf(emptyList<WorkspaceDrawer>())}
     val drawer=drawers.lastOrNull()
+    val fullPagePreferences=drawers.firstOrNull()==WorkspaceDrawer.PREFERENCES
     val drawerState=rememberSaveableStateHolder()
     fun pushDrawer(child: WorkspaceDrawer) {if(drawers.lastOrNull()!=child) drawers=drawers+child}
     fun popDrawer() {
@@ -349,9 +391,9 @@ private enum class WorkspaceDrawer {
     }
     var connectionError by remember {mutableStateOf<String?>(null)}
     var closeTarget by remember {mutableStateOf<TerminalCloseTarget?>(null)}
-    var sidebarRenameSession by remember {mutableStateOf<SessionTarget?>(null)}
-    var sidebarCloseSession by remember {mutableStateOf<SessionTarget?>(null)}
-    var sidebarRenameTab by remember {mutableStateOf<SidebarTabTarget?>(null)}
+    var renameSessionTarget by remember {mutableStateOf<SessionTarget?>(null)}
+    var closeSessionTarget by remember {mutableStateOf<SessionTarget?>(null)}
+    var renameTab by remember {mutableStateOf<TabRenameRequest?>(null)}
     var sidebarCloseTab by remember {mutableStateOf<SidebarTabTarget?>(null)}
     var terminalView by remember {mutableStateOf<TerminalView?>(null)}
     val context=LocalContext.current
@@ -638,8 +680,9 @@ private enum class WorkspaceDrawer {
     val chosenBlock=blocks.firstOrNull {it.id==chosen}
     val paneTitle=if(model.servers.isEmpty()) stringResource(R.string.app_name) else
         (state.programs[chosen] ?: ProgramIdentity.Loading).paneTitle(chosenBlock?.label.orEmpty(),state.titles[chosen].orEmpty())
-    val workspaceBackdrop=rememberBackdropCapture(drawer!=null || model.activityVisible || dockFloatingPane!=null || closeTarget!=null || sidebarRenameTab!=null || sidebarCloseTab!=null || sidebarRenameSession!=null || sidebarCloseSession!=null)
-    val sidebarDrawerVisible=compactSidebar && sidebarOpen && blocks.isNotEmpty()
+    val workspaceBackdrop=rememberBackdropCapture((drawer!=null && !fullPagePreferences) || model.activityVisible || dockFloatingPane!=null || closeTarget!=null || renameTab!=null || sidebarCloseTab!=null || renameSessionTarget!=null || closeSessionTarget!=null)
+    val sidebarDrawerVisible=sidebarOpen && (!tabLayout.side || compactSidebar && blocks.isNotEmpty())
+    val sidebarSide=if(tabLayout.side) tabLayout.position else TabBarPosition.LEFT
     if((workspaceBackdrop || sidebarDrawerVisible) && tiles!=null) DisposableEffect(client) {
         client.setMirrorObscured(true)
         onDispose {client.setMirrorObscured(false)}
@@ -657,9 +700,12 @@ private enum class WorkspaceDrawer {
         .takeIf {keyboardHeader && !model.immersiveStatusBar}
     val contentInsets=if(headerStatusInsets!=null) workspaceInsets.only(WindowInsetsSides.Horizontal) else workspaceInsets
     val tabActions: @Composable (Boolean,Boolean)->Unit={vertical,sidebar->
-        TerminalActions(state.connected && state.selectedSession.isNotBlank(),model.connectedCount>0,
+        TerminalActions(model.servers.isNotEmpty(),model.connectedCount>0,
             {sidebarOpen=false;model.showActivity(true)},
-            {pushDrawer(WorkspaceDrawer.TABS)},
+            {
+                sidebarOpen=true
+                if(keyboardVisible) terminalView?.hideKeyboard()
+            },
             attentionCount=activityBadges.elsewhere,vertical=vertical,showSwitcher=!sidebar,keyboard=keyboardAction)
     }
     val railBackdrop=remember(tabLayout.position) {PaneSwipeBackdrop(tabLayout.position)}
@@ -672,12 +718,16 @@ private enum class WorkspaceDrawer {
             model.connectServer(server.id,onPermissionRequired={requestLocalNetwork({}, {})})
             pushDrawer(WorkspaceDrawer.NEW_SESSION)
         },
-        manageHosts={sidebarOpen=false;pushDrawer(WorkspaceDrawer.SERVERS)},
         moveTab=model::moveSidebarTab,
-        renameSession={target->sidebarOpen=false;model.clearSessionActionError();sidebarRenameSession=target},
-        closeSession={target->sidebarOpen=false;model.clearSessionActionError();sidebarCloseSession=target},
+        renameSession={target->sidebarOpen=false;model.clearSessionActionError();renameSessionTarget=target},
+        closeSession={target->sidebarOpen=false;model.clearSessionActionError();closeSessionTarget=target},
         tabActions={target->listOf(
-            SwitcherRowAction("Rename tab",ChromeIcon.EDIT) {sidebarOpen=false;sidebarRenameTab=target},
+            SwitcherRowAction("Rename tab",ChromeIcon.EDIT) {
+                sidebarOpen=false
+                renameTab=TabRenameRequest(TerminalRenameTarget(target.tab.id,target.tab.id,true,target.tab.label)) {
+                    model.editSidebarTab(target,it)
+                }
+            },
             SwitcherRowAction("Close tab",ChromeIcon.CLOSE,enabled=target.tab.blocks!=null,destructive=true) {
                 sidebarOpen=false;sidebarCloseTab=target
             },
@@ -691,12 +741,12 @@ private enum class WorkspaceDrawer {
         }
         TerminalTabRail(windows,activeWindowId,state.connected&&!state.creating&&!changingSession,
             {id->sidebarOpen=false;client.selectWindow(id)},client::tabPrograms,client::tabPaneIndex,
-            tabLayout.position,railStyle,paneTitle={w,pane->state.titles[w.blocks.getOrNull(pane)?.id].orEmpty()},paneWorking={w->w.blocks.any {it.id in state.workingBlocks}},
+            sidebarSide,railStyle,paneTitle={w,pane->state.titles[w.blocks.getOrNull(pane)?.id].orEmpty()},paneWorking={w->w.blocks.any {it.id in state.workingBlocks}},
             onClose={sidebarOpen=false;closeTarget=closeTabTarget(it)},onMove=client::moveTab,reorderKey=displayedSession,
             paneProgress={w->state.terminalProgress[w.blocks.getOrNull(client.tabPaneIndex(w))?.id] ?: w.blocks.mapNotNull {state.terminalProgress[it.id]}.firstOrNull()},
             tabAttention={w->activityBadges.tabs[w.id] ?: 0},animateWorking=!workspaceBackdrop,
             onStyle={style->
-                if(compactSidebar) {
+                if(compactSidebar || !tabLayout.side) {
                     sidebarOpen=style==TabRailStyle.TITLES
                     if(sidebarOpen && keyboardVisible) terminalView?.hideKeyboard()
                 } else model.changeTabLayout(tabWidth.first,tabLayout.copy(style=style))
@@ -714,15 +764,17 @@ private enum class WorkspaceDrawer {
             tabActions(railStyle==TabRailStyle.ICONS,true)
         }
     }
-    SidebarWorkspace(tabLayout.position,sidebarDrawerVisible,{sidebarOpen=false},drawer=tabRail) {
-    Surface(Modifier.fillMaxSize().then(if(workspaceBackdrop) Modifier.captureHaze(workspaceHaze) else Modifier),color=MaterialTheme.colorScheme.background) {
+    SidebarWorkspace(sidebarSide,sidebarDrawerVisible,{sidebarOpen=false},drawer=tabRail) {
+    Surface(Modifier.fillMaxSize().then(if(workspaceBackdrop) Modifier.captureHaze(workspaceHaze) else Modifier)
+        .then(if(fullPagePreferences) Modifier.semantics {hideFromAccessibility()} else Modifier),
+        color=MaterialTheme.colorScheme.background) {
         // The bottom navigation inset (the gesture handle) is left to the lowest element, so it can
         // extend its background to the screen edge. imePadding consumes the keyboard first, so
         // that element's navigation padding shrinks to nothing as the keyboard opens.
         Column(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).imePadding()
             .then(if(panelShown) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)))) {
             SessionHeader(sessionStrip,currentSessionKey,state.connected,model.sessionTargets.isNotEmpty(),
-                blocks.map {state.programs[it.id] ?: ProgramIdentity.Loading},blocks.indexOfFirst {it.id==chosen}.coerceAtLeast(0),{pushDrawer(WorkspaceDrawer.SESSIONS)},model::selectSessionTarget,model::jumpLastSession,
+                blocks.map {state.programs[it.id] ?: ProgramIdentity.Loading},blocks.indexOfFirst {it.id==chosen}.coerceAtLeast(0),null,model::selectSessionTarget,model::jumpLastSession,
                 serverIcons=model.sessionTargets.associate {it.key to it.server.icon}+(currentSessionKey to model.activeServer.icon),
                 working=chosen in state.workingBlocks,title=paneTitle,directory=state.directories[chosen].orEmpty(),collapseForIme=keyboardInsets.takeIf {keyboardHeader},
                 alwaysCompact=compactHeaderMode==CompactHeaderMode.ALWAYS,
@@ -739,16 +791,16 @@ private enum class WorkspaceDrawer {
                     if(model.servers.isEmpty() || (!connectionRequested && state.phase=="disconnected" && !client.hasScreen)) {
                         Surface(Modifier.padding(12.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface) {
                             if(model.servers.isEmpty()) EmptyServerContent(onAdd={pushDrawer(WorkspaceDrawer.ADD_SERVER)},onScan={pushDrawer(WorkspaceDrawer.SCAN_SERVER)}) else Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                                Text(stringResource(R.string.app_name),fontWeight=FontWeight.Bold,fontSize=20.sp)
-                                Text(stringResource(R.string.app_subtitle),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.app_name),style=SettingsType.title)
+                                Text(stringResource(R.string.app_subtitle),style=SettingsType.row,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("Connect over Tailscale",fontWeight=FontWeight.SemiBold)
                                 OutlinedTextField(endpoint,{endpoint=it},Modifier.fillMaxWidth(),label={Text("Rex server URL")},singleLine=true,
                                     keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),shape=RoundedCornerShape(12.dp))
-                                connectionError?.let {Text(it,color=MaterialTheme.colorScheme.error,fontSize=11.sp)}
+                                connectionError?.let {Text(it,color=MaterialTheme.colorScheme.error,style=SettingsType.detail)}
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     Button(onClick={connectionError=model.connect(endpoint) {requestLocalNetwork({}, {})}},
                                         enabled=endpoint.isNotBlank()){Text("Connect")}
-                                    TextButton(onClick={pushDrawer(WorkspaceDrawer.SERVERS)}) {Text("Remote Hosts")}
+                                    TextButton(onClick={pushDrawer(WorkspaceDrawer.SERVERS)}) {Text("Remote hosts")}
                                     TextButton(onClick={model.previewServer(model.activeServerId)}){Text("Try preview")}
                                 }
                             }
@@ -758,7 +810,7 @@ private enum class WorkspaceDrawer {
                         EmptySessionContent(model.activeServer.label,ready,{pushDrawer(WorkspaceDrawer.NEW_SESSION)},Modifier.weight(1f).fillMaxWidth())
                     }
                     if(state.error.isNotBlank() && !showConnectionNotice) Text(state.error,Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(10.dp),
-                        color=MaterialTheme.colorScheme.onErrorContainer,fontSize=11.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+                        color=MaterialTheme.colorScheme.onErrorContainer,style=SettingsType.detail,maxLines=3,overflow=TextOverflow.Ellipsis)
                     if(blocks.isNotEmpty()) Row(Modifier.weight(1f).fillMaxWidth()
                         .then(if(swipeBackdrop==null) Modifier else Modifier.clipToBounds())) {
                         if(tabLayout.position==TabBarPosition.LEFT) tabRail(null,null)
@@ -874,7 +926,7 @@ private enum class WorkspaceDrawer {
                     } else Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp),contentAlignment=Alignment.Center) {
                         if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,host=model.activeServer)
                         else if(state.connected || !connectionRequested) Text(if(state.connected) "Choose a session, or start a new one." else "Your terminals, anywhere.",
-                            fontFamily=MonoUi,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            fontFamily=MonoUi,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if(state.connected || state.phase=="preview" || client.hasScreen) {
                         WorkspaceBottomBar(model,client,state,windows,activeWindowId,displayedSession,
@@ -909,7 +961,77 @@ private enum class WorkspaceDrawer {
     FileDownloadDialogs(model.downloads) {action->
         withUploadNetwork(action) {model.downloads.notice="Allow local network access to download from this server."}
     }
-    if(drawer!=null) CompositionLocalProvider(LocalNestedDrawer provides (drawers.size>1)) {
+    val settingsContent: @Composable (WorkspaceDrawer,()->Unit)->Unit={drawer,onBack->
+        CompositionLocalProvider(
+            LocalNestedDrawer provides (drawers.size>1),
+            LocalFullPageSettings provides true,
+        ) {
+            drawerState.SaveableStateProvider(drawer.name) {
+                if(drawer==WorkspaceDrawer.SSH_KEYS) SshKeysSheet(onClose=onBack,hazeState=workspaceHaze)
+                if(drawer==WorkspaceDrawer.NETWORK) NetworkSheet(model.activeServer,state.connected,hazeState=workspaceHaze,
+                    backgroundConnectionMinutes=model.backgroundConnectionMinutes,onBackgroundConnectionMinutes=model::changeBackgroundConnectionMinutes) {onBack()}
+                if(drawer==WorkspaceDrawer.PREFERENCES || drawer.settingsSection!=null) PreferencesPage({pushDrawer(WorkspaceDrawer.APPEARANCE)},{pushDrawer(WorkspaceDrawer.FONT)},{pushDrawer(WorkspaceDrawer.ALERTS)},{pushDrawer(WorkspaceDrawer.ABOUT)},
+                    onNetwork={pushDrawer(WorkspaceDrawer.NETWORK)},onSshKeys={pushDrawer(WorkspaceDrawer.SSH_KEYS)},onClose=onBack,shortcutGesture=model.shortcutGesture,onShortcutGesture=model::changeShortcutGesture,
+                    onNeovim={pushDrawer(WorkspaceDrawer.NEOVIM)},arrowJoystickEnabled=model.arrowJoystickEnabled,onArrowJoystick=model::changeArrowJoystick,
+                    enterSubmits=model.enterSubmits,onEnterSubmits=model::changeEnterSubmits,
+                    hideKeyboardAfterSending=model.hideKeyboardAfterSending,onHideKeyboardAfterSending=model::changeHideKeyboardAfterSending,
+                    separateSendAndNewline=model.separateSendAndNewline,onSeparateSendAndNewline=model::changeSeparateSendAndNewline,
+                    toolbarWithKeyboardOnly=model.toolbarWithKeyboardOnly,onToolbarWithKeyboardOnly=model::changeToolbarWithKeyboardOnly,
+                    toolbarSystemColors=model.toolbarSystemColors,onToolbarSystemColors=model::changeToolbarSystemColors,
+                    compactHeaderMode=model.compactHeaderMode,onCompactHeaderMode=model::changeCompactHeaderMode,
+                    immersiveStatusBar=model.immersiveStatusBar,onImmersiveStatusBar=model::changeImmersiveStatusBar,
+                    appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,
+                    tabLayouts=model.tabLayouts,tabWidth=tabWidth,onTabLayout=model::changeTabLayout,
+                    paneLayouts=model.paneLayouts,paneOrientation=paneOrientation,onPaneLayout=model::changePaneLayout,
+                    paneIndicatorStyle=model.paneIndicatorStyle,onPaneIndicatorStyle=model::changePaneIndicatorStyle,
+                    codexTitleAttention=model.experimentalCodexAttention,onCodexTitleAttention=model::changeCodexAttention,
+                    minimizeFloatingPanes=model.minimizeFloatingPanes,onMinimizeFloatingPanes=model::changeMinimizeFloatingPanes,
+                    keepScreenAwake=model.keepScreenAwake,onKeepScreenAwake=model::changeKeepScreenAwake,onToolbar={pushDrawer(WorkspaceDrawer.KEYBOARD)},onControlItems={pushDrawer(WorkspaceDrawer.CONTROL)},
+                    section=drawer.settingsSection)
+                if(drawer==WorkspaceDrawer.CONTROL) ControlShortcutsSheet(model.controlItems,model::saveControlShortcuts,onClose=onBack,hazeState=workspaceHaze)
+                if(drawer==WorkspaceDrawer.KEYBOARD) KeyboardToolbarSheet(model.toolbarKeys,model::changeToolbar,onClose=onBack,hazeState=workspaceHaze)
+                if(drawer==WorkspaceDrawer.NEOVIM) NeovimShortcutsSheet(model.neovimShortcuts,model::saveNeovimShortcuts,onClose=onBack,
+                    enabled=model.neovimShortcutsEnabled,onEnabled=model::enableNeovimShortcuts,
+                    layout=model.neovimShortcutLayout,onLayout=model::changeNeovimShortcutLayout,effect=model.neovimShortcutEffect,onEffect=model::changeNeovimShortcutEffect,
+                    hapticsEnabled=model.neovimShortcutHaptics,onHaptics=model::changeNeovimShortcutHaptics,hazeState=workspaceHaze)
+                if(drawer==WorkspaceDrawer.ABOUT) AboutSheet(hazeState=workspaceHaze) {onBack()}
+                if(drawer==WorkspaceDrawer.ALERTS) BackgroundAlertsDialog(model,hazeState=workspaceHaze) {onBack()}
+                if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),
+                    model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
+                    onGlassEffects=model::changeGlassEffects,noticeGlassPreset=model.noticeGlassPreset,
+                    onNoticeGlassPreset=model::changeNoticeGlassPreset) {onBack()}
+                if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {onBack()}
+            }
+        }
+    }
+    if(fullPagePreferences && drawer!=null) {
+        if(tabWidth.first==TabWidthClass.WIDE) {
+            val section=when(val destination=drawers.getOrNull(1)) {
+                WorkspaceDrawer.KEYBOARD,WorkspaceDrawer.CONTROL,WorkspaceDrawer.NEOVIM->WorkspaceDrawer.SETTINGS_KEYBOARD
+                WorkspaceDrawer.NETWORK,WorkspaceDrawer.SSH_KEYS,WorkspaceDrawer.ALERTS->WorkspaceDrawer.SETTINGS_CONNECTIONS
+                else->destination ?: WorkspaceDrawer.APPEARANCE
+            }
+            val detail=if(drawer==WorkspaceDrawer.PREFERENCES) section else drawer
+            val child=detail!=section
+            WideSettingsPage(wideSettingsSections,section,child,onSelect={selected->
+                if(detail!=selected) {
+                    drawers.drop(1).forEach {drawerState.removeState(it.name)}
+                    drawers=listOf(WorkspaceDrawer.PREFERENCES,selected)
+                }
+            },onClose=::closeDrawers) {
+                settingsContent(detail) {
+                    if(!child) closeDrawers()
+                    else if(drawers.size>2) popDrawer()
+                    else {
+                        drawerState.removeState(detail.name)
+                        drawers=listOf(WorkspaceDrawer.PREFERENCES,section)
+                    }
+                }
+            }
+        } else {
+            settingsContent(drawer,::popDrawer)
+        }
+    } else if(drawer!=null) CompositionLocalProvider(LocalNestedDrawer provides (drawers.size>1)) {
         drawerState.SaveableStateProvider(drawer.name) {
             if(drawer==WorkspaceDrawer.ACTIONS) {
                 val showProgramResume=ready && chosenBlock!=null && chosen==liveBlock && state.supportsProgramResume
@@ -953,23 +1075,51 @@ private enum class WorkspaceDrawer {
                             model.changeAppearance(if(palette.dark) Appearance.LIGHT else Appearance.DARK)
                         },
                     ),
-                    actions=listOf(
-                        TerminalDrawerAction("New session",ChromeIcon.ADD,enabled=ready,opensDrawer=true) {pushDrawer(WorkspaceDrawer.NEW_SESSION)},
-                        TerminalDrawerAction("Port forwarding",ChromeIcon.PORT_FORWARD,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)},
-                        TerminalDrawerAction("Remote Hosts · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)},
-                        TerminalDrawerAction("Refresh sessions",ChromeIcon.REFRESH,enabled=state.connected) {client.refresh()},
-                    ),
-                    onPreferences={
-                        closeDrawers()
-                        pushDrawer(WorkspaceDrawer.PREFERENCES)
+                    actions=buildList {
+                        add(TerminalDrawerAction("Settings",ChromeIcon.SETTINGS,opensDrawer=true) {
+                            terminalView?.hideKeyboard()
+                            closeDrawers()
+                            pushDrawer(WorkspaceDrawer.PREFERENCES)
+                            if(tabWidth.first==TabWidthClass.WIDE) pushDrawer(WorkspaceDrawer.APPEARANCE)
+                        })
+                        add(TerminalDrawerAction("Port forwarding",ChromeIcon.PORT_FORWARD,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)})
+                        add(TerminalDrawerAction("Remote hosts · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)})
+                        if(!tabLayout.side) {
+                            add(TerminalDrawerAction("New tab",ChromeIcon.ADD_CIRCLE,enabled=ready && displayedSession.isNotBlank(),run=client::createTab))
+                            if(window!=null) add(TerminalDrawerAction("Rename tab",ChromeIcon.EDIT,enabled=ready) {
+                                renameTab=TabRenameRequest(TerminalRenameTarget(window.id,window.id,true,window.label)) {label->
+                                    client.editTerminal(displayedSession,window.id,window.id,"rename_tab",label=label)
+                                }
+                            })
+                        }
                     },
-                    onPaneControls=if(ready && window!=null && chosenBlock!=null) ({pushDrawer(WorkspaceDrawer.PANE_CONTROLS)}) else null,
+                    onManageSession={pushDrawer(WorkspaceDrawer.MANAGE_SESSION)},
+                    onManagePanes=if(ready && window!=null && chosenBlock!=null) ({pushDrawer(WorkspaceDrawer.PANE_CONTROLS)}) else null,
                     showProgramResume=showProgramResume,
                     programResume=state.programResume,
                     onClosePane=chosenBlock?.takeIf {ready}?.let {block-> {closeTarget=closePaneTarget(block)} },
                     onDismiss=::popDrawer,
                     hazeState=workspaceHaze,
                 )
+            }
+            if(drawer==WorkspaceDrawer.MANAGE_SESSION) {
+                val currentSession=model.sessionTargets.firstOrNull {it.key==currentSessionKey}
+                val canEditSession=ready && currentSession!=null &&
+                    model.renamingSessionKey.isBlank() && model.closingSessionKey.isBlank()
+                TerminalActionGroupDrawer("Manage session","Close manage session",listOf(
+                    TerminalDrawerAction("New session",ChromeIcon.ADD,enabled=ready,opensDrawer=true) {
+                        pushDrawer(WorkspaceDrawer.NEW_SESSION)
+                    },
+                    TerminalDrawerAction("Rename session",ChromeIcon.EDIT,enabled=canEditSession) {
+                        model.clearSessionActionError()
+                        renameSessionTarget=currentSession
+                    },
+                    TerminalDrawerAction("Refresh sessions",ChromeIcon.REFRESH,enabled=state.connected) {client.refresh()},
+                    TerminalDrawerAction("Close session",ChromeIcon.CLOSE,enabled=canEditSession,destructive=true) {
+                        model.clearSessionActionError()
+                        closeSessionTarget=currentSession
+                    },
+                ),::popDrawer,::closeDrawers,workspaceHaze,subtitle=currentSession?.session?.label)
             }
             if(drawer==WorkspaceDrawer.PANE_CONTROLS) {
                 val paneActions=buildList {
@@ -1003,41 +1153,13 @@ private enum class WorkspaceDrawer {
                         if(activeFloating!=null) {
                             add(TerminalDrawerAction("Minimize floating pane",ChromeIcon.MINIMIZE) {minimizeFloating(chosen)})
                         }
-                        add(TerminalDrawerAction("Manage panes",ChromeIcon.SPLIT,opensDrawer=true) {
+                        add(TerminalDrawerAction("Pane list",ChromeIcon.SPLIT,opensDrawer=true) {
                             pushDrawer(WorkspaceDrawer.PANES)
                         })
                     }
                 }
-                PaneControlsDrawer(paneActions,::popDrawer,::closeDrawers,workspaceHaze)
+                TerminalActionGroupDrawer("Manage panes","Close manage panes",paneActions,::popDrawer,::closeDrawers,workspaceHaze)
             }
-            if(drawer==WorkspaceDrawer.SSH_KEYS) SshKeysSheet(onClose=::popDrawer,hazeState=workspaceHaze)
-            if(drawer==WorkspaceDrawer.NETWORK) NetworkSheet(model.activeServer,state.connected,hazeState=workspaceHaze,
-                backgroundConnectionMinutes=model.backgroundConnectionMinutes,onBackgroundConnectionMinutes=model::changeBackgroundConnectionMinutes) {popDrawer()}
-            if(drawer==WorkspaceDrawer.PREFERENCES) PreferencesSheet({pushDrawer(WorkspaceDrawer.APPEARANCE)},{pushDrawer(WorkspaceDrawer.FONT)},{pushDrawer(WorkspaceDrawer.ALERTS)},{pushDrawer(WorkspaceDrawer.ABOUT)},
-                onNetwork={pushDrawer(WorkspaceDrawer.NETWORK)},onSshKeys={pushDrawer(WorkspaceDrawer.SSH_KEYS)},onClose=::popDrawer,shortcutGesture=model.shortcutGesture,onShortcutGesture=model::changeShortcutGesture,
-                onNeovim={pushDrawer(WorkspaceDrawer.NEOVIM)},arrowJoystickEnabled=model.arrowJoystickEnabled,onArrowJoystick=model::changeArrowJoystick,
-                enterSubmits=model.enterSubmits,onEnterSubmits=model::changeEnterSubmits,
-                hideKeyboardAfterSending=model.hideKeyboardAfterSending,onHideKeyboardAfterSending=model::changeHideKeyboardAfterSending,
-                separateSendAndNewline=model.separateSendAndNewline,onSeparateSendAndNewline=model::changeSeparateSendAndNewline,
-                toolbarWithKeyboardOnly=model.toolbarWithKeyboardOnly,onToolbarWithKeyboardOnly=model::changeToolbarWithKeyboardOnly,
-                toolbarSystemColors=model.toolbarSystemColors,onToolbarSystemColors=model::changeToolbarSystemColors,
-                compactHeaderMode=model.compactHeaderMode,onCompactHeaderMode=model::changeCompactHeaderMode,
-                immersiveStatusBar=model.immersiveStatusBar,onImmersiveStatusBar=model::changeImmersiveStatusBar,
-                appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,
-                tabLayouts=model.tabLayouts,tabWidth=tabWidth,onTabLayout=model::changeTabLayout,
-                paneLayouts=model.paneLayouts,paneOrientation=paneOrientation,onPaneLayout=model::changePaneLayout,
-                paneIndicatorStyle=model.paneIndicatorStyle,onPaneIndicatorStyle=model::changePaneIndicatorStyle,
-                codexTitleAttention=model.experimentalCodexAttention,onCodexTitleAttention=model::changeCodexAttention,
-                minimizeFloatingPanes=model.minimizeFloatingPanes,onMinimizeFloatingPanes=model::changeMinimizeFloatingPanes,
-                keepScreenAwake=model.keepScreenAwake,onKeepScreenAwake=model::changeKeepScreenAwake,onToolbar={pushDrawer(WorkspaceDrawer.KEYBOARD)},onControlItems={pushDrawer(WorkspaceDrawer.CONTROL)},hazeState=workspaceHaze)
-            if(drawer==WorkspaceDrawer.CONTROL) ControlShortcutsSheet(model.controlItems,model::saveControlShortcuts,onClose=::popDrawer,hazeState=workspaceHaze)
-            if(drawer==WorkspaceDrawer.KEYBOARD) KeyboardToolbarSheet(model.toolbarKeys,model::changeToolbar,onClose=::popDrawer,hazeState=workspaceHaze)
-            if(drawer==WorkspaceDrawer.NEOVIM) NeovimShortcutsSheet(model.neovimShortcuts,model::saveNeovimShortcuts,onClose=::popDrawer,
-                enabled=model.neovimShortcutsEnabled,onEnabled=model::enableNeovimShortcuts,
-                layout=model.neovimShortcutLayout,onLayout=model::changeNeovimShortcutLayout,effect=model.neovimShortcutEffect,onEffect=model::changeNeovimShortcutEffect,
-                hapticsEnabled=model.neovimShortcutHaptics,onHaptics=model::changeNeovimShortcutHaptics,hazeState=workspaceHaze)
-            if(drawer==WorkspaceDrawer.ABOUT) AboutSheet(hazeState=workspaceHaze) {popDrawer()}
-            if(drawer==WorkspaceDrawer.ALERTS) BackgroundAlertsDialog(model,hazeState=workspaceHaze) {popDrawer()}
             if(drawer==WorkspaceDrawer.FORWARDS) PortForwardSheet(model.forwardServers(),model.activeServerId,workspaceHaze,onClose=::popDrawer,onStart={id->
                 val saved=PortForwards.items.firstOrNull {it.id==id}
                 val target=model.forwardServers().firstOrNull {it.profile.id==saved?.serverId && it.profile.endpoint==saved.endpoint}
@@ -1050,44 +1172,31 @@ private enum class WorkspaceDrawer {
             if(drawer==WorkspaceDrawer.ADD_SERVER || drawer==WorkspaceDrawer.SCAN_SERVER)
                 ServerEditor(null,onClose=::popDrawer,requestLocalNetwork=requestLocalNetwork,scanOnOpen=drawer==WorkspaceDrawer.SCAN_SERVER,hazeState=workspaceHaze,
                 onSave={label,url,icon->model.saveServer(null,label,url,icon)})
-            // One drawer for sessions, tabs and panes; each entry point opens it on its own page.
-            if(drawer in setOf(WorkspaceDrawer.SESSIONS,WorkspaceDrawer.TABS,WorkspaceDrawer.PANES)) {
-                val allPanesOpen=rememberSaveable {mutableStateOf(false)}
-                TabPaneSwitcher(windows,window?.id.orEmpty(),chosen,
-                state.programs,state.titles,state.directories,client::tabPaneIndex,ready,
-                canCreateTab=ready && state.selectedSession.isNotBlank(),canCreatePane=ready && state.selectedSession.isNotBlank(),
-                onTab={closeDrawers();client.selectWindow(it)},onPane={closeDrawers();openPane(it)},
-                onNewTab={closeDrawers();client.createTab()},onNewPane={anchor,split->
-                    closeDrawers();client.createPane(split,anchor,keepTiled=allowFloatingOverlay && tiles!=null && floating.any {it.id==anchor})
-                },
-                onCloseTab={closeDrawers();closeTarget=closeTabTarget(it)},onClosePane={closeDrawers();closeTarget=closePaneTarget(it)},
-                onClose=::popDrawer,initialPage=if(drawer==WorkspaceDrawer.PANES) 1 else 0,onMoveTab=client::moveTab,onMovePane=client::movePane,reorderKey=currentSessionKey,
-                onRenameTab={tab,label->client.editTerminal(displayedSession,tab,tab,"rename_tab",label=label)},
-                onRenamePane={tab,id,label->client.editTerminal(displayedSession,tab,id,"rename_pane",label=label)},
-                onFloatPane={tab,id->client.editTerminal(displayedSession,tab,id,"float_pane")},
-                onDockPane={tab,id,anchor,split->client.editTerminal(displayedSession,tab,id,"dock_pane",anchor=anchor,split=split)},error=state.error,hazeState=workspaceHaze,
-                sessions=SwitcherSessions(model.sessionTargets.size,
-                    model.sessionTargets.firstOrNull {it.key==currentSessionKey}?.let {"${it.session.label} · ${it.server.label}"}.orEmpty(),
-                    onShown=model::refreshSessionDetails,
-                    onBack=if(allPanesOpen.value) ({allPanesOpen.value=false}) else null) {
-                    SessionsPage(model.sessionTargets,currentSessionKey,model.lastSessionKey,ready,model.closingSessionKey.ifBlank {model.renamingSessionKey},model.sessionActionError,model::closeSession,model::renameSession,
-                        onSelect={closeDrawers();model.selectSessionTarget(it)},onNew={pushDrawer(WorkspaceDrawer.NEW_SESSION)},
-                        allPanesOpen=allPanesOpen,hazeState=workspaceHaze,
-                        allPanes={back->
-                            DisposableEffect(model) {
-                                model.showPaneCatalog(true)
-                                onDispose {model.showPaneCatalog(false)}
-                            }
-                            AllPanesPage(model.paneCatalogSources,model.activeServerId,displayedSession,chosen,back,model::refreshPaneCatalog) {target->
-                                model.openCatalogPane(target).also {opened->if(opened) closeDrawers()}
-                            }
-                        })
-                },openSessions=drawer==WorkspaceDrawer.SESSIONS)
+            if(drawer==WorkspaceDrawer.PANES) {
+                ManagePanesDrawer(window,chosen,state.programs,state.titles,state.directories,ready,
+                    canCreatePane=ready && state.selectedSession.isNotBlank(),
+                    onPane={closeDrawers();openPane(it)},
+                    onNewPane={anchor,split->
+                        closeDrawers()
+                        client.createPane(split,anchor,keepTiled=allowFloatingOverlay && tiles!=null && floating.any {it.id==anchor})
+                    },
+                    onClosePane={closeDrawers();closeTarget=closePaneTarget(it)},
+                    onClose=::popDrawer,onMovePane=client::movePane,reorderKey=currentSessionKey,
+                    onRenamePane={tab,id,label->client.editTerminal(displayedSession,tab,id,"rename_pane",label=label)},
+                    onFloatPane={tab,id->client.editTerminal(displayedSession,tab,id,"float_pane")},
+                    onDockPane={tab,id,anchor,split->client.editTerminal(displayedSession,tab,id,"dock_pane",anchor=anchor,split=split)},
+                    error=state.error,hazeState=workspaceHaze,onAllPanes={pushDrawer(WorkspaceDrawer.ALL_PANES)})
             }
-            if(drawer==WorkspaceDrawer.APPEARANCE) AppearanceSheet(model.appearance,model.themes,model.theme(false),model.theme(true),
-                model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
-                onGlassEffects=model::changeGlassEffects) {popDrawer()}
-            if(drawer==WorkspaceDrawer.FONT) FontSizeDialog(model.fontSizes,tabWidth.first,model::changeFontSize,hazeState=workspaceHaze) {popDrawer()}
+            if(drawer==WorkspaceDrawer.ALL_PANES) {
+                DisposableEffect(model) {
+                    model.showPaneCatalog(true)
+                    onDispose {model.showPaneCatalog(false)}
+                }
+                AllPanesDrawer(model.paneCatalogSources,model.activeServerId,displayedSession,chosen,
+                    onBack=::popDrawer,onRefresh=model::refreshPaneCatalog,hazeState=workspaceHaze) {target->
+                    model.openCatalogPane(target).also {opened->if(opened) closeDrawers()}
+                }
+            }
             if(drawer==WorkspaceDrawer.NEW_SESSION) NewSessionSheet(model.activeServer.label,ready,client::createSession,::popDrawer,::closeDrawers,workspaceHaze)
         }
     }
@@ -1101,31 +1210,30 @@ private enum class WorkspaceDrawer {
     LaunchedEffect(window?.layout,dockFloatingPane) {
         if(window?.layout?.any {it.id==dockFloatingPane && it.floating && !it.minimized}!=true) dockFloatingPane=null
     }
-    sidebarRenameSession?.let {target->
+    renameSessionTarget?.let {target->
         var submitted by remember(target.key) {mutableStateOf(false)}
         val busy=model.renamingSessionKey.isNotBlank() || model.closingSessionKey.isNotBlank()
         LaunchedEffect(submitted,busy,model.sessionActionError) {
             if(submitted && !busy) {
-                if(model.sessionActionError.isBlank()) sidebarRenameSession=null
+                if(model.sessionActionError.isBlank()) renameSessionTarget=null
                 submitted=false
             }
         }
         SessionRenameSheet(target,enabled=!busy,onSave={label->submitted=model.renameSession(target,label)},
-            onDismiss={sidebarRenameSession=null},hazeState=workspaceHaze,submitError=model.sessionActionError.takeIf {it.isNotBlank()})
+            onDismiss={renameSessionTarget=null},hazeState=workspaceHaze,submitError=model.sessionActionError.takeIf {it.isNotBlank()})
     }
-    sidebarCloseSession?.let {target->
+    closeSessionTarget?.let {target->
         var submitted by remember(target.key) {mutableStateOf(false)}
         val busy=model.closingSessionKey.isNotBlank() || model.renamingSessionKey.isNotBlank()
         LaunchedEffect(submitted,busy,model.sessionActionError) {
-            if(submitted && !busy && model.sessionActionError.isBlank()) sidebarCloseSession=null
+            if(submitted && !busy && model.sessionActionError.isBlank()) closeSessionTarget=null
         }
-        SessionCloseSheet(target,enabled=!busy,hazeState=workspaceHaze,onCancel={sidebarCloseSession=null},
+        SessionCloseSheet(target,enabled=!busy,hazeState=workspaceHaze,onCancel={closeSessionTarget=null},
             onConfirm={model.closeSession(target);submitted=true},
             error=model.sessionActionError.takeIf {submitted && it.isNotBlank()})
     }
-    sidebarRenameTab?.let {target->
-        TerminalRenameSheet(TerminalRenameTarget(target.tab.id,target.tab.id,true,target.tab.label),
-            enabled=true,onSave={model.editSidebarTab(target,it)},onClose={sidebarRenameTab=null},hazeState=workspaceHaze)
+    renameTab?.let {request->
+        TerminalRenameSheet(request.target,enabled=true,onSave=request.save,onClose={renameTab=null},hazeState=workspaceHaze)
     }
     sidebarCloseTab?.let {target->
         val local=target.session.key==currentSessionKey
@@ -1291,61 +1399,6 @@ private enum class WorkspaceDrawer {
 }
 
 private fun getClipboard(context: Context)=context.getSystemService(Context.CLIPBOARD_SERVICE)
-
-/** Sessions grouped by server, with search, New session, rename and close. A page of [TabPaneSwitcher]. */
-@Composable internal fun SessionsPage(targets: List<SessionTarget>,current: String,last: String,canCreate: Boolean,closing: String,error: String,onCloseSession: (SessionTarget)->Unit,onRenameSession: (SessionTarget,String)->Boolean,onSelect: (String)->Unit,onNew: ()->Unit,
-    allPanes: (@Composable (onBack: ()->Unit)->Unit)?=null,
-    allPanesOpen: MutableState<Boolean> = rememberSaveable {mutableStateOf(false)},hazeState: HazeState?=null) {
-    var search by rememberSaveable {mutableStateOf("")}
-    if(allPanesOpen.value && allPanes!=null) {
-        allPanes {allPanesOpen.value=false}
-        return
-    }
-    var closeTarget by remember {mutableStateOf<SessionTarget?>(null)}
-    var renameTarget by remember {mutableStateOf<SessionTarget?>(null)}
-    var revealedRow by remember(search) {mutableStateOf<String?>(null)}
-    val groups=remember(targets,current,search) {SessionCatalog.groups(targets,current,search)}
-    val scheme=MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            SwitcherSearchField(search,{search=it},"Find session…",Modifier.weight(1f))
-            if(allPanes!=null) TextButton(onClick={allPanesOpen.value=true},contentPadding=PaddingValues(horizontal=6.dp)) {
-                Text("All panes",style=SettingsType.paneDetail,maxLines=1)
-            }
-            SwitcherAddButton("New session",canCreate,onNew)
-        }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            if(groups.isEmpty()) item {Text(if(targets.isEmpty()) "No sessions yet" else "No matching sessions",Modifier.padding(vertical=16.dp),style=SettingsType.paneTitle,color=scheme.onSurfaceVariant)}
-            groups.forEach {group->
-                item(key="server:${group.server.id}") {
-                    Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                        ServerGlyph(group.server.icon,Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(group.server.label,Modifier.weight(1f),style=SettingsType.section,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(group.sessions.size.toString(),style=SettingsType.paneDetail,color=scheme.onSurfaceVariant)
-                    }
-                }
-                items(group.sessions,key={it.key}) {target->
-                    SessionRow(target,current==target.key,last==target.key,closing==target.key,
-                        onSelect={onSelect(target.key)},onClose={closeTarget=target},onRename={renameTarget=target},
-                        revealed=revealedRow==target.key,onReveal={open->
-                            if(open) revealedRow=target.key else if(revealedRow==target.key) revealedRow=null
-                        })
-                }
-            }
-        }
-        if(error.isNotBlank()) Text(error,Modifier.padding(horizontal=16.dp,vertical=4.dp),color=scheme.error,style=SettingsType.paneDetail)
-    }
-    renameTarget?.let {target->
-        SessionRenameSheet(target,closing.isBlank(),onSave={label->if(onRenameSession(target,label)) renameTarget=null},
-            onDismiss={renameTarget=null},hazeState=hazeState)
-    }
-    closeTarget?.let {target->
-        SessionCloseSheet(target,enabled=closing.isBlank(),hazeState=hazeState,onCancel={closeTarget=null},
-            onConfirm={closeTarget=null;onCloseSession(target)},nested=true)
-    }
-
-}
 
 @Composable private fun LiveTerminal(client: RexConnection,blocks: List<BlockItem>,chosen: String,liveBlock: String,
     programs: Map<String,ProgramIdentity>,controlled: Boolean,fontSize: Float,

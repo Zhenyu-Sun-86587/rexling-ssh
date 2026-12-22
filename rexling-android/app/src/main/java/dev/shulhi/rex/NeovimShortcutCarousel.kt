@@ -68,8 +68,8 @@ private val CarouselEdge=14.dp
 private val CarouselStripHeight=56.dp
 private val CarouselSetLabelOffset=35.dp
 private val CarouselSetPeek=5.dp
-private val CarouselTitleLine=15.sp
-private val CarouselKeyLine=13.sp
+private val CarouselTitleLine=SettingsType.row.lineHeight
+private val CarouselKeyLine=SettingsType.detail.lineHeight
 private fun carouselSelectedWidth(width: Dp)=minOf(116.dp,width*.44f)
 private fun carouselNeighborWidth(width: Dp)=minOf(72.dp,(width-carouselSelectedWidth(width)-20.dp).coerceAtLeast(0.dp)/2)
 private fun carouselPitch(width: Dp)=(carouselSelectedWidth(width)+carouselNeighborWidth(width))/2+3.dp
@@ -431,7 +431,7 @@ private class CarouselState(items: List<NeovimShortcut>) {
             .then(if(carousel.sets.size>1) Modifier.clickable(role=Role.Button,onClickLabel="Next set") {carousel.changeSet(1)} else Modifier)
             .padding(horizontal=10.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text(label,color=colors.onSurface,style=TextStyle(fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold),
+            Text(label,color=colors.onSurface,style=SettingsType.section,
                 maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
             if(carousel.sets.size>1) {
                 CarouselSetDots(carousel.sets.size,set,colors.onSurface.copy(alpha=.55f))
@@ -529,11 +529,11 @@ private fun carouselLabel(item: NeovimShortcut): String {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) {
                     val textStyle=TextStyle(platformStyle=PlatformTextStyle(includeFontPadding=false))
                     Text(carouselLabel(item),color=ink,
-                        style=textStyle.copy(fontSize=if(selected) 13.sp else 11.sp,lineHeight=CarouselTitleLine,
+                        style=textStyle.merge(SettingsType.row).copy(
                             fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Medium),
                         maxLines=1,overflow=TextOverflow.Ellipsis)
                     Text(item.keys,color=if(selected) ink.copy(alpha=.9f) else ink,
-                        style=textStyle.copy(fontFamily=MonoUi,fontSize=if(selected) 11.sp else 10.sp,lineHeight=CarouselKeyLine),
+                        style=textStyle.merge(SettingsType.detail).copy(fontFamily=MonoUi),
                         maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }

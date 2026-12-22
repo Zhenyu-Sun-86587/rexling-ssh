@@ -62,7 +62,7 @@ class ServerDrawerRowTest {
         }
         val shipyard=ui.onNodeWithContentDescription("Host Shipyard").assertIsSelected()
         val buildBox=ui.onNodeWithContentDescription("Host Build box")
-        val edit=ui.onNodeWithContentDescription("Edit Remote Host")
+        val edit=ui.onNodeWithContentDescription("Edit Remote host")
         val disconnect=ui.onNodeWithContentDescription("Disconnect host")
         edit.assertDoesNotExist()
         shipyard.swipeForSwitcherActions()

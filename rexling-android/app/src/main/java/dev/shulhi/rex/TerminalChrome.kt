@@ -67,7 +67,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.pager.PageSize
@@ -401,7 +400,7 @@ internal enum class CompactHeaderMode(val label: String) {
 @Composable internal fun SessionHeader(sessions: List<SessionItem>, selectedId: String,
     connected: Boolean, enabled: Boolean,
     programs: List<ProgramIdentity>, paneIndex: Int,
-    onSessions: ()->Unit, onSelect: (String)->Unit, onLast: ()->Unit, title: String="", working: Boolean=false, expanded: Boolean=false,
+    onSessions: (()->Unit)?, onSelect: (String)->Unit, onLast: ()->Unit, title: String="", working: Boolean=false, expanded: Boolean=false,
     serverIcons: Map<String,ServerIcon> = emptyMap(), collapseForIme: WindowInsets?=null, onHeaderHeightSaved: (Int)->Unit={},
     headerHaze: HazeState?=null,onHeaderOverlap: ((Int)->Unit)?=null,iconSlotWidth: androidx.compose.ui.unit.Dp=HeaderIconSlotWidth,
     topCutout: IntRect?=null,alwaysCompact: Boolean=false,directory: String="",
@@ -411,13 +410,13 @@ internal enum class CompactHeaderMode(val label: String) {
     val scheme=MaterialTheme.colorScheme
     val connectionStatus=if(connected) "Connected" else "Disconnected"
     val connectionTint=if(connected) scheme.primary else scheme.outline
-    val titleHeight=with(LocalDensity.current) {SettingsType.paneTitle.lineHeight.toDp()}
-    val sessionHeight=maxOf(17.dp,with(LocalDensity.current) {14.sp.toDp()})
+    val titleHeight=with(LocalDensity.current) {SettingsType.title.lineHeight.toDp()}
+    val sessionHeight=maxOf(17.dp,with(LocalDensity.current) {SettingsType.detail.lineHeight.toDp()})
     val lineStyle=androidx.compose.ui.text.TextStyle(
         platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false),
         lineHeightStyle=LineHeightStyle(LineHeightStyle.Alignment.Center,LineHeightStyle.Trim.None))
-    val headingStyle=lineStyle.merge(SettingsType.paneTitle).copy(fontWeight=FontWeight.Bold,letterSpacing=0.sp)
-    val contextStyle=lineStyle.copy(fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.sp,color=scheme.onSurfaceVariant)
+    val headingStyle=lineStyle.merge(SettingsType.title)
+    val contextStyle=lineStyle.merge(SettingsType.detail).copy(color=scheme.onSurfaceVariant)
     val titleBaseline=rememberTextMeasurer().measure("Ag",
         style=androidx.compose.material3.LocalTextStyle.current.merge(headingStyle),
         maxLines=1).firstBaseline.roundToInt()
@@ -489,7 +488,7 @@ internal enum class CompactHeaderMode(val label: String) {
             Spacer(Modifier.width(9.dp))
         }
         Column(Modifier.weight(1f).padding(top=4.dp,bottom=4.dp,start=if(expanded) 9.dp else 0.dp).then(if(expanded) Modifier else Modifier.combinedClickable(role=Role.Button,
-            onClickLabel="Open session drawer",onLongClick=onLast,onClick=onSessions)),verticalArrangement=Arrangement.Center) {
+            onClickLabel=if(onSessions!=null) "Open session drawer" else null,onLongClick=onLast,onClick={onSessions?.invoke()})),verticalArrangement=Arrangement.Center) {
             if(!expanded) {
                 Text(paneTitle,style=headingStyle,maxLines=1,
                     overflow=TextOverflow.Ellipsis,modifier=Modifier.fillMaxWidth().height(titleHeight).layout {measurable,constraints->
@@ -512,16 +511,15 @@ internal enum class CompactHeaderMode(val label: String) {
                             .border(1.dp,if(expanded && active) MaterialTheme.colorScheme.primary.copy(alpha=.5f) else Color.Transparent,RoundedCornerShape(19.dp))
                             .padding(horizontal=if(expanded) 9.dp else 0.dp).graphicsLayer { alpha=if(active || sessions.isEmpty()) 1f else .38f }
                             .then(if(expanded || (!active && item!=null)) Modifier.combinedClickable(
-                                onClick={if(active || item==null) onSessions() else onSelect(item.id)},onLongClick=onLast) else Modifier)
-                            .semantics { contentDescription=if(active || item==null) "Switch session" else "Session ${item.label}" },
+                                onClick={if(active || item==null) onSessions?.invoke() else onSelect(item.id)},onLongClick=onLast) else Modifier)
+                            .semantics { contentDescription=if((active || item==null) && onSessions!=null) "Switch session" else item?.let {"Session ${it.label}"} ?: "Sessions" },
                             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(expanded) 6.dp else 4.dp)) {
                             val serverIcon=serverIcons[item?.id] ?: ServerIcon.GLOBE
                             ServerGlyph(serverIcon,Modifier.size(if(expanded) 14.dp else 12.dp).semantics {
                                 contentDescription=serverIcon.label
                                 if(active || item==null) stateDescription=connectionStatus
                             },color=if(active || item==null) connectionTint else scheme.onSurfaceVariant)
-                            val style=if(expanded) contextStyle.copy(fontSize=12.sp,lineHeight=16.sp,
-                                fontWeight=FontWeight.Bold,color=scheme.onSurface) else contextStyle
+                            val style=if(expanded) lineStyle.merge(SettingsType.section).copy(color=scheme.onSurface) else contextStyle
                             HeaderContextLine(item?.label ?: if(connected) "Sessions" else "Connect",
                                 directory=directory.takeIf {active && !expanded}.orEmpty(),style=style,modifier=Modifier.weight(1f,fill=false))
                         }
@@ -538,7 +536,7 @@ internal enum class CompactHeaderMode(val label: String) {
             val session=sessions.getOrNull(selectedIndex)?.label.orEmpty()
             val serverIcon=serverIcons[selectedId] ?: ServerIcon.GLOBE
             Row(Modifier.weight(1f).heightIn(min=36.dp).padding(start=9.dp).combinedClickable(role=Role.Button,
-                onClickLabel="Open session drawer",onLongClick=onLast,onClick=onSessions),
+                onClickLabel=if(onSessions!=null) "Open session drawer" else null,onLongClick=onLast,onClick={onSessions?.invoke()}),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 ServerGlyph(serverIcon,Modifier.size(14.dp).semantics {
                     contentDescription=serverIcon.label
@@ -676,8 +674,7 @@ private val workingPhase by lazy {
     val contentWidths=remember(labels,index,measurer,textDensity) {
         val chrome=with(textDensity) {36.dp.roundToPx()+2*6.dp.roundToPx()+2.dp.roundToPx()}
         labels.mapIndexed {i,title->
-            val style=androidx.compose.ui.text.TextStyle(fontSize=12.sp,lineHeight=18.sp,letterSpacing=0.sp,
-                fontWeight=if(i==index) FontWeight.Bold else FontWeight.Normal,
+            val style=(if(i==index) SettingsType.section else SettingsType.row).copy(
                 platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false))
             (chrome+measurer.measure(title,style,maxLines=1,softWrap=false).size.width)/textDensity.density
         }
@@ -796,10 +793,11 @@ private val workingPhase by lazy {
                                         .semantics {testTag="Tab unread dot ${w.id}"})
                                 }
                             }
-                            if(showTitle) Text(title,Modifier.weight(1f,fill=false),fontSize=12.sp,lineHeight=18.sp,
-                                style=androidx.compose.ui.text.TextStyle(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)),fontWeight=if(active) FontWeight.Bold else FontWeight.Normal,
+                            if(showTitle) Text(title,Modifier.weight(1f,fill=false),
+                                style=(if(active) SettingsType.section else SettingsType.row)
+                                    .copy(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)),
                                 color=if(active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines=1,overflow=TextOverflow.Ellipsis,letterSpacing=0.sp)
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.height(markerSpace))
                     }
@@ -834,7 +832,7 @@ internal val activityButtonDiameter=41.dp
         }
     Group {
         if(!vertical) keyboard?.invoke()
-        if(showSwitcher) ChromeButton(ChromeIcon.SPLIT,"Tabs and panes",enabled,readable=activityEnabled,onClick=onSwitcher)
+        if(showSwitcher) ChromeButton(ChromeIcon.SPLIT,"Open sidebar",enabled,onClick=onSwitcher)
         Box(Modifier.size(activityButtonDiameter).testTag("Activity button surface"),contentAlignment=Alignment.Center) {
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled=activityEnabled,role=Role.Button,onClick=onActivity)
                 .semantics {contentDescription="Activity";stateDescription=if(attentionCount>0) "$attentionCount new activity items" else "All activity seen"},contentAlignment=Alignment.Center) {
@@ -928,7 +926,7 @@ internal val activityButtonDiameter=41.dp
         .then(if(repeat) Modifier.repeatKey(enabled,inputKey,onKey=onClick) else Modifier.clickable(enabled=enabled,role=Role.Button,onClick=onClick)),contentAlignment=Alignment.Center) {
         val color=(if(active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha=if(readable) 1f else .38f)
         if(icon!=null) ChromeSymbol(icon,Modifier.size(20.dp),color)
-        else Text(label,fontFamily=MonoUi,fontSize=11.sp,fontWeight=if(active) FontWeight.Bold else FontWeight.Normal,color=color,letterSpacing=0.sp)
+        else Text(label,fontFamily=MonoUi,style=SettingsType.detail,fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,color=color)
     }
 }
 

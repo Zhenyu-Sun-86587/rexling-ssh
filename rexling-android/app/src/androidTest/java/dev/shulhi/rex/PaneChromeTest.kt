@@ -413,7 +413,7 @@ class PaneChromeTest {
             val results=mutableListOf<androidx.compose.ui.text.TextLayoutResult>();get(results);text=results.single()
         }
         assertEquals(0.sp,text!!.layoutInput.style.letterSpacing)
-        assertEquals(12.sp,text!!.layoutInput.style.fontSize)
+        assertEquals(13.sp,text!!.layoutInput.style.fontSize)
         val image=ui.onNodeWithContentDescription("Pane switch caption").captureToImage()
         val pixels=image.toPixelMap()
         val density=InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
@@ -588,7 +588,7 @@ class PaneChromeTest {
                 val collapse=ui.onNodeWithContentDescription("Show icons only").fetchSemanticsNode().boundsInRoot
                 val keyboard=ui.onNodeWithContentDescription("Show keyboard").fetchSemanticsNode().boundsInRoot
                 val activity=ui.onNodeWithContentDescription("Activity").fetchSemanticsNode().boundsInRoot
-                ui.onNodeWithContentDescription("Tabs and panes").assertDoesNotExist()
+                ui.onNodeWithContentDescription("Open sidebar").assertDoesNotExist()
                 assertTrue(keyboard.right<=activity.left)
                 assertEquals(railBounds.left+with(railDensity) {26.dp.toPx()},collapse.center.x,1f)
                 assertTrue(collapse.right<=keyboard.left)
@@ -754,20 +754,18 @@ class PaneChromeTest {
         ui.runOnIdle {assertEquals(listOf(other),closed)}
     }
 
-    @Test fun sidebarHostButtonsOpenRemoteHostsAndCreateOnTheChosenHost() {
+    @Test fun sidebarCreatesSessionsOnTheChosenHostWithoutAHostManagementButton() {
         val host = ServerProfile("mac", "MacBook", "https://mac.example", ServerIcon.MACBOOK)
         val target = SessionTarget(host, SessionItem("s", "Work"))
         val remote = ServerProfile("remote", "Shipyard", "https://shipyard.example", ServerIcon.CLOUD)
         val other = SessionTarget(remote, SessionItem("r", "ShipPDF"))
-        var managing by mutableStateOf(false)
         val newSessions = mutableListOf<ServerProfile>()
         ui.setContent { MaterialTheme {
             Box(Modifier.size(360.dp, 480.dp)) {
                 TerminalTabRail(emptyList(), "", true, {}, { emptyList() }, { 0 }, TabBarPosition.LEFT, TabRailStyle.TITLES,
                     sessions = TabRailSessions(listOf(target, other), target.key, {},
-                        SessionTreeActions({}, { _, _ -> }, newTab = {}, newSession = { newSessions.add(it) }, manageHosts = { managing = true }))) {}
+                        SessionTreeActions({}, { _, _ -> }, newTab = {}, newSession = { newSessions.add(it) }))) {}
             }
-            if (managing) SettingsDrawer("Remote Hosts", "Close remote hosts", { managing = false }) {}
         } }
         val newSession = ui.onNodeWithContentDescription("New session on Shipyard").assertIsDisplayed()
         val newTab = ui.onNodeWithContentDescription("New tab in ShipPDF").assertIsDisplayed()
@@ -786,11 +784,9 @@ class PaneChromeTest {
         assertEquals(sessionName.center.y, tabCenter.y, 1f)
         newSession.performClick()
         ui.runOnIdle { assertEquals(listOf(remote), newSessions) }
-        ui.onNodeWithContentDescription("Open Remote Hosts for MacBook").assertDoesNotExist()
-        ui.onNodeWithContentDescription("Remote Hosts").performClick()
-        ui.onNodeWithContentDescription("Close remote hosts").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Close remote hosts").performClick()
-        ui.onNodeWithContentDescription("Close remote hosts").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Remote hosts").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Filter hosts").assertIsDisplayed()
+        ui.onNodeWithText("Search").assertIsDisplayed()
     }
 
     @Test fun heldSidebarTabMovesOnlyWithinItsOwnSession() {
@@ -886,11 +882,18 @@ class PaneChromeTest {
         }}
         val currentTab=ui.onNodeWithContentDescription("Tab Shell workspace,",substring=true)
         val terminal=ui.onNodeWithTag("Terminal area")
+        val expectedLabelPixels=with(ui.density) {13.sp.toPx()}
         for(width in listOf(800,600,400)) {
             ui.runOnIdle {windowWidth=width}
             val bounds=terminal.fetchSemanticsNode().boundsInRoot
             val list=ui.onNodeWithContentDescription("Sessions and tabs").assertIsDisplayed().fetchSemanticsNode()
-            val host=ui.onNodeWithText("MacBook").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val hostName=ui.onNodeWithText("MacBook").assertIsDisplayed()
+            val host=hostName.fetchSemanticsNode().boundsInRoot
+            val layouts=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            hostName.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {get->assertTrue(get(layouts))}
+            val nameLayout=layouts.single().layoutInput
+            assertEquals(13.sp,nameLayout.style.fontSize)
+            assertEquals(expectedLabelPixels,with(nameLayout.density) {nameLayout.style.fontSize.toPx()},.01f)
             val filter=ui.onNodeWithContentDescription("Filter hosts").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue(host.top-list.boundsInRoot.top<=with(list.layoutInfo.density) {12.dp.toPx()})
             assertTrue(list.boundsInRoot.bottom<=filter.top)

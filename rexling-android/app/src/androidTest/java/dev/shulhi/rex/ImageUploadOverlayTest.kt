@@ -68,6 +68,10 @@ class ImageUploadOverlayTest {
             ui.runOnIdle {state.value=state.value.copy(phase=ImagePhase.FAILED,error="The file may have been inserted. Check the original pane before trying again.");retryable.value=false};settle()
             ui.onNodeWithText("Retry").assertDoesNotExist();assertEquals(anchor,right(),.5f)
             assertEquals(actionAnchor,ui.onNodeWithContentDescription("Dismiss upload error").fetchSemanticsNode().boundsInRoot.right,.5f)
+            val failureTitle=ui.onNodeWithText("Upload failed").fetchSemanticsNode().boundsInRoot
+            val failureDetail=ui.onNodeWithText(state.value.error).fetchSemanticsNode().boundsInRoot
+            assertEquals(failureTitle.left,failureDetail.left,.5f)
+            assertTrue(failureDetail.top>=failureTitle.bottom)
             capture("upload-pill-error-${if(isDark) "dark" else "light"}.png")
             ui.onNodeWithContentDescription("Dismiss upload error").performClick()
             ui.runOnIdle {retryable.value=true};settle();ui.onNodeWithText("Retry").performClick()

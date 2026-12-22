@@ -50,8 +50,8 @@ import java.net.URI
             else "Enter your Rex host address to get started.",style=SettingsType.body,color=MaterialTheme.colorScheme.onSurfaceVariant)
         if(canScan) {
             Button(onClick=onScan,modifier=Modifier.align(Alignment.CenterHorizontally)) {ScanServerLabel()}
-            TextButton(onClick=onAdd) {Text("Add Remote Host")}
-        } else Button(onClick=onAdd) {Text("Add Remote Host")}
+            TextButton(onClick=onAdd) {Text("Add Remote host")}
+        } else Button(onClick=onAdd) {Text("Add Remote host")}
     }
 }
 
@@ -75,8 +75,8 @@ import java.net.URI
     val subtitle="${model.connectedCount} of ${model.servers.size} connected"+
         if(model.servers.size>1) " · switching keeps others open" else ""
     val activity=model.activitySources.associateBy {it.server.id}
-    if(!editor) SettingsDrawer("Remote Hosts","Close remote hosts",onDismiss,hazeState,subtitle=subtitle,headerActions={
-        ChromeButton(ChromeIcon.ADD,"Add Remote Host") {revealedServer=null;editingId=null;editor=true}
+    if(!editor) SettingsDrawer("Remote hosts","Close remote hosts",onDismiss,hazeState,subtitle=subtitle,headerActions={
+        ChromeButton(ChromeIcon.ADD,"Add Remote host") {revealedServer=null;editingId=null;editor=true}
     }) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp),state=scroll,
             contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -120,7 +120,7 @@ import java.net.URI
 ) {
     var confirmation by remember(server.id) {mutableStateOf<ServerConfirmation?>(null)}
     val actions=buildList {
-        add(SwitcherRowAction("Edit Remote Host",ChromeIcon.EDIT,run=onEdit))
+        add(SwitcherRowAction("Edit Remote host",ChromeIcon.EDIT,run=onEdit))
         if(status.maintained) add(SwitcherRowAction("Disconnect host",ChromeIcon.UNPLUG) {
             confirmation=ServerConfirmation.DISCONNECT
         })
@@ -332,7 +332,7 @@ import java.net.URI
         return
     }
 
-    SettingsDrawer(if(server==null) "Add Remote Host" else "Edit Remote Host","Close remote host editor",onClose,
+    SettingsDrawer(if(server==null) "Add Remote host" else "Edit Remote host","Close remote host editor",onClose,
         onBack=onClose.takeIf {server!=null},backDescription="Back to remote hosts",surfaceColor=colors.surface,
         showClose=server==null,dismissEnabled=!busy) {
         HorizontalDivider(color=colors.outlineVariant.copy(alpha=.55f))

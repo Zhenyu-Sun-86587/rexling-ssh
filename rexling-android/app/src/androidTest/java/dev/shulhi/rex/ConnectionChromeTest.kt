@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.SemanticsActions
@@ -29,7 +28,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ConnectionChromeTest {
     @get:Rule val ui=createComposeRule()
-    @Test fun closedTerminalNoticeKeepsCompactLabelsAndSeparateActions() {
+    @Test fun closedTerminalNoticeKeepsCompactLabelsAndInlineUndo() {
         var undos = 0
         var dismisses = 0
         ui.setContent { MaterialTheme {
@@ -41,10 +40,10 @@ class ConnectionChromeTest {
             val results = mutableListOf<TextLayoutResult>()
             ui.onNodeWithText(label).assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
-            assertEquals(12.sp, results.single().layoutInput.style.fontSize)
+            assertEquals(13.sp, results.single().layoutInput.style.fontSize)
         }
         ui.onNodeWithText("Undo").performClick()
-        ui.onNodeWithContentDescription("Dismiss Undo").performClick()
+        ui.onNodeWithText("Pane closed").performClick()
         ui.runOnIdle {
             assertEquals(1, undos)
             assertEquals(1, dismisses)
@@ -55,11 +54,11 @@ class ConnectionChromeTest {
         val other=mutableStateOf(true);var takes=0;var capture=false
         ui.setContent {MaterialTheme {OtherOwnerNotice("b",other.value,true,67 to 25,{takes++},onVisibleChange={capture=it})}}
         ui.mainClock.autoAdvance=false;ui.mainClock.advanceTimeBy(450)
-        for(label in listOf("Sized by another client · 67×25","Take over")) {
+        for(label in listOf("Sized elsewhere 67×25","Take over")) {
             val layouts=mutableListOf<TextLayoutResult>()
             ui.onNodeWithText(label).assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
-            assertEquals(12.sp,layouts.single().layoutInput.style.fontSize)
+            assertEquals(13.sp,layouts.single().layoutInput.style.fontSize)
         }
         ui.onNodeWithText("Take over").performClick();ui.runOnIdle {assertTrue(capture);assertEquals(1,takes);other.value=false}
         ui.mainClock.advanceTimeByFrame();ui.onNodeWithText("Take over").assertDoesNotExist();ui.runOnIdle {assertFalse(capture)}
@@ -83,7 +82,7 @@ class ConnectionChromeTest {
         val pill=ui.onNodeWithTag("Takeover pill").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(header.bottom+headerGap,pill.top,1f)
         assertEquals(header.right-endGap,pill.right,1f)
-        assertTrue("Takeover pill should stay compact",pill.height<with(ui.density) {32.dp.toPx()})
+        assertTrue("Takeover pill should stay compact",pill.height<=with(ui.density) {33.dp.toPx()})
         ui.runOnIdle {cornerClearance.value=44.dp}
         val belowControls=ui.onNodeWithTag("Takeover pill").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(pill.top+with(ui.density) {44.dp.toPx()},belowControls.top,1f)
@@ -102,29 +101,29 @@ class ConnectionChromeTest {
             ConnectionNotice(ConnectionFeedback(ConnectionNoticeKind.RECONNECTING),{})
         }}
         val layouts=mutableListOf<TextLayoutResult>()
-        ui.onNodeWithText("Reconnecting… · Input paused").assertIsDisplayed()
+        ui.onNodeWithText("Reconnecting… Input paused").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
         val layout=layouts.single().layoutInput
-        assertEquals(12.sp,layout.style.fontSize)
+        assertEquals(13.sp,layout.style.fontSize)
         assertEquals(foreground,layout.style.color)
         assertEquals(foreground.copy(alpha=.94f),layout.text.spanStyles.last().item.color)
     }
 
-    @Test fun darkConnectionFailureUsesBrightTextAndAnAccentRetry() {
+    @Test fun darkConnectionFailureUsesBrightTextAndErrorColoredRetry() {
         var foreground=Color.Unspecified
         var retryInk=Color.Unspecified
         var retries=0
         ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
             val colors=MaterialTheme.colorScheme
             foreground=colors.onSurface
-            retryInk=lerp(colors.primary,foreground,.35f)
+            retryInk=colors.error
             ConnectionNotice(ConnectionFeedback(ConnectionNoticeKind.FAILED),{retries++})
         }}
         for((label,expected) in listOf("Connection failed" to foreground,"Retry" to retryInk)) {
             val layouts=mutableListOf<TextLayoutResult>()
             ui.onNodeWithText(label).assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
-            assertEquals(12.sp,layouts.single().layoutInput.style.fontSize)
+            assertEquals(13.sp,layouts.single().layoutInput.style.fontSize)
             assertEquals(expected,layouts.single().layoutInput.style.color)
         }
         ui.onNodeWithText("Retry").performClick()
@@ -152,12 +151,22 @@ class ConnectionChromeTest {
         ui.onNodeWithText("Waiting for network").assertIsDisplayed()
         ui.onNodeWithText("Retry").assertDoesNotExist()
         ui.runOnIdle {feedback.value=ConnectionFeedback(ConnectionNoticeKind.RECONNECTING)}
-        ui.onNodeWithText("Reconnecting… · Input paused").assertIsDisplayed()
+        ui.onNodeWithText("Reconnecting… Input paused").assertIsDisplayed()
         ui.onNodeWithText("Retry").assertDoesNotExist()
         val bubbles=ui.onNodeWithTag("Top connection bubbles")
         assertTrue("Reconnecting should stay compact",bubbles.fetchSemanticsNode().boundsInRoot.height<with(ui.density) {34.dp.toPx()})
-        ui.runOnIdle {feedback.value=ConnectionFeedback(ConnectionNoticeKind.FAILED)}
-        assertTrue("Retry should stay compact",bubbles.fetchSemanticsNode().boundsInRoot.height<with(ui.density) {34.dp.toPx()})
-        ui.onNodeWithText("Retry").performClick();ui.runOnIdle {assertEquals(1,retries)}
+        ui.runOnIdle {feedback.value=ConnectionFeedback(ConnectionNoticeKind.FAILED,"Host did not respond")}
+        val title=ui.onNodeWithText("Connection failed").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val description=ui.onNodeWithText("Host did not respond").assertIsDisplayed()
+        val layouts=mutableListOf<TextLayoutResult>()
+        description.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
+        assertEquals(12.sp,layouts.single().layoutInput.style.fontSize)
+        val detail=description.fetchSemanticsNode().boundsInRoot
+        val retry=ui.onNodeWithText("Retry").assertIsDisplayed()
+        val action=retry.fetchSemanticsNode().boundsInRoot
+        assertTrue(detail.top>=title.bottom)
+        assertTrue(action.left>=maxOf(title.right,detail.right))
+        assertTrue(action.center.y in title.top..detail.bottom)
+        retry.performClick();ui.runOnIdle {assertEquals(1,retries)}
     }
 }

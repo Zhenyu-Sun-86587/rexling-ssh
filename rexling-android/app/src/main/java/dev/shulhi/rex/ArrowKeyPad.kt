@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,7 +25,7 @@ import androidx.compose.ui.unit.dp
                         .semantics {contentDescription=when(key) {"pageup"->"Page up";"pagedown"->"Page down";else->"${key.replaceFirstChar {it.uppercaseChar()}} arrow"}}
                         .repeatKey(enabled,inputKey,repeatIntervalMillis=if(page) 160L else 65L) {onKey(key)},contentAlignment=Alignment.Center) {
                         val color=MaterialTheme.colorScheme.onSurface.copy(alpha=if(readable) 1f else .38f)
-                        if(page) Text(if(key=="pageup") "PgUp" else "PgDn",fontFamily=MonoUi,fontSize=11.sp,fontWeight=FontWeight.Medium,color=color)
+                        if(page) Text(if(key=="pageup") "PgUp" else "PgDn",fontFamily=MonoUi,style=SettingsType.detail,color=color)
                         else ChromeSymbol(icons.getValue(key),Modifier.size(22.dp),color)
                     }
                 }

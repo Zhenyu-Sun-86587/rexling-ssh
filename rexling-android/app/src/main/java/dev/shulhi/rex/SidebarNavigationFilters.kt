@@ -13,7 +13,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,7 +29,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,10 +52,10 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
     query: String,onQuery: (String)->Unit,onSearchFocus: (Boolean)->Unit,
     hosts: List<ServerProfile>,shownHosts: List<String>,filter: SidebarHostFilter,
     hazeState: dev.chrisbanes.haze.HazeState,menuOpen: Boolean,onMenuOpen: (Boolean)->Unit,
-    onFilter: (SidebarHostFilter)->Unit,onToggleHost: (String)->Unit,onManageHosts: (()->Unit)?,
+    onFilter: (SidebarHostFilter)->Unit,onToggleHost: (String)->Unit,
 ) {
     val scheme=MaterialTheme.colorScheme
-    val menuLabel=SettingsType.detail.copy(fontWeight=FontWeight.Normal)
+    val menuLabel=SettingsType.row
     val focus=LocalFocusManager.current
     val filterButton: @Composable ()->Unit = {
         val filtered=filter!=SidebarHostFilter.ALL
@@ -90,33 +88,13 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
             }
         }
     }
-    val searchField: @Composable (Modifier)->Unit = { modifier ->
-        SwitcherSearchField(query,onQuery,"Search",modifier.onFocusChanged {onSearchFocus(it.isFocused)},
+    Row(Modifier.fillMaxWidth().padding(start=10.dp,end=8.dp,top=4.dp,bottom=2.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+        filterButton()
+        SwitcherSearchField(query,onQuery,"Search",Modifier.weight(1f).onFocusChanged {onSearchFocus(it.isFocused)},
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
             keyboardActions=KeyboardActions(onDone={focus.clearFocus()})) {
             if(query.isNotEmpty()) ChromeButton(ChromeIcon.CLOSE,"Clear sidebar search",modifier=Modifier.size(22.dp)) {onQuery("")}
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start=10.dp,end=8.dp,top=4.dp,bottom=2.dp)) {
-        if(onManageHosts!=null && maxWidth<210.dp) {
-            Column {
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    filterButton()
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick={focus.clearFocus();onManageHosts()},
-                        modifier=Modifier.semantics { contentDescription="Remote Hosts" }) {
-                        Text("Remote Hosts",style=menuLabel,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    }
-                }
-                searchField(Modifier.fillMaxWidth())
-            }
-        } else Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            filterButton()
-            searchField(Modifier.weight(1f))
-            if(onManageHosts!=null) ChromeButton(ChromeIcon.SERVER,"Remote Hosts",modifier=Modifier.size(sidebarActionSize)) {
-                focus.clearFocus()
-                onManageHosts()
-            }
         }
     }
     if (menuOpen) SettingsDrawer("Filter hosts", "Close host filter", { onMenuOpen(false) }, hazeState) {

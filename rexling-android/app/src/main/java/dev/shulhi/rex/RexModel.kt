@@ -149,6 +149,15 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         glassEffects=enabled
         preferences.edit {putBoolean("glass_effects",enabled)}
     }
+    internal var noticeGlassPreset by mutableStateOf(preferences.getString("notice_glass_preset",null).let {name->
+        NoticeGlassPreset.entries.firstOrNull {it.name==name} ?: NoticeGlassPreset.CLEAR
+    })
+        private set
+    internal fun changeNoticeGlassPreset(preset: NoticeGlassPreset) {
+        if(noticeGlassPreset==preset) return
+        noticeGlassPreset=preset
+        preferences.edit {putString("notice_glass_preset",preset.name)}
+    }
     internal var immersiveStatusBar by mutableStateOf(preferences.getBoolean("immersive_status_bar",false))
         private set
     internal fun changeImmersiveStatusBar(value: Boolean) {

@@ -25,20 +25,20 @@ class ImmersiveStatusBarTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use {scenario->
                 waitForStatusBar(scenario,visible=true)
-                val headerIcon=ui.onNodeWithContentDescription("Session program icon")
-                val initialTop=headerIcon.fetchSemanticsNode().boundsInWindow.top
+                val menuButton=ui.onNodeWithContentDescription("Terminal menu")
+                val initialTop=menuButton.fetchSemanticsNode().boundsInWindow.top
                 val option=showPreferences()
                 option.assertIsOff().performClick().assertIsOn()
-                ui.onNodeWithContentDescription("Close preferences").performClick()
+                ui.onNodeWithContentDescription("Back to terminal").performClick()
                 waitForStatusBar(scenario,visible=false)
-                ui.waitUntil(5000) {headerIcon.fetchSemanticsNode().boundsInWindow.top<initialTop}
+                ui.waitUntil(5000) {menuButton.fetchSemanticsNode().boundsInWindow.top<initialTop}
                 assertTrue("The workspace should reclaim at least half a header row",
-                    initialTop-headerIcon.fetchSemanticsNode().boundsInWindow.top>=with(ui.density) {16.dp.toPx()})
+                    initialTop-menuButton.fetchSemanticsNode().boundsInWindow.top>=with(ui.density) {16.dp.toPx()})
             }
             ActivityScenario.launch(MainActivity::class.java).use {scenario->
                 waitForStatusBar(scenario,visible=false)
                 showPreferences().assertIsOn().performClick().assertIsOff()
-                ui.onNodeWithContentDescription("Close preferences").performClick()
+                ui.onNodeWithContentDescription("Back to terminal").performClick()
                 waitForStatusBar(scenario,visible=true)
             }
         } finally {
@@ -48,7 +48,7 @@ class ImmersiveStatusBarTest {
 
     private fun showPreferences(): SemanticsNodeInteraction {
         ui.onNodeWithContentDescription("Terminal menu").performClick()
-        ui.onNodeWithContentDescription("Preferences").performClick()
+        ui.onNodeWithText("Settings").performScrollTo().performClick()
         return ui.onNodeWithText("Immersive mode").performScrollTo()
     }
 

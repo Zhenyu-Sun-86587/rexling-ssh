@@ -30,9 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
@@ -62,15 +60,15 @@ internal data class AppBuildInfo(val version: String,val number: Int,val type: S
 @Composable internal fun AboutContent(info: AppBuildInfo,onClose: ()->Unit,onCopy: (String)->Unit,onOpen: (String)->Unit,showHeader: Boolean=true,updates: @Composable () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().heightIn(max=600.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(showHeader) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text("About",Modifier.weight(1f),style=SettingsType.row,fontWeight=FontWeight.Bold)
+            Text("About",Modifier.weight(1f),style=SettingsType.title)
             ChromeButton(ChromeIcon.CLOSE,"Close about",onClick=onClose)
         }
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
             Image(painterResource(R.drawable.rexlink_dinosaur),contentDescription=null,
                 modifier=Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(4.dp))
             Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.app_name),fontSize=24.sp,fontWeight=FontWeight.Bold)
-                Text(stringResource(R.string.app_subtitle),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.app_name),style=SettingsType.title)
+                Text(stringResource(R.string.app_subtitle),style=SettingsType.row,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.45f)).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -85,15 +83,15 @@ internal data class AppBuildInfo(val version: String,val number: Int,val type: S
             TextButton(onClick={onOpen("${AppBuildInfo.repository}/blob/main/LICENSE")}) {Text("Apache License 2.0")}
             TextButton(onClick={onOpen("${AppBuildInfo.repository}/blob/main/THIRD_PARTY_NOTICES.md")}) {Text("Open-source notices")}
         }
-        Text("Built with Kotlin, Jetpack Compose, Rust and libghostty-vt.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Provided on a best-effort basis, without warranty.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Built with Kotlin, Jetpack Compose, Rust and libghostty-vt.",style=SettingsType.row,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Provided on a best-effort basis, without warranty.",style=SettingsType.row,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable private fun BuildInfoRow(label: String,value: String) {
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp),verticalAlignment=Alignment.Top) {
-        Text(label,Modifier.width(64.dp),fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value,fontSize=13.sp,fontWeight=FontWeight.Medium)
+        Text(label,Modifier.width(64.dp),style=SettingsType.row,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value,style=SettingsType.row)
     }
 }
 

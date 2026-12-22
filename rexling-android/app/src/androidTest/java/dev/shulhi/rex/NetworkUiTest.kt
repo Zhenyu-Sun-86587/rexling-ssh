@@ -99,7 +99,7 @@ class NetworkUiTest {
             EmptyServerContent(onAdd={editor=true},onScan={})
             if(editor) ServerEditor(null,{editor=false}) {_,_,_->null}
         }}
-        compose.onNodeWithText("Add Remote Host").performClick()
+        compose.onNodeWithText("Add Remote host").performClick()
         compose.onNodeWithText("Connection network").assertDoesNotExist()
         compose.onNodeWithText("Name").performTextInput("Shipyard")
         compose.onNodeWithText("Host address").performTextInput("https://shipyard")
@@ -148,7 +148,7 @@ class NetworkUiTest {
         compose.onNodeWithText("Welcome to Rexling").assertIsDisplayed()
         compose.onNodeWithText("Rex server URL").assertDoesNotExist()
         compose.onNodeWithText("Connect over Tailscale").assertDoesNotExist()
-        compose.onNodeWithText("Add Remote Host").performClick()
+        compose.onNodeWithText("Add Remote host").performClick()
         compose.runOnIdle {assertEquals(1,added)}
     }
     @Test fun connectedDevicesAndRoutesShareTheTailnetStatusCard() {

@@ -22,9 +22,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -206,7 +204,7 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
                             Modifier.weight(1f,fill=false).padding(start=12.dp,end=8.dp).graphicsLayer {
                                 alpha=((reveal.value-.22f)/.40f).coerceIn(0f,1f)
                             },
-                            fontSize=13.sp,lineHeight=18.sp,letterSpacing=0.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,
+                            style=SettingsType.row,maxLines=1,overflow=TextOverflow.Ellipsis,
                             color=if(isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
                         if(left==iconOnLeft) FloatingPaneMenuIcon(programs[pane.id] ?: ProgramIdentity.Loading,pane.id,(unread[pane.id] ?: 0)>0,Modifier.padding(end=8.dp))
                     }
@@ -261,7 +259,7 @@ private data class FloatingFanClip(val clearance: Float,val above: Boolean): Sha
                     }
                     if(grouped) Box(Modifier.size(countSize).background(scheme.surfaceVariant,CircleShape)
                         .clearAndSetSemantics {},contentAlignment=Alignment.Center) {
-                        Text(panes.size.toString(),fontSize=10.sp,lineHeight=12.sp,fontWeight=FontWeight.SemiBold,color=scheme.onSurfaceVariant)
+                        Text(panes.size.toString(),style=SettingsType.detail,color=scheme.onSurfaceVariant)
                     }
                 }
             }

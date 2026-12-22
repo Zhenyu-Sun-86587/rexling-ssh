@@ -23,13 +23,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal object SettingsType {
-    val title=TextStyle(fontSize=20.sp,lineHeight=26.sp,fontWeight=FontWeight.Bold)
-    val paneTitle=TextStyle(fontSize=13.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold)
-    val paneDetail=TextStyle(fontSize=11.sp,lineHeight=14.sp,fontWeight=FontWeight.Normal)
-    val row=TextStyle(fontSize=14.sp,lineHeight=20.sp,fontWeight=FontWeight.Medium)
-    val body=TextStyle(fontSize=14.sp,lineHeight=20.sp)
-    val detail=TextStyle(fontSize=12.sp,lineHeight=18.sp)
-    val section=detail.copy(fontWeight=FontWeight.SemiBold)
+    val title=TextStyle(fontSize=14.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold,letterSpacing=0.sp)
+    val row=TextStyle(fontSize=13.sp,lineHeight=16.sp,fontWeight=FontWeight.Normal,letterSpacing=0.sp)
+    val detail=TextStyle(fontSize=12.sp,lineHeight=14.sp,fontWeight=FontWeight.Normal,letterSpacing=0.sp)
+    val section=row.copy(fontWeight=FontWeight.SemiBold)
+    val body=row
+    val paneTitle=section
+    val paneDetail=detail
+
+    val material=Typography(
+        displayLarge=title,displayMedium=title,displaySmall=title,
+        headlineLarge=title,headlineMedium=title,headlineSmall=title,
+        titleLarge=title,titleMedium=title,titleSmall=section,
+        bodyLarge=body,bodyMedium=body,bodySmall=detail,
+        labelLarge=row,labelMedium=row,labelSmall=detail,
+    )
 }
 
 @Composable internal fun SettingsHeader(title: String,closeDescription: String,onClose: ()->Unit,subtitle: String?=null) {
@@ -42,9 +50,9 @@ internal object SettingsType {
     }
 }
 
-@Composable internal fun SettingsSection(title: String,compact: Boolean=true,content: @Composable ColumnScope.()->Unit) {
+@Composable internal fun SettingsSection(title: String,compact: Boolean=true,showTitle: Boolean=true,content: @Composable ColumnScope.()->Unit) {
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text(title,Modifier.padding(start=4.dp),style=SettingsType.section,color=MaterialTheme.colorScheme.primary)
+        if(showTitle) Text(title,Modifier.padding(start=4.dp),style=SettingsType.section,color=MaterialTheme.colorScheme.primary)
         SettingsCard(compact=compact) {Column(Modifier.fillMaxWidth(),content=content)}
     }
 }

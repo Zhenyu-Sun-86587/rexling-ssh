@@ -64,7 +64,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -214,8 +213,6 @@ internal data class TabRailSessions(val targets: List<SessionTarget>,val current
     val onlineHosts: Set<String> = targets.map {it.server.id}.toSet(),
     val currentHost: String?=targets.firstOrNull {it.key==current}?.server?.id,
     val sidebarNavigation: SidebarNavigationState?=null)
-internal val sidebarLabelStyle=TextStyle(fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.sp,fontWeight=FontWeight.Normal)
-internal val sidebarTabTitleStyle=sidebarLabelStyle.copy(fontSize=12.sp)
 private val SidebarTabSelectionShape=ContinuousRoundedCornerShape(12.dp)
 
 @Composable
@@ -294,7 +291,9 @@ private const val sidebarTransitionMillis=180
 @Composable private fun sidebarDensity(windowWidthDp: Int): Density {
     val density=LocalDensity.current
     val scale=if(TabWidthClass.of(windowWidthDp)==TabWidthClass.WIDE) 1.10f else 1.05f
-    return remember(density,scale) {Density(density.density*scale,density.fontScale)}
+    // Compose text snapshots the numeric density and font scale. Offset the sidebar dp multiplier
+    // so text stays on the shared type scale as the controls grow.
+    return remember(density,scale) {Density(density.density*scale,density.fontScale/scale)}
 }
 
 /** A vertical tab list beside the terminal; [actions] (switcher, Activity, keyboard) sit at its foot. */
@@ -627,7 +626,7 @@ private const val sidebarTransitionMillis=180
                                         alignStart=hierarchy!=null)
                                     if(hierarchy!=null) {
                                         SessionTabTitle(title,paneDirectory(w,pane),scheme.onSurface,Modifier.weight(1f))
-                                    } else if(titles) Text(title,Modifier.weight(1f),style=sidebarTabTitleStyle,
+                                    } else if(titles) Text(title,Modifier.weight(1f),style=SettingsType.row,
                                         maxLines=2,overflow=TextOverflow.Ellipsis,color=if(active) scheme.onSurface else scheme.onSurfaceVariant)
                                 }
                             }
@@ -661,7 +660,7 @@ private const val sidebarTransitionMillis=180
                             hostFilter==SidebarHostFilter.CURRENT->"No current host"
                             else->"No hosts selected"
                         },Modifier.padding(horizontal=14.dp,vertical=8.dp),
-                            style=sidebarLabelStyle,color=scheme.onSurfaceVariant)
+                            style=SettingsType.detail,color=scheme.onSurfaceVariant)
                         if(hostFilter!=SidebarHostFilter.ALL) TextButton(
                             onClick={navigation.mode=SidebarHostFilter.ALL},
                             modifier=Modifier.padding(horizontal=6.dp),
@@ -731,7 +730,7 @@ private const val sidebarTransitionMillis=180
                 val next=if(id in shownHosts) shownHosts-id else shownHosts+id
                 navigation.hosts=next
                 navigation.mode=if(next.size==hostIds.size) SidebarHostFilter.ALL else SidebarHostFilter.CUSTOM
-            },onManageHosts=hierarchy.actions.manageHosts)
+            })
         if(!(searchFocused && WindowInsets.ime.getBottom(density)>0)) {
             val switchButton: (@Composable ()->Unit)?=onSwitchWorkspace?.let {switch->
                 {ChromeButton(ChromeIcon.LAST_WORKSPACE,"Switch to previous tab or session",enabled=enabled,onClick=switch)}

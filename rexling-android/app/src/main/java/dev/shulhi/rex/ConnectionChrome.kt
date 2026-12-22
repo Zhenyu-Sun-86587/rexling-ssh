@@ -3,10 +3,7 @@ package dev.shulhi.rex
 import android.animation.ValueAnimator
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -15,7 +12,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -32,8 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-private const val TopNoticeFrostOpacity = .68f
-private val TopNoticeText=SettingsType.detail.copy(lineHeight=15.sp,letterSpacing=0.sp)
+private val TopNoticeText=SettingsType.row.copy(lineHeight=15.sp)
 
 internal enum class ConnectionNoticeKind(val title: String) {
     CONNECTING("Connecting…"),
@@ -101,144 +99,142 @@ internal fun connectionFeedback(
     val permissionRequired=kind==ConnectionNoticeKind.PERMISSION
     val detail=feedback.detail ?: "Input paused".takeIf {kind==ConnectionNoticeKind.RECONNECTING}
     val scheme=MaterialTheme.colorScheme
-    val failed=kind.failed
-    val separateRetry=host==null && failed
-    val floatingPill=host==null && !permissionRequired
-    val darkPill=floatingPill && LocalTerminalPalette.current.dark
-    val container=when {
-        failed->scheme.errorContainer
-        host!=null->scheme.surface
-        else->scheme.primaryContainer
-    }
-    val ink=when {
-        floatingPill->scheme.onSurface
-        failed->scheme.onErrorContainer
-        host!=null->scheme.onSurface
-        else->scheme.onPrimaryContainer
-    }
-    val titleStyle=if(host==null) TopNoticeText.copy(fontWeight=FontWeight.SemiBold) else UploadPillText
-    val detailStyle=if(host==null) TopNoticeText else SettingsType.paneDetail
-    val accentInk=if(darkPill) lerp(scheme.primary,ink,.35f) else if(floatingPill) scheme.primary else ink
-    val detailInk=ink.copy(alpha=if(darkPill) .94f else .8f)
-    Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        val bubble=if(separateRetry) Modifier.weight(1f,fill=false) else Modifier
-        val announce=bubble.semantics {liveRegion=LiveRegionMode.Polite}
-        val notice: @Composable ()->Unit={
-            val width=if(host==null) Modifier.width(IntrinsicSize.Max) else Modifier.width(260.dp)
-            Column(
-                width.padding(horizontal=if(floatingPill) 15.dp else 16.dp,vertical=if(floatingPill) 6.dp else 12.dp),
-                verticalArrangement=Arrangement.spacedBy(8.dp),
-                horizontalAlignment=if(host==null) Alignment.Start else Alignment.CenterHorizontally,
-            ) {
-                if(host==null) {
-                    val inputPaused=kind==ConnectionNoticeKind.RECONNECTING && feedback.detail==null
-                    Row(horizontalArrangement=Arrangement.spacedBy(if(floatingPill) 9.dp else 8.dp),
-                        verticalAlignment=if(inputPaused || detail==null) Alignment.CenterVertically else Alignment.Top) {
-                        if(kind.working) ConnectionLoadingCursor(accentInk)
-                        if(inputPaused) {
-                            Text(buildAnnotatedString {
-                                withStyle(SpanStyle(fontWeight=FontWeight.Bold)) {append(kind.title)}
-                                withStyle(SpanStyle(fontWeight=FontWeight.Normal,color=detailInk)) {
-                                    append(" · Input paused")
-                                }
-                            },Modifier.weight(1f,fill=false),style=titleStyle,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        } else Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                            Text(kind.title,style=titleStyle)
-                            if(detail!=null) Text(detail,style=detailStyle,color=detailInk)
-                        }
+    val announce=modifier.semantics {liveRegion=LiveRegionMode.Polite}
+    if(host==null) {
+        val darkPill=LocalTerminalPalette.current.dark
+        val actionInk=noticeActionInk(scheme,darkPill)
+        if(permissionRequired) {
+            val permissionInk=if(darkPill) scheme.onSurface else scheme.onPrimaryContainer
+            TransferNoticeSurface(announce,hazeState,container=scheme.primaryContainer,ink=permissionInk,
+                title=null,shape=NoticeCardShape) {
+                Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text(kind.title,style=SettingsType.section)
+                        Text("Needed to reach hosts on your Wi-Fi.",style=SettingsType.detail,
+                            color=permissionInk.copy(alpha=if(darkPill) .94f else .8f))
                     }
-                } else {
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        if(kind.working) ConnectionLoadingCursor(ink)
-                        Text(kind.title,style=UploadPillText,textAlign=TextAlign.Center)
-                    }
-                    if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=detailInk,
-                        textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    val hostInk=ink.copy(alpha=.68f)
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                        ServerGlyph(host.icon,Modifier.size(13.dp),hostInk)
-                        Text(host.label,style=SettingsType.paneDetail,color=hostInk,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Button(onClick=onRetry,modifier=Modifier.fillMaxWidth(),
+                        colors=if(darkPill) ButtonDefaults.buttonColors(containerColor=actionInk,contentColor=scheme.surface)
+                        else ButtonDefaults.buttonColors()) {
+                        Text("Allow access",style=SettingsType.section)
                     }
                 }
-                if((failed && !separateRetry) || permissionRequired) {
-                    OutlinedButton(
-                        onClick=onRetry,modifier=Modifier.fillMaxWidth(),
-                        border=BorderStroke(1.dp,ink.copy(alpha=.55f)),
-                        colors=ButtonDefaults.outlinedButtonColors(contentColor=ink),
-                    ) {
-                        Text(if(permissionRequired) "Allow access" else "Retry",style=SettingsType.section)
+            }
+            return
+        }
+
+        val ink=scheme.onSurface
+        val accentInk=if(darkPill) lerp(scheme.primary,ink,.35f) else scheme.primary
+        val detailInk=ink.copy(alpha=if(darkPill) .94f else .8f)
+        val statusDetail=detail.takeUnless {kind==ConnectionNoticeKind.OFFLINE}
+        val inputPaused=kind==ConnectionNoticeKind.RECONNECTING && feedback.detail==null
+        val tint=if(kind.failed) lerp(scheme.surface,scheme.error,if(darkPill) .17f else .11f) else null
+        TopNoticePill(announce.widthIn(max=320.dp),hazeState,ink,tint=tint,
+            frosted=kind.failed || (statusDetail!=null && !inputPaused)) {
+            Row(Modifier.heightIn(min=32.dp).padding(start=12.dp,end=if(kind.failed) 6.dp else 13.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                when {
+                    kind.working -> ConnectionLoadingCursor(accentInk)
+                    kind.failed -> NoticeStatusCursor(scheme.error)
+                    kind==ConnectionNoticeKind.OFFLINE -> NoticeStatusCursor(accentInk,outlined=true)
+                }
+                if(inputPaused) {
+                    Text(buildAnnotatedString {
+                        append(kind.title)
+                        withStyle(SpanStyle(fontWeight=FontWeight.Normal,color=detailInk)) {append(" Input paused")}
+                    },Modifier.weight(1f,fill=false).padding(vertical=6.dp),
+                        style=TopNoticeText.copy(fontWeight=FontWeight.SemiBold),maxLines=1,overflow=TextOverflow.Ellipsis)
+                } else {
+                    Column(Modifier.weight(1f,fill=false).padding(vertical=6.dp),
+                        verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                        Text(kind.title,style=TopNoticeText.copy(fontWeight=FontWeight.SemiBold))
+                        if(statusDetail!=null) Text(statusDetail,
+                            style=SettingsType.detail.copy(lineHeight=TopNoticeText.lineHeight),color=detailInk)
                     }
+                }
+                if(kind.failed) NoticePillAction("Retry",scheme.error,onRetry)
+            }
+        }
+        return
+    }
+
+    val ink=if(kind.failed) scheme.onErrorContainer else scheme.onSurface
+    val container=if(kind.failed) scheme.errorContainer else scheme.surface
+    Surface(announce.widthIn(max=280.dp),shape=NoticeCardShape,
+        color=if(kind.working) Color.Transparent else container,contentColor=ink) {
+        Column(Modifier.width(260.dp).padding(horizontal=16.dp,vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                if(kind.working) ConnectionLoadingCursor(ink)
+                Text(kind.title,style=UploadPillText,textAlign=TextAlign.Center)
+            }
+            if(detail!=null) Text(detail,style=SettingsType.paneDetail,color=ink.copy(alpha=.8f),
+                textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
+            val hostInk=ink.copy(alpha=.68f)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                ServerGlyph(host.icon,Modifier.size(13.dp),hostInk)
+                Text(host.label,style=SettingsType.paneDetail,color=hostInk,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            if(kind.failed || permissionRequired) {
+                OutlinedButton(onClick=onRetry,modifier=Modifier.fillMaxWidth(),
+                    border=BorderStroke(1.dp,ink.copy(alpha=.55f)),colors=ButtonDefaults.outlinedButtonColors(contentColor=ink)) {
+                    Text(if(permissionRequired) "Allow access" else "Retry",style=SettingsType.section)
                 }
             }
         }
-        if (floatingPill) {
-            TopNoticePill(
-                announce.widthIn(max=280.dp),hazeState,ink,
-                tint=if(failed) scheme.error.copy(alpha=if(darkPill) .16f else .12f) else Color.Transparent,
-                content=notice,
-            )
-        } else if (host==null) {
-            TransferNoticeSurface(announce,hazeState,container=container,ink=ink,title=null,shape=NoticeCardShape,content=notice)
-        } else Surface(announce.widthIn(max=280.dp),shape=NoticeCardShape,
-            color=if(kind.working) Color.Transparent else container,contentColor=ink,content=notice)
-        if (separateRetry) {
-            TopNoticePill(
-                Modifier.heightIn(min=28.dp).clickable(role=Role.Button,onClick=onRetry),
-                hazeState,accentInk,outlined=true,
-            ) {
-                Text("Retry",Modifier.padding(horizontal=14.dp,vertical=6.dp),style=titleStyle,maxLines=1)
-            }
+    }
+}
+
+@Composable private fun NoticeStatusCursor(color: Color,outlined: Boolean=false) {
+    Box(Modifier.size(16.dp),contentAlignment=Alignment.Center) {
+        Canvas(Modifier.size(width=8.dp,height=16.dp)) {
+            if(outlined) {
+                val stroke=1.dp.toPx()
+                drawRect(color,topLeft=Offset(stroke/2,stroke/2),
+                    size=Size(size.width-stroke,size.height-stroke),style=Stroke(stroke))
+            } else drawRect(color)
         }
     }
 }
 
 @Composable
 private fun TopNoticePill(
-    modifier: Modifier, hazeState: dev.chrisbanes.haze.HazeState?, ink: Color,
-    outlined: Boolean = false, tint: Color = Color.Transparent, content: @Composable () -> Unit,
+    modifier: Modifier,hazeState: dev.chrisbanes.haze.HazeState?,ink: Color,
+    tint: Color?=null,frosted: Boolean=false,content: @Composable ()->Unit,
 ) {
     val localHaze=remember {dev.chrisbanes.haze.HazeState()}
     Box(modifier,contentAlignment=Alignment.Center) {
-        val outline=if(outlined) Modifier.border(.75.dp,ink.copy(alpha=.55f),CircleShape) else Modifier
         Box(Modifier.matchParentSize()
-            .controlPillFrost(hazeState ?: localHaze,CircleShape,opacity=TopNoticeFrostOpacity,blur=24.dp)
-            .background(tint,CircleShape)
-            .then(outline))
+            .noticeGlass(hazeState ?: localHaze,CircleShape,tint=tint,frosted=frosted))
         CompositionLocalProvider(LocalContentColor provides ink,content=content)
     }
 }
 
+internal fun noticeActionInk(scheme: ColorScheme,dark: Boolean): Color =
+    if(dark) lerp(scheme.primary,scheme.onSurface,.65f) else scheme.primary
+
+@Composable private fun NoticePillAction(label: String,color: Color,onClick: ()->Unit) {
+    VerticalDivider(Modifier.height(18.dp),thickness=.5.dp,color=MaterialTheme.colorScheme.outlineVariant)
+    Box(Modifier.heightIn(min=32.dp).clickable(role=Role.Button,onClick=onClick)
+        .padding(horizontal=6.dp,vertical=5.dp),contentAlignment=Alignment.Center) {
+        Text(label,style=TopNoticeText.copy(fontWeight=FontWeight.SemiBold),color=color,maxLines=1)
+    }
+}
+
 @Composable internal fun ClosedTerminalNotice(
-    tab: Boolean,
-    hazeState: dev.chrisbanes.haze.HazeState,
-    onUndo: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
+    tab: Boolean,hazeState: dev.chrisbanes.haze.HazeState,onUndo: ()->Unit,onDismiss: ()->Unit,
+    modifier: Modifier=Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val style = TopNoticeText.copy(fontWeight = FontWeight.SemiBold)
-    Row(modifier, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        TopNoticePill(
-            Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
-            hazeState, colors.onSurface,
-        ) {
-            Row(Modifier.padding(start = 11.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (tab) "Tab closed" else "Pane closed",
-                    Modifier.weight(1f, fill = false), style = style,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Box(Modifier.size(32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onDismiss)
-                    .semantics { contentDescription = "Dismiss Undo" },
-                    contentAlignment = Alignment.Center) {
-                    ChromeSymbol(ChromeIcon.CLOSE, Modifier.size(14.dp), colors.onSurfaceVariant)
-                }
+    val colors=MaterialTheme.colorScheme
+    TopNoticePill(modifier.semantics {liveRegion=LiveRegionMode.Polite},hazeState,colors.onSurface) {
+        Row(Modifier.heightIn(min=32.dp).padding(start=6.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.weight(1f,fill=false).heightIn(min=32.dp)
+                .clickable(role=Role.Button,onClickLabel="Dismiss Undo",onClick=onDismiss)
+                .padding(horizontal=7.dp,vertical=5.dp),contentAlignment=Alignment.Center) {
+                Text(if(tab) "Tab closed" else "Pane closed",
+                    style=TopNoticeText.copy(fontWeight=FontWeight.SemiBold),maxLines=1,overflow=TextOverflow.Ellipsis)
             }
-        }
-        TopNoticePill(
-            Modifier.heightIn(min = 32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onUndo),
-            hazeState, colors.primary, outlined = true,
-        ) {
-            Text("Undo", Modifier.padding(horizontal = 11.dp, vertical = 5.dp), style = style, maxLines = 1)
+            NoticePillAction("Undo",noticeActionInk(colors,LocalTerminalPalette.current.dark),onUndo)
         }
     }
 }
@@ -290,7 +286,7 @@ private fun TopNoticePill(
             BlinkingLoadingCursor(MaterialTheme.colorScheme.primary, Modifier)
         }
         Text("Opening terminal…", fontFamily = if (mirrored) null else MonoUi,
-            fontSize = if (mirrored) 11.sp else 12.sp, color = color)
+            style = if (mirrored) SettingsType.detail else SettingsType.row, color = color)
     }
 }
 
@@ -307,23 +303,25 @@ internal fun BoxScope.otherOwnerNoticePosition(headerOverlap: ()->Int,cornerClea
     LaunchedEffect(showing) {notify(showing)}
     DisposableEffect(Unit) {onDispose {notify(false)}}
     val colors=MaterialTheme.colorScheme
-    if (showing) TopNoticePill(modifier,hazeState,colors.onSurface) {
-        Row(
-            Modifier.padding(start=15.dp,end=12.dp),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp),
-        ) {
-            Text(
-                "Sized by another client"+(dimensions?.let {" · ${it.first}×${it.second}"} ?: ""),
-                Modifier.weight(1f, fill=false),
-                style=TopNoticeText,maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurface,
-            )
-            Text(
-                "Take over",Modifier.clickable(onClick=onTake).padding(vertical=6.dp),
-                style=TopNoticeText,maxLines=1,fontWeight=FontWeight.SemiBold,color=colors.primary,
-            )
+    val dark=LocalTerminalPalette.current.dark
+    if(showing) TopNoticePill(modifier, hazeState, colors.onSurface) {
+        Row(Modifier.heightIn(min=32.dp).padding(start=13.dp,end=6.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+            Text(buildAnnotatedString {
+                append("Sized elsewhere")
+                dimensions?.let { (columns,rows)->
+                    withStyle(SpanStyle(fontWeight=FontWeight.Normal,
+                        color=if(dark) colors.onSurface.copy(alpha=.88f) else colors.onSurfaceVariant)) {
+                        append(" $columns×$rows")
+                    }
+                }
+            },Modifier.weight(1f,fill=false),style=TopNoticeText.copy(fontWeight=FontWeight.SemiBold),
+                maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurface)
+            NoticePillAction("Take over",noticeActionInk(colors,dark),onTake)
         }
     }
 }
+
 @Composable internal fun OwnershipMenuItem(controlled: Boolean,enabled: Boolean,onClick: ()->Unit) {
     TerminalMenuItem(if(controlled) "Release control" else "Take control",ChromeIcon.POINTER,enabled=enabled,onClick=onClick)
 }

@@ -1,5 +1,6 @@
 package dev.shulhi.rex
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -7,6 +8,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -23,6 +29,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -31,10 +38,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -47,6 +55,8 @@ private class DrawerPull(val start: ()->Unit,val move: (Float)->Unit,val finish:
 private val LocalDrawerPull=staticCompositionLocalOf<DrawerPull?> {null}
 internal val LocalNestedDrawer=staticCompositionLocalOf {false}
 internal val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
+internal val LocalFullPageSettings=staticCompositionLocalOf {false}
+private val LocalWideSettingsPage=staticCompositionLocalOf<Boolean?> {null}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun DrawerSheet(onClose: ()->Unit,animated: Boolean=true,dismissEnabled: Boolean=true,
@@ -153,6 +163,14 @@ internal val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
 @Composable internal fun SettingsDrawer(title: String,closeDescription: String,onClose: ()->Unit,
     hazeState: HazeState?=null,onBack: (() -> Unit)?=null,fixed: Boolean=false,backDescription: String="Back to appearance",
     subtitle: String?=null,surfaceColor: Color=Color.Transparent,showClose: Boolean=true,dismissEnabled: Boolean=true,headerActions: @Composable RowScope.()->Unit={},content: @Composable ColumnScope.()->Unit) {
+    if(LocalFullPageSettings.current) {
+        SettingsPage(
+            title,onBack=onBack ?: onClose,
+            backDescription=if(onBack==null) "Back" else backDescription,
+            subtitle=subtitle,dismissEnabled=dismissEnabled,nested=onBack!=null,headerActions=headerActions,content=content,
+        )
+        return
+    }
     val shape=BottomSheetDefaults.ExpandedShape
     // Built outside the sheet on purpose: drawerFrost redraws when its host window draws, and inside the
     // sheet that host is the sheet's own window, which then redraws itself every frame while open.
@@ -162,21 +180,116 @@ internal val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
         Column(surface.fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
             DrawerHandle(dismiss)
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                onBack?.let {ChromeButton(ChromeIcon.LEFT,backDescription,enabled=dismissEnabled,onClick=it)}
-                Column(Modifier.weight(1f)) {
-                    if(subtitle==null) Text(title,style=SettingsType.row,fontWeight=FontWeight.Bold)
-                    else {
-                        Text(title,style=SettingsType.row,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(subtitle,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines=1,overflow=TextOverflow.Ellipsis)
-                    }
-                }
-                headerActions()
+            SettingsSurfaceHeader(title,onBack,backDescription,subtitle,dismissEnabled,headerActions) {
                 if(showClose) ChromeButton(ChromeIcon.CLOSE,closeDescription,enabled=dismissEnabled,onClick=dismiss)
             }
             CompositionLocalProvider(LocalDrawerDismiss provides dismiss) {content()}
         }
+    }
+}
+
+@Composable internal fun SettingsPage(
+    title: String,onBack: ()->Unit,backDescription: String="Back",
+    subtitle: String?=null,dismissEnabled: Boolean=true,nested: Boolean=false,
+    headerActions: @Composable RowScope.()->Unit={},content: @Composable ColumnScope.()->Unit,
+) {
+    BackHandler(enabled=dismissEnabled,onBack=onBack)
+    val wideChild=LocalWideSettingsPage.current
+    val pageContent: @Composable ColumnScope.()->Unit={
+        val showBack=wideChild!=false || nested
+        SettingsSurfaceHeader(title,onBack.takeIf {showBack},backDescription,subtitle,dismissEnabled,headerActions,
+            Modifier.heightIn(min=56.dp),page=true)
+        CompositionLocalProvider(LocalDrawerDismiss provides onBack) {content()}
+    }
+    if(wideChild!=null) {
+        Column(Modifier.fillMaxSize().testTag("Settings detail"),content=pageContent)
+    } else {
+        SettingsPageSurface {
+            Column(Modifier.widthIn(max=640.dp).fillMaxSize(),content=pageContent)
+        }
+    }
+}
+
+@Composable internal fun <T> WideSettingsPage(
+    sections: List<Pair<T,String>>,selected: T,isChildPage: Boolean,
+    onSelect: (T)->Unit,onClose: ()->Unit,detail: @Composable ()->Unit,
+) {
+    SettingsPageSurface {
+        val colors=MaterialTheme.colorScheme
+        Row(Modifier.widthIn(max=1120.dp).fillMaxSize().padding(horizontal=16.dp),
+            horizontalArrangement=Arrangement.spacedBy(20.dp)) {
+            Column(Modifier.width(246.dp).fillMaxHeight().testTag("Settings navigation")) {
+                SettingsSurfaceHeader("Settings",onClose,"Back to terminal",null,true,{},Modifier.heightIn(min=56.dp),page=true)
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .selectableGroup().padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    sections.forEach { (destination,label)->
+                        val active=destination==selected
+                        val shape=RoundedCornerShape(12.dp)
+                        Row(Modifier.fillMaxWidth().clip(shape)
+                            .background(if(active) colors.primaryContainer else colors.surfaceVariant.copy(alpha=.35f))
+                            .selectable(active,role=Role.Tab,onClick={onSelect(destination)})
+                            .heightIn(min=48.dp).padding(horizontal=16.dp,vertical=8.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Text(label,style=if(active) SettingsType.section else SettingsType.row,
+                                color=if(active) colors.onPrimaryContainer else colors.onSurface)
+                        }
+                    }
+                }
+            }
+            VerticalDivider(Modifier.fillMaxHeight().padding(vertical=12.dp),color=colors.outlineVariant.copy(alpha=.55f))
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                CompositionLocalProvider(LocalWideSettingsPage provides isChildPage,content=detail)
+            }
+        }
+    }
+}
+
+@Composable private fun SettingsPageSurface(content: @Composable BoxScope.()->Unit) {
+    Surface(
+        Modifier.fillMaxSize().testTag("Full settings page").pointerInput(Unit) {
+            // Keep empty areas of the page from passing touches to the terminal behind it.
+            awaitPointerEventScope {while(true) awaitPointerEvent()}
+        },
+        color=MaterialTheme.colorScheme.background,
+    ) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
+            contentAlignment=Alignment.TopCenter,content=content)
+    }
+}
+
+@Composable private fun SettingsSurfaceHeader(
+    title: String,onBack: (() -> Unit)?,backDescription: String,subtitle: String?,
+    dismissEnabled: Boolean,headerActions: @Composable RowScope.()->Unit,
+    modifier: Modifier=Modifier,page: Boolean=false,closeAction: @Composable ()->Unit={},
+) {
+    Row(modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
+        if(onBack!=null) {
+            if(page) {
+                FilledTonalIconButton(
+                    onClick=onBack,enabled=dismissEnabled,shape=CircleShape,
+                    colors=IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor=MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor=MaterialTheme.colorScheme.onSurface,
+                    ),
+                    modifier=Modifier.size(48.dp).semantics {contentDescription=backDescription},
+                ) {
+                    ChromeSymbol(ChromeIcon.LEFT,Modifier.size(24.dp),LocalContentColor.current)
+                }
+                Spacer(Modifier.width(12.dp))
+            } else {
+                ChromeButton(ChromeIcon.LEFT,backDescription,enabled=dismissEnabled,onClick=onBack)
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            if(subtitle==null) Text(title,style=SettingsType.title)
+            else {
+                Text(title,style=SettingsType.title,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(subtitle,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+        }
+        headerActions()
+        closeAction()
     }
 }
 

@@ -41,6 +41,8 @@ import dev.chrisbanes.haze.hazeSource
 
 internal val LocalGlassEffects=compositionLocalOf {true}
 internal val LocalThemeTransition=compositionLocalOf {false}
+internal enum class NoticeGlassPreset(val label: String) { CLEAR("Clear"), REGULAR("Regular") }
+internal val LocalNoticeGlassPreset=compositionLocalOf {NoticeGlassPreset.CLEAR}
 
 @Composable internal fun Modifier.captureHaze(state: HazeState): Modifier =
     if(LocalThemeTransition.current) this else hazeSource(state)
@@ -52,6 +54,7 @@ internal val LocalThemeTransition=compositionLocalOf {false}
     performanceMode: HazePerformanceMode = HazePerformanceMode.Default,
     darkOutline: Boolean = true,
     edgeLighting: Boolean = true,
+    refraction: Dp? = null,
 ): Modifier {
     val scheme = MaterialTheme.colorScheme
     val surface = if (darkSurface) Color(0xff171a20) else scheme.surface
@@ -62,7 +65,7 @@ internal val LocalThemeTransition=compositionLocalOf {false}
     }
     val tintOpacity = opacity ?: if (darkSurface || tint != null) .60f else if (active) .46f else .32f
     val rounded = shape != RectangleShape
-    val style = remember(surface, resolvedTint, tintOpacity, shape, blur, darkOutline, edgeLighting) {
+    val style = remember(surface, resolvedTint, tintOpacity, shape, blur, darkOutline, edgeLighting, refraction) {
         GlassStyle.regular.then {
             backgroundColor(surface)
             tint(resolvedTint.copy(alpha = tintOpacity))
@@ -70,7 +73,7 @@ internal val LocalThemeTransition=compositionLocalOf {false}
             shape(shape as? RoundedCornerShape ?: RoundedCornerShape(0.dp))
             optics(GlassOptics.regular.copy(
                 blurRadius = OpticalSizeValue.Fixed(blur),
-                refractionDisplacement = when {
+                refractionDisplacement = refraction ?: when {
                     !edgeLighting -> 0.dp
                     rounded -> 26.dp
                     else -> 8.dp
@@ -158,6 +161,21 @@ internal fun Modifier.paneIndicatorGlass(
     return then(shadow).clip(shape).hazeGlass(
         HazeInput.Sources(haze, retention = HazeSourceRetention.ClearWhenUnavailable), style,
     )
+}
+
+@Composable internal fun Modifier.noticeGlass(
+    haze: HazeState,shape: Shape,tint: Color?=null,frosted: Boolean=false,
+    blur: Dp=if(frosted) 24.dp else 3.dp,tintOpacity: Float?=if(frosted) .82f else null,
+): Modifier {
+    val refraction=if(frosted) 4.dp else 18.dp
+    if(LocalNoticeGlassPreset.current==NoticeGlassPreset.CLEAR) {
+        return paneIndicatorGlass(haze,shape,blur=blur,tintOpacity=tintOpacity,tint=tint,
+            refraction=refraction,innerShadow=!frosted)
+    }
+    val surface=MaterialTheme.colorScheme.surface
+    val dark=surface.luminance()<.45f
+    return paneFrost(haze,shape,tint=tint ?: lerp(surface,Color.White,if(dark) .16f else .5f),
+        opacity=tintOpacity ?: if(dark) .34f else .27f,blur=blur,refraction=refraction)
 }
 
 @Composable internal fun Modifier.controlPillFrost(
