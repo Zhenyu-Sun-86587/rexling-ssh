@@ -24,9 +24,11 @@ An explicit remote Rex socket can be specified as a URL path, such as `ssh://use
 
 ### SSH jump host
 
-Add a gateway with `ssh://user@gateway`, open **Advanced**, enable **Jump host only**, choose its network and SSH key, and tap **Save only**. It appears under **SSH jump hosts** and doesn’t need Rex installed. Its SSH server must allow TCP forwarding to the target’s SSH port.
+In **Add remote host**, you can set up **SSH jump host** before entering the target address. Tap **Add jump host** or, if you already have hosts, **Choose a saved SSH host** to select a direct SSH login or add a new gateway.
 
-In the target’s SSH editor, tap **Choose a saved SSH host**. You can pick the gateway or any eligible saved direct SSH login. The gateway and target authenticate separately and both host keys must be verified. Rex is discovered or started only on the target. Only one jump is supported; if it fails, Rexling does not fall back to direct SSH. To remove a jump, open the picker and select **Use direct SSH** before forgetting the gateway.
+For a new gateway, enter `ssh://user@gateway`, choose its network and SSH key, then tap **Save only**. Rexling saves it under **SSH jump hosts** and returns to your draft with the gateway selected. Enter `ssh://user@target` and choose the target’s own key under **Advanced**. The gateway doesn’t need Rex installed, but its SSH server must allow TCP forwarding to the target’s SSH port.
+
+The gateway and target authenticate separately and both host keys must be verified. Rex is discovered or started only on the target. Only one jump is supported; if it fails, Rexling does not fall back to direct SSH. To remove a jump, open the picker and select **Use direct SSH** before forgetting the gateway.
 
 ### Upgrading an old Rust SSH profile
 

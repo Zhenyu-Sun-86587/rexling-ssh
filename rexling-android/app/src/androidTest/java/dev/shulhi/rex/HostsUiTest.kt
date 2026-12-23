@@ -124,6 +124,56 @@ class HostsUiTest {
         }
     }
 
+    @Test fun firstHostCanCreateAndSelectAGatewayBeforeFinishingTheTargetAddress() {
+        val preferenceName="hosts-first-jump-ui-${System.nanoTime()}"
+        val store=ViewModelStore()
+        val suffix=System.nanoTime()
+        val gateway="ssh://ubuntu@gateway-$suffix.invalid"
+        val target="ssh://dev@target-$suffix.invalid"
+        lateinit var model: RexModel
+        ui.runOnUiThread {model=RexModel(app,preferenceName);store.put("hosts",model)}
+        try {
+            var closed=false
+            ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {Surface(Modifier.fillMaxSize()) {
+                SavedHostEditor(model,denyPermission,onClose={closed=true})
+            }}}
+            val address=ui.onNode(hasSetTextAction() and hasText("Host address"))
+            val name=ui.onNode(hasSetTextAction() and hasText("Name"))
+            ui.onNodeWithText("Add jump host").assertExists()
+            name.performTextInput("Private target")
+            address.performTextInput("ssh://dev@")
+            address.performImeAction()
+            ui.onNodeWithText("Add jump host").performScrollTo().performClick()
+            ui.onNodeWithText("Connect").assertDoesNotExist()
+            name.performTextInput("Gateway")
+            address.performTextInput("https://gateway.invalid")
+            ui.onNodeWithText("Save only").assertIsNotEnabled()
+            address.performTextReplacement(gateway)
+            address.performImeAction()
+            ui.onNodeWithText("Save only").performClick()
+            ui.waitUntil(10000) {model.servers.singleOrNull()?.relayOnly==true}
+            ui.onNodeWithText("Via Gateway").performScrollTo().assertIsDisplayed()
+            name.assertTextContains("Private target")
+            address.assertTextContains("ssh://dev@")
+            address.performTextReplacement("ssh://dev@gateway-$suffix.invalid:22")
+            ui.onNodeWithText("Save only").assertIsNotEnabled()
+            address.performTextReplacement(target)
+            address.performImeAction()
+            ui.onNodeWithText("Save only").performClick()
+            ui.waitUntil(10000) {model.servers.size==2}
+            ui.runOnIdle {
+                assertTrue(closed)
+                assertEquals(gateway,NetworkSettings.jumpEndpoint(target))
+                assertEquals("Private target",model.servers.single {it.canConnect}.label)
+            }
+        } finally {
+            ui.runOnUiThread {model.servers.filterNot {it.relayOnly}.forEach {model.forgetServer(it.id)}}
+            ui.waitUntil(10000) {NetworkSettings.jumpEndpoint(target)==null}
+            ui.runOnUiThread {model.servers.toList().forEach {model.forgetServer(it.id)};store.clear()}
+            app.deleteSharedPreferences(preferenceName)
+        }
+    }
+
     @Test fun savesAJumpOnlyHostAndReusesItFromTheTargetEditor() {
         val preferenceName="hosts-jump-ui-${System.nanoTime()}"
         val prefs=app.getSharedPreferences(preferenceName,0)

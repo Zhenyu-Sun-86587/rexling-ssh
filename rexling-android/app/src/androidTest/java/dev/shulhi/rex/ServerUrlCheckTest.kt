@@ -39,7 +39,7 @@ class ServerUrlCheckTest {
         var saves=0
         var savedOnly=false
         ui.setContent {MaterialTheme {ServerEditor(profile,{},requestLocalNetwork={_,denied->requests++;denied()},
-            onSaveOnly={_,_,_,_->savedOnly=true;null}) {_,_,_->saves++;null}}}
+            onSaveOnly={_,_,_,_,_->savedOnly=true;null}) {_,_,_->saves++;null}}}
         val message="Local network access is needed to check this host"
         ui.waitUntil(8_000) {ui.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()}
         ui.onNodeWithText("Allow local network access").assertIsDisplayed()

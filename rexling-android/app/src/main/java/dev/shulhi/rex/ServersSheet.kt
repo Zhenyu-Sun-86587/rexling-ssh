@@ -202,8 +202,8 @@ import java.net.URI
         onRemove=server?.let {profile->{model.forgetServer(profile.id)}},
         onDisconnect=server?.takeIf {it.canConnect}?.let {profile->{model.disconnectServer(profile.id)}},
         requestLocalNetwork=requestLocalNetwork,scanOnOpen=scanOnOpen,hazeState=hazeState,
-        validateEndpoint={model.validateHostEndpoint(id,it)},
-        onSaveOnly={label,url,icon,relayOnly->model.saveServer(id,label,url,icon,connect=false,relayOnly=relayOnly)},
+        validateEndpoint=model::validateHostEndpoint,
+        onSaveOnly={hostId,label,url,icon,relayOnly->model.saveServer(hostId,label,url,icon,connect=false,relayOnly=relayOnly)},
         onSave={label,url,icon->
             model.saveServer(id,label,url,icon,onPermissionRequired={requestLocalNetwork({},{})}).also {if(it==null) onConnect()}
         })
@@ -306,8 +306,8 @@ import java.net.URI
     onRemove: (() -> String?)?=null,requestLocalNetwork: LocalNetworkRequest={_,denied->denied()},
     scanOnOpen: Boolean=false,hazeState: HazeState?=null,onDisconnect: (() -> Unit)?=null,
     suggestion: TailscaleDevice?=null,hosts: List<ServerProfile> = emptyList(),
-    validateEndpoint: (String)->String?={null},
-    onSaveOnly: ((String,String,ServerIcon,Boolean)->String?)?=null,
+    creatingJump: Boolean=false,validateEndpoint: (String?,String)->String?={_,_->null},
+    onSaveOnly: ((String?,String,String,ServerIcon,Boolean)->String?)?=null,
     onSave: (String,String,ServerIcon)->String?,
 ) {
     val networkStatus by NetworkSettings.status.collectAsState()
@@ -320,7 +320,8 @@ import java.net.URI
     val savedJump=remember(server?.endpoint) {server?.let {NetworkSettings.jumpEndpoint(it.endpoint)}}
     var jump by rememberSaveable(server?.id) {mutableStateOf(savedJump)}
     var jumpOpen by remember {mutableStateOf(false)}
-    var relayOnly by rememberSaveable(server?.id) {mutableStateOf(server?.relayOnly==true)}
+    var addingJump by rememberSaveable(server?.id) {mutableStateOf(false)}
+    var relayOnly by rememberSaveable(server?.id) {mutableStateOf(creatingJump || server?.relayOnly==true)}
     var name by rememberSaveable(server?.id) {mutableStateOf(server?.label ?: suggestion?.label.orEmpty())}
     var endpoint by rememberSaveable(server?.id) {mutableStateOf(server?.endpoint ?: suggestion?.let {
         URI("ssh","",it.address,-1,null,null,null).toASCIIString()
@@ -331,7 +332,7 @@ import java.net.URI
     var route by rememberSaveable(server?.id) {mutableStateOf(savedRoute)}
     var selectedKey by rememberSaveable(server?.id) {mutableStateOf(savedKey)}
     val adding=server==null
-    var advanced by rememberSaveable(server?.id) {mutableStateOf(!adding)}
+    var advanced by rememberSaveable(server?.id) {mutableStateOf(!adding || creatingJump)}
     var addressFocused by remember {mutableStateOf(false)}
     var addressEdited by rememberSaveable(server?.id) {mutableStateOf(false)}
     var retryCheck by remember {mutableIntStateOf(0)}
@@ -346,11 +347,15 @@ import java.net.URI
     val colors=MaterialTheme.colorScheme
     val address=remember(endpoint) {runCatching {ServerProfile.normalizeEndpoint(endpoint)}}
     val normalized=address.getOrNull()
-    val addressError=address.exceptionOrNull()?.message
-        ?.takeIf {addressEdited && !addressFocused && endpoint.isNotBlank()}
     val ssh=normalized?.startsWith("ssh://")==true
-    val jumpOnly=ssh && relayOnly
-    val chosenJump=jump.takeIf {ssh && !jumpOnly}
+    val sshDraft=endpoint.trimStart().let {"ssh://".startsWith(it,ignoreCase=true) || it.startsWith("ssh://",ignoreCase=true)}
+    val jumpOnly=creatingJump || ssh && relayOnly
+    val chosenJump=jump.takeIf {sshDraft && !relayOnly}
+    val addressError=when {
+        creatingJump && normalized!=null && !ssh -> "Enter an SSH address such as ssh://user@gateway"
+        ssh && chosenJump!=null && sameSshHost(normalized,chosenJump) -> "Choose a different SSH host as the jump host"
+        else -> address.exceptionOrNull()?.message?.takeIf {addressEdited && !addressFocused && endpoint.isNotBlank()}
+    }
     val usedAsJump=server!=null && NetworkSettings.isUsedAsJump(server.endpoint)
     val jumpHost=chosenJump?.let {url->hosts.firstOrNull {it.endpoint==url && !it.needsSshSetup}}
     val checkRoute=chosenJump?.let(NetworkSettings::directRoute) ?: route
@@ -362,8 +367,8 @@ import java.net.URI
         chosenJump==savedJump && (!ssh || selectedKey==savedKey) &&
         (chosenJump!=null || route==savedRoute && (route!=ServerNetworkRoute.BUILTIN || tailnet==savedTailnet))
 
-    val checkAllowed=normalized!=null && !busy && !networkOpen && !jumpOpen && !jumpOnly && server?.needsSshSetup!=true &&
-        (chosenJump==null || jumpHost!=null && !sameSshHost(normalized,chosenJump))
+    val checkAllowed=normalized!=null && addressError==null && !busy && !networkOpen && !jumpOpen && !addingJump &&
+        !jumpOnly && server?.needsSshSetup!=true && (chosenJump==null || jumpHost!=null)
     val checkingKey=selectedKey.takeIf {ssh}
     var urlCheck by remember(normalized,checkRoute,checkingKey,chosenJump,checkAllowed,checkTailnet,tailnetConnected) {
         mutableStateOf<ServerUrlCheck>(ServerUrlCheck.Editing)
@@ -385,7 +390,7 @@ import java.net.URI
     fun save(connect: Boolean=true,checkPermission: Boolean=true) {
         if(savingWithConnect!=null) return
         val target=runCatching {ServerProfile.normalizeEndpoint(endpoint)}.getOrElse {error=it.message;return}
-        validateEndpoint(target)?.let {error=it;return}
+        validateEndpoint(server?.id,target)?.let {error=it;return}
         // A QR result can change endpoint and route before Compose recomposes the draft.
         val usesSsh=target.startsWith("ssh://")
         val requestedJump=jump.takeIf {usesSsh && !relayOnly}
@@ -419,7 +424,7 @@ import java.net.URI
             try {
                 error=NetworkSettings.saveHost(target,requestedRoute,requestedKey,requestedJump,requestedTailnet) ?:
                     if(connect) onSave(profile.label,target,profile.icon)
-                    else requireNotNull(onSaveOnly)(profile.label,target,profile.icon,usesSsh && relayOnly)
+                    else requireNotNull(onSaveOnly)(server?.id,profile.label,target,profile.icon,usesSsh && relayOnly)
                 committed=error==null
             } catch(cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -435,7 +440,7 @@ import java.net.URI
         }
     }
 
-    val canScan=adding && hasQrCamera()
+    val canScan=adding && !creatingJump && hasQrCamera()
     val focus=LocalFocusManager.current
     val scanner=rememberLauncherForActivityResult(ScanContract()) {result->
         val payload=result.contents ?: return@rememberLauncherForActivityResult
@@ -476,15 +481,28 @@ import java.net.URI
         return
     }
 
-    SettingsDrawer(if(adding) "Add remote host" else "Edit remote host","Close remote host editor",onClose,
-        onBack=onClose,backDescription=if(adding) "Back from Add remote host" else "Back to remote hosts",
+    if(addingJump && onSaveOnly!=null) {
+        ServerEditor(null,{addingJump=false},hazeState=hazeState,creatingJump=true,
+            validateEndpoint={id,url->
+                if(normalized!=null && sameSshHost(normalized,url)) "Choose a different SSH host as the jump host"
+                else validateEndpoint(id,url)
+            },
+            onSaveOnly={id,label,url,icon,only->
+                onSaveOnly(id,label,url,icon,only).also {if(it==null) {jump=url;error=null}}
+            },onSave=onSave)
+        return
+    }
+
+    val title=if(creatingJump) "Add jump host" else if(adding) "Add remote host" else "Edit remote host"
+    SettingsDrawer(title,"Close remote host editor",onClose,
+        onBack=onClose,backDescription=if(adding) "Back from $title" else "Back to remote hosts",
         surfaceColor=colors.surface,showClose=false,dismissEnabled=!busy,headerActions={
             if(canScan) ChromeButton(ChromeIcon.SCAN_QR,"Pair via QR Code",enabled=!busy,onClick=::scan)
         }) {
         Column(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp).settingsVerticalScroll(scroll)
             .padding(horizontal=16.dp).padding(top=6.dp,bottom=12.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
-            if(adding) Text("Connect to Rex with a host address.",Modifier.fillMaxWidth(),
+            if(adding) Text(if(creatingJump) "Enter the gateway address as ssh://user@gateway." else "Connect to Rex with a host address.",Modifier.fillMaxWidth(),
                 style=SettingsType.body,color=colors.onSurfaceVariant,textAlign=TextAlign.Center)
 
             val fieldColors=TextFieldDefaults.colors(
@@ -501,7 +519,7 @@ import java.net.URI
                         isError=addressError!=null || urlState is ServerUrlCheck.Error || urlState==ServerUrlCheck.SshHostKeyChanged,
                         textStyle=SettingsType.body.copy(fontFamily=MonoUi),
                         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Done),
-                        placeholder={Text("https://host.tailnet.ts.net",style=SettingsType.detail,fontFamily=MonoUi)})
+                        placeholder={Text(if(creatingJump || chosenJump!=null) "ssh://user@host" else "https://host.tailnet.ts.net",style=SettingsType.detail,fontFamily=MonoUi)})
                     HorizontalDivider(Modifier.padding(horizontal=16.dp),color=colors.outlineVariant.copy(alpha=.55f))
                     Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp)) {
                         val formError=error ?: addressError
@@ -510,6 +528,7 @@ import java.net.URI
                         else if(server?.needsSshSetup==true) Text("Set up this host again. Import a key and verify its fingerprint when connecting.",
                             style=SettingsType.detail,color=colors.primary)
                         else if(jumpOnly) Text("Assign an SSH key for forwarding. The gateway can run without Rex.",style=SettingsType.detail)
+                        else if(chosenJump!=null && !ssh) Text("Enter the target address as ssh://user@host.",style=SettingsType.detail)
                         else ServerUrlStatus(urlState,onRetry={
                             urlCheck=ServerUrlCheck.Checking
                             retryCheck++
@@ -539,24 +558,30 @@ import java.net.URI
                 }
             }
 
+            if(sshDraft && !relayOnly && !usedAsJump && onSaveOnly!=null) SettingsSection("SSH jump host",compact=false) {
+                Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)) {
+                    OutlinedButton(onClick={
+                        focus.clearFocus()
+                        if(hosts.isEmpty()) addingJump=true else jumpOpen=true
+                    },enabled=!busy,modifier=Modifier.fillMaxWidth()) {
+                        Text((jumpHost?.label ?: chosenJump)?.let {"Via $it"} ?: if(hosts.isEmpty()) "Add jump host" else "Choose a saved SSH host")
+                    }
+                    if(chosenJump!=null) Text("The jump host supplies the network route. The target uses its own SSH key.",
+                        style=SettingsType.detail,color=colors.onSurfaceVariant)
+                }
+            }
+
             SettingsCard(Modifier.fillMaxWidth(),compact=false) {
                 Column {
                     SettingsDisclosureHeader("Advanced",advanced,!busy,subtitle=checkRoute.label) {advanced=!advanced}
                     if(advanced) {
                         HorizontalDivider(Modifier.padding(horizontal=16.dp),color=colors.outlineVariant.copy(alpha=.55f))
-                        if(ssh && onSaveOnly!=null) Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)) {
+                        if(ssh && !creatingJump && onSaveOnly!=null) Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                                 Text("Jump host only",Modifier.weight(1f),style=SettingsType.row)
                                 Switch(relayOnly,{relayOnly=it;error=null},enabled=!busy,modifier=Modifier.semantics {contentDescription="Jump host only"})
                             }
-                            if(!jumpOnly && !usedAsJump) {
-                                Text("SSH jump host",style=SettingsType.detail,color=colors.onSurfaceVariant)
-                                OutlinedButton(onClick={jumpOpen=true},enabled=!busy,modifier=Modifier.fillMaxWidth()) {
-                                    Text((jumpHost?.label ?: chosenJump)?.let {"Via $it"} ?: "Choose a saved SSH host")
-                                }
-                                if(chosenJump!=null) Text("The jump host supplies the network route. The target uses its own SSH key.",
-                                    style=SettingsType.detail,color=colors.onSurfaceVariant)
-                            } else if(usedAsJump) Text("Other hosts use this SSH login as a jump host.",style=SettingsType.detail,color=colors.onSurfaceVariant)
+                            if(usedAsJump) Text("Other hosts use this SSH login as a jump host.",style=SettingsType.detail,color=colors.onSurfaceVariant)
                         }
                         if(chosenJump==null) Column(Modifier.selectableGroup().padding(top=10.dp,bottom=4.dp)) {
                             Text("Connection network",Modifier.padding(horizontal=16.dp),style=SettingsType.section)
@@ -615,7 +640,7 @@ import java.net.URI
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp,bottom=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            val canSave=normalized!=null && !busy
+            val canSave=normalized!=null && addressError==null && !busy
             if(onSaveOnly!=null && !jumpOnly) OutlinedButton(onClick={save(connect=false)},enabled=canSave,
                 modifier=Modifier.heightIn(min=48.dp)) {Text(if(savingWithConnect==false) "Saving…" else "Save only",style=SettingsType.row)}
             Button(onClick={save(connect=!jumpOnly)},enabled=canSave,modifier=Modifier.weight(1f).heightIn(min=48.dp)) {
@@ -630,10 +655,10 @@ import java.net.URI
             }
         }
     }
-    if(jumpOpen && normalized!=null) JumpHostPicker(hosts.filter {
+    if(jumpOpen) JumpHostPicker(hosts.filter {
         it.id!=server?.id && !it.needsSshSetup && it.endpoint.startsWith("ssh://") &&
-            !sameSshHost(normalized,it.endpoint) && NetworkSettings.jumpEndpoint(it.endpoint)==null
-    },chosenJump,onClose={jumpOpen=false},onSelect={jump=it;error=null;jumpOpen=false})
+            (normalized==null || !sameSshHost(normalized,it.endpoint)) && NetworkSettings.jumpEndpoint(it.endpoint)==null
+    },chosenJump,onClose={jumpOpen=false},onAdd={jumpOpen=false;addingJump=true},onSelect={jump=it;error=null;jumpOpen=false})
     if(server!=null) confirmation?.let {action->
         ServerConfirmationSheet(server,action,hazeState,removalError,onCancel={confirmation=null},onConfirm={
             when(action) {
@@ -757,14 +782,15 @@ private enum class ServerConfirmation(val label: String) { DISCONNECT("Disconnec
         destructive=action==ServerConfirmation.REMOVE,nested=true,error=error)
 }
 
-@Composable private fun JumpHostPicker(hosts: List<ServerProfile>,selected: String?,onClose: ()->Unit,onSelect: (String?)->Unit) {
+@Composable private fun JumpHostPicker(hosts: List<ServerProfile>,selected: String?,onClose: ()->Unit,onAdd: ()->Unit,onSelect: (String?)->Unit) {
     var search by remember {mutableStateOf("")}
     val matching=hosts.filter {it.label.contains(search,true) || it.endpoint.contains(search,true)}
     AlertDialog(onDismissRequest=onClose,title={Text("Choose jump host",style=SettingsType.title)},text={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search saved SSH hosts")},singleLine=true)
+            OutlinedButton(onClick=onAdd,modifier=Modifier.fillMaxWidth()) {Text("Add jump host")}
+            if(hosts.isNotEmpty()) OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search saved SSH hosts")},singleLine=true)
             Column(Modifier.heightIn(max=280.dp).verticalScroll(rememberScrollState())) {
-                if(hosts.isEmpty()) Text("Save a direct SSH host first. It doesn’t need Rex installed.",style=SettingsType.detail)
+                if(hosts.isEmpty()) Text("No eligible saved SSH hosts.",style=SettingsType.detail)
                 else if(matching.isEmpty()) Text("No matching SSH hosts.",style=SettingsType.detail)
                 matching.forEach {host->
                     Surface(onClick={onSelect(host.endpoint)},shape=RoundedCornerShape(12.dp),color=if(host.endpoint==selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent) {
