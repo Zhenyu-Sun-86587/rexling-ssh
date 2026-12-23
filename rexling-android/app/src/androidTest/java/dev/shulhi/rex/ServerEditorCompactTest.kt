@@ -21,11 +21,11 @@ class ServerEditorCompactTest {
         var dark by mutableStateOf(false)
         try {
             ui.setContent {RexTheme(dark,ThemeCatalog.defaults[if(dark) 0 else 1]) {
-                ServerEditor(ServerProfile.create("Shipyard 2",endpoint),{},onRemove={null}) {_,_,_,_->null}
+                ServerEditor(ServerProfile.create("Shipyard 2",endpoint),{},onRemove={null}) {_,_,_->null}
             }}
             for(value in listOf(false,true)) {
                 ui.runOnIdle {dark=value}
-                ui.onNodeWithText("Remove server").performScrollTo().assertIsDisplayed();ui.onNodeWithText("Save").assertIsDisplayed()
+                ui.onNodeWithText("Remove host").performScrollTo().assertIsDisplayed();ui.onNodeWithText("Save").assertIsDisplayed()
                 val file=ui.onNodeWithText("Import new key").fetchSemanticsNode().boundsInRoot
                 val paste=ui.onNodeWithText("Paste new key").fetchSemanticsNode().boundsInRoot
                 assertEquals(file.center.y,paste.center.y,2f)

@@ -1,6 +1,14 @@
 # Connecting Rexling
 
-Open **Your hosts → Add host** to enter an SSH or HTTPS URL. The default uses your phone’s network, including an existing Tailscale VPN. Existing Go SSH and HTTPS servers keep working.
+Open **Settings → Connections → Remote hosts** and tap **+** to enter an SSH or HTTPS URL. The default uses your phone’s network, including an existing Tailscale VPN. Existing Go SSH and HTTPS servers keep working.
+
+## Scan a Rex server QR code
+
+On the server, run `rex server tailscale pair` to show its Tailscale address as a QR code. In Rexling, tap **Pair via QR Code** on the welcome screen or in **Remote Hosts → Add Remote Host**. Rexling tries to connect as soon as it reads the address.
+
+For a tailnet address, Rexling uses its built-in Tailscale node when it is already signed in. Otherwise it uses the phone’s network or VPN. To configure built-in Tailscale before connecting or to retry with another network, use the form under **or**.
+
+Rexling scans address QR codes. Rex’s one-time `rex://pair` links require a separate pairing transport.
 
 ## SSH
 
@@ -16,7 +24,7 @@ An explicit remote Rex socket can be specified as a URL path, such as `ssh://use
 
 ### SSH jump host
 
-Add a gateway with `ssh://user@gateway`, enable **Jump host only**, choose its network and SSH key, and tap **Save only**. It appears under **SSH jump hosts** and doesn’t need Rex installed. Its SSH server must allow TCP forwarding to the target’s SSH port.
+Add a gateway with `ssh://user@gateway`, open **Advanced**, enable **Jump host only**, choose its network and SSH key, and tap **Save only**. It appears under **SSH jump hosts** and doesn’t need Rex installed. Its SSH server must allow TCP forwarding to the target’s SSH port.
 
 In the target’s SSH editor, tap **Choose a saved SSH host**. You can pick the gateway or any eligible saved direct SSH login. The gateway and target authenticate separately and both host keys must be verified. Rex is discovered or started only on the target. Only one jump is supported; if it fails, Rexling does not fall back to direct SSH. To remove a jump, open the picker and select **Use direct SSH** before forgetting the gateway.
 
@@ -26,10 +34,20 @@ Old Rust SSH entries, including jump-only hosts, are marked **Setup required** a
 
 ## Built-in Tailscale and Headscale
 
-Open Preferences → Network, enable Built-in Tailscale and tap Apply. Tap Sign in, then open the sign-in page. This creates a separate `rexling-android` tailnet device and does not require the Tailscale VPN app. Your tailnet’s access rules still apply.
+Open **Settings → Connections → Network** to manage built-in Tailscale. In the host editor, open **Advanced** to choose a saved connection or sign in to another tailnet. A target reached via SSH uses the jump host’s network. You do not need the Tailscale VPN app. Your tailnet’s access rules still apply.
 
 Leave Control server blank for Tailscale, or enter your Headscale server’s HTTP(S) URL. Each control server retains its own private sign-in state when switching. HTTPS must use a certificate trusted by the phone; certificate checks are not bypassed.
 
 With built-in Tailscale on, Rexling’s SSH and HTTPS connections use it. Use a tailnet short name, full DNS name, or IP address. Active peer routes are listed as direct, peer relay or Tailscale relay. Existing terminal connections reconnect after changing network settings; active uploads and forwards may need restarting.
 
 Turn built-in Tailscale off to return to the phone’s existing network or VPN. No reverse forwarding or exit-node setup is included.
+
+## Open terminal links through Rex
+
+Tap a link such as `http://worker:8888/lab` and choose **Forward via [server name]**. The Rex server resolves and connects to `worker`, so the phone only needs to reach Rex. If the link names the Rex machine but the service listens only on that machine's loopback interface, choose **Server localhost**. **Open directly** sends the original link to the phone's browser.
+
+Localhost links forward automatically. Links on a nonstandard port that match the saved Rex server hostname also use the server's localhost. To choose another route or forward a web link on a standard port, long-press it and choose **Forward via Rex**.
+
+Use **Remember** to reuse the selected route for that host and port on the current Rex server. Long-press the link and choose **Forward via Rex** to change the route or uncheck **Remember**.
+
+The browser opens a phone-local address. Sites that require their original hostname for HTTPS certificates or virtual hosting may fail through a TCP forward.

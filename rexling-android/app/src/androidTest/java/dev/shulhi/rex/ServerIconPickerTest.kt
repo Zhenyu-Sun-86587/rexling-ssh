@@ -3,6 +3,7 @@ package dev.shulhi.rex
 import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -43,12 +44,12 @@ class ServerIconPickerTest {
         try {
             ui.runOnUiThread {model=RexModel(app,name);store.put("editor",model)}
             ui.setContent {RexTheme(true,ThemeCatalog.defaults[0]) {
-                ServerEditor(server,onClose={closed++},onSave={label,url,icon,_->model.saveServer(server.id,label,url,icon,connect=false)})
+                SavedHostEditor(model,{_,denied->denied()},server=server,onClose={closed++})
             }}
             ui.onNodeWithContentDescription("Choose server icon").performClick()
             ui.onNode(hasText("MacBook") and hasAnyAncestor(isPopup())).performClick()
             ui.runOnIdle {assertEquals(server,model.servers.single());assertEquals(0,closed)}
-            ui.onNodeWithText("Save").performClick()
+            ui.onNodeWithText("Save only").performClick()
             ui.waitUntil(5000) {closed==1}
             ui.runOnIdle {assertEquals(server.copy(icon=ServerIcon.MACBOOK),model.servers.single())}
         } finally {
@@ -62,18 +63,21 @@ class ServerIconPickerTest {
         val open=mutableStateOf(true)
         ui.setContent {RexTheme(false,ThemeCatalog.defaults[1]) {
             if(open.value) ServerEditor(server,{open.value=false},
-                status=ServerStatus("connected",version="0.1.0-preview.25"),onRemove={removes++;null}) {_,_,_,_->null}
+                status=ServerStatus("connected",version="0.1.0-preview.25"),onRemove={removes++;null}) {_,_,_->null}
         }}
         ui.onNodeWithText("Reachable · Rex 0.1.0-preview.25").assertIsDisplayed()
         ui.onNodeWithText(server.endpoint).performTextReplacement("https://other.example")
         ui.onNodeWithText("Reachable · Rex 0.1.0-preview.25").assertDoesNotExist()
-        ui.onNodeWithText("Remove server").performScrollTo().performClick()
-        ui.onNodeWithText("Remove server?").assertIsDisplayed()
+        ui.onNodeWithText("Remove host").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitUntil(5_000) {ui.onNodeWithText("Remove host?").isDisplayed()}
         ui.runOnIdle {assertEquals(0,removes)}
         ui.onNodeWithText("Cancel").performClick()
-        ui.onNodeWithText("Remove server").performScrollTo().performClick()
-        ui.onNodeWithText("Remove").performClick()
+        ui.waitUntil(2_000) {ui.onAllNodesWithText("Remove host?").fetchSemanticsNodes().isEmpty()}
+        ui.onNodeWithText("Remove host").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        val confirm=ui.onNodeWithText("Remove")
+        ui.waitUntil(5_000) {confirm.isDisplayed()}
+        confirm.performClick()
         ui.runOnIdle {assertEquals(1,removes)}
-        ui.onNodeWithText("Edit server").assertDoesNotExist()
+        ui.onNodeWithText("Edit remote host").assertDoesNotExist()
     }
 }

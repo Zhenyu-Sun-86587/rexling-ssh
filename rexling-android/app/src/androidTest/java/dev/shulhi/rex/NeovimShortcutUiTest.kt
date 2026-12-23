@@ -172,10 +172,10 @@ class NeovimShortcutUiTest {
         ui.onNodeWithText("Key sequence").performClick()
         ui.onNodeWithText("Space",substring=false).performClick()
         ui.onNodeWithText("Press keys").performTextInput("lg")
-        ui.onNodeWithText("Name (optional)").performTextInput("LazyGit")
+        ui.onNodeWithText("Name (optional)").performTextInput("Git macro")
         ui.onNodeWithText("Done").performScrollTo().performClick()
         ui.onNodeWithText("Save").performClick()
-        ui.runOnIdle {assertTrue(closed);assertFalse(enabled.value);assertEquals(NeovimShortcuts.defaults+NeovimShortcut("LazyGit","<Space>lg"),saved)}
+        ui.runOnIdle {assertTrue(closed);assertFalse(enabled.value);assertEquals(NeovimShortcuts.defaults+NeovimShortcut("Git macro","<Space>lg"),saved)}
     }
     @Test fun draggingMovesTheButtonWithoutOpeningTheMenuAndStaysInsideAResizedTerminal()=checkClosedDragging(NeovimShortcutLayout.GRID)
     @Test fun closedWheelCanStillBeDraggedWithoutOpeningOrSending()=checkClosedDragging(NeovimShortcutLayout.CIRCULAR)
@@ -204,7 +204,8 @@ class NeovimShortcutUiTest {
     }
     @Test fun compactGridPagesVerticallyWithoutSelectingAndKeepsTheSameBounds() {
         val dark=mutableStateOf(false)
-        val items=NeovimShortcuts.defaults+(7..36).map {NeovimShortcut("Action $it",":echo $it")}
+        val ungrouped=NeovimShortcuts.defaults.filter {it.group.isEmpty()}
+        val items=ungrouped+(7..36).map {NeovimShortcut("Action $it",":echo $it")}
         val selected=mutableListOf<NeovimShortcut>()
         ui.setContent {RexTheme(dark.value,ThemeCatalog.defaults[if(dark.value) 0 else 1]) {
             NeovimShortcutButton(items,"one",true,{item,_->selected+=item},{})
@@ -213,7 +214,7 @@ class NeovimShortcutUiTest {
         ui.onNodeWithContentDescription("Neovim shortcuts").performClick()
         val grid=ui.onNodeWithContentDescription("Neovim shortcut pages")
         val before=grid.fetchSemanticsNode().boundsInRoot
-        NeovimShortcuts.defaults.forEach {ui.onNodeWithText(it.label).assertIsDisplayed()}
+        ungrouped.forEach {ui.onNodeWithText(it.label).assertIsDisplayed()}
         ui.onNodeWithText("Action 7").assertIsNotDisplayed()
         captureMenu("first-light")
         grid.performTouchInput {swipeUp()};ui.waitForIdle()

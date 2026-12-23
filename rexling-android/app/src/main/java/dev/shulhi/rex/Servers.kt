@@ -20,7 +20,7 @@ internal enum class ServerNetworkRoute(val key: String,val label: String) {
 data class ServerProfile(val id: String,val label: String,val endpoint: String,val icon: ServerIcon=ServerIcon.GLOBE,val needsSshSetup: Boolean=false,val relayOnly: Boolean=false) {
     val canConnect: Boolean get()=!needsSshSetup && !relayOnly
     companion object {
-        val Empty=ServerProfile("__empty__","No server","")
+        val Empty=ServerProfile("__empty__","No remote host","")
         fun create(label: String,endpoint: String,id: String=UUID.randomUUID().toString(),icon: ServerIcon=ServerIcon.GLOBE): ServerProfile {
             val normalized=normalizeEndpoint(endpoint)
             val name=label.trim().ifEmpty {URI(normalized).host.substringBefore('.')}
@@ -39,6 +39,14 @@ data class ServerProfile(val id: String,val label: String,val endpoint: String,v
             return URI(scheme,if(scheme=="ssh") uri.userInfo else null,uri.host.lowercase(Locale.ROOT),port,if(scheme=="ssh") uri.path.takeUnless {it=="/"} else null,null,null).toASCIIString()
         }
     }
+}
+
+internal fun scannedServerAddress(payload: String): String? {
+    val text=payload.trim()
+    if(text.length>2048) return null
+    val scheme=text.substringBefore(':')
+    if(!scheme.equals("https",ignoreCase=true) && !scheme.equals("http",ignoreCase=true)) return null
+    return runCatching {ServerProfile.normalizeEndpoint(text)}.getOrNull()
 }
 
 object SavedServers {
@@ -74,17 +82,29 @@ internal fun sameSshHost(first: String,second: String): Boolean {
 internal sealed interface ServerUrlCheck {
     data object Editing: ServerUrlCheck
     data object Checking: ServerUrlCheck
+    data object VerifySshHost: ServerUrlCheck
+    data object SshHostKeyChanged: ServerUrlCheck
+    data object LocalNetworkPermission: ServerUrlCheck
     data class Reachable(val version: String): ServerUrlCheck
     data class Error(val reason: String): ServerUrlCheck
+}
+
+internal fun serverCheckFailureState(error: String): ServerUrlCheck = when {
+    "SSH probe requires host verification" in error -> ServerUrlCheck.VerifySshHost
+    "SSH probe detected a changed host key" in error -> ServerUrlCheck.SshHostKeyChanged
+    else -> ServerUrlCheck.Error(serverCheckFailure(error))
 }
 
 internal fun serverCheckFailure(error: String): String {
     val message=error.lowercase(java.util.Locale.ROOT)
     return when {
-        "verify this ssh host" in message -> "Verify the SSH host when connecting"
         "rex is not running" in message -> "Rex is not running on the SSH host"
         "unable to authenticate" in message -> "SSH authentication failed"
         "connection refused" in message -> "Connection refused"
+        "connection reset" in message -> "The connection was reset"
+        "connection closed" in message || "unexpected eof" in message || message.endsWith(": eof") ||
+            message=="eof" -> "The host closed the connection"
+        "no route to host" in message || "network is unreachable" in message -> "Host unreachable"
         "timeout" in message || "timed out" in message || "deadline exceeded" in message -> "Timeout"
         "certificate" in message -> "TLS certificate check failed"
         "no such host" in message || "name resolution" in message -> "Host not found"
@@ -92,6 +112,18 @@ internal fun serverCheckFailure(error: String): String {
         "did not negotiate" in message || "http error: 404" in message -> "Rex endpoint not found"
         else -> "Connection failed"
     }
+}
+
+internal fun serverCheckAdvice(reason: String): String = when(reason) {
+    "Rex is not running on the SSH host" -> "Start Rex on the host, then retry the check."
+    "SSH authentication failed" -> "Check the SSH username and the key selected under Advanced."
+    "Connection refused" -> "Check the port and make sure the service is running on the host."
+    "The connection was reset", "The host closed the connection" -> "Check the port and confirm the host accepts connections from this device."
+    "Host not found" -> "Check the host name and your network or VPN."
+    "TLS certificate check failed" -> "Check that the address matches the host’s certificate."
+    "Rex endpoint not found" -> "Use the address shown in Rex’s Tailscale settings."
+    "Connect to built-in Tailscale first" -> "Sign in to Tailscale, then check this address again."
+    else -> "Check the address and your network or VPN, then retry the check."
 }
 
 data class ServerStatus(val phase: String="disconnected",val error: String="",val version: String="") {

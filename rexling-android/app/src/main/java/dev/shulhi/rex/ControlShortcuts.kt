@@ -154,7 +154,7 @@ private const val CONTROL_SHORTCUT_PAGE_SIZE=12
                                         .background(if(current) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
                                         .semantics {contentDescription=item.description;this.selected=current}
                                         .clickable(enabled=enabled,role=Role.Button) {choose(index)},contentAlignment=Alignment.Center) {
-                                        Text(item.label,Modifier.padding(horizontal=3.dp),fontFamily=MonoUi,fontSize=if(item.label.length>5) 11.sp else 13.sp,fontWeight=FontWeight.Bold,
+                                        Text(item.label,Modifier.padding(horizontal=3.dp),fontFamily=MonoUi,style=SettingsType.row,fontWeight=FontWeight.Bold,
                                             maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                             color=if(current) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
                                     }
@@ -165,7 +165,7 @@ private const val CONTROL_SHORTCUT_PAGE_SIZE=12
                 }
                 if(pages>1) Row(Modifier.fillMaxWidth().height(28.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
                     TextButton(onClick={highlighted=-1;scope.launch {pager.animateScrollToPage(pager.currentPage-1)}},enabled=pager.currentPage>0,contentPadding=PaddingValues(0.dp),modifier=Modifier.height(28.dp).semantics {contentDescription="Previous Ctrl shortcuts page"}) {Text("↑",fontSize=13.sp)}
-                    Text("${pager.currentPage+1}/$pages",fontFamily=MonoUi,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${pager.currentPage+1}/$pages",fontFamily=MonoUi,style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick={highlighted=-1;scope.launch {pager.animateScrollToPage(pager.currentPage+1)}},enabled=pager.currentPage<pages-1,contentPadding=PaddingValues(0.dp),modifier=Modifier.height(28.dp).semantics {contentDescription="Next Ctrl shortcuts page"}) {Text("↓",fontSize=13.sp)}
                 }
             }

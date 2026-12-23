@@ -68,9 +68,13 @@ func TestSSHJumpTrustAuthenticationAndStream(t *testing.T) {
 	jumpURL, _ := url.Parse(jump)
 	jumpHost := hostIdentity(jumpURL)
 	config := configuration{
-		Suspended: true, // If the target route is used locally, the dial fails instead of using the phone route.
-		Routes:    map[string]string{target: "builtin", jump: "phone"},
-		SSH:       map[string]sshCredential{target: {Key: targetKey}, jump: {Key: jumpKey}},
+		Routes:        map[string]string{target: "builtin", jump: "phone"},
+		TailnetRoutes: map[string]string{target: "saved", jump: "ignored"},
+		Tailnets: map[string]tailnetConfig{
+			"saved": {ControlURL: "https://saved.example", Suspended: true},
+			"draft": {ControlURL: "https://draft.example", Suspended: true},
+		},
+		SSH: map[string]sshCredential{target: {Key: targetKey}, jump: {Key: jumpKey}},
 	}
 	if err := json.Unmarshal(fmt.Appendf(nil, `{"jumps":{%q:%q}}`, target, jump), &config); err != nil {
 		t.Fatal(err)
@@ -78,20 +82,30 @@ func TestSSHJumpTrustAuthenticationAndStream(t *testing.T) {
 	defer reset(t, configuration{})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	probe := probeOptions{BuiltIn: true, Key: targetKey, Jump: jump}
+	var probe probeOptions
+	if err := json.Unmarshal(fmt.Appendf(nil, `{"builtin":true,"key":%q,"jump":%q,"tailnet":"draft"}`, targetKey, jump), &probe); err != nil {
+		t.Fatal(err)
+	}
+	savedTrust := "saved\nhttps://saved.example\n" + targetHost
+	draftTrust := "draft\nhttps://draft.example\n" + targetHost
 	for _, check := range []struct {
 		trusted     map[string]string
 		host        string
 		fingerprint string
 	}{
 		{nil, jumpHost, jumpFingerprint},
-		{map[string]string{jumpHost: jumpFingerprint}, targetHost, targetFingerprint},
+		{map[string]string{jumpHost: jumpFingerprint, savedTrust: targetFingerprint, draftTrust: targetFingerprint}, targetHost, targetFingerprint},
 	} {
 		config.Trusted = check.trusted
 		reset(t, config)
+		if err := waitForConfiguredTailnet(target + "/"); err != nil {
+			t.Fatalf("phone jump waited for the target's suspended tailnet: %v", err)
+		}
 		if conn, err := dialProbe(ctx, target, probe); err == nil {
 			conn.Close()
 			t.Fatal("draft accepted an untrusted hop")
+		} else if !errors.Is(err, errProbeUnknownSSHHost) {
+			t.Fatalf("unknown hop: %v", err)
 		}
 		if prompts := status()["hosts"].([]hostPrompt); len(prompts) != 0 {
 			t.Fatalf("draft created a trust prompt: %+v", prompts)
@@ -101,9 +115,15 @@ func TestSSHJumpTrustAuthenticationAndStream(t *testing.T) {
 			t.Fatal("untrusted host accepted")
 		}
 		prompts := status()["hosts"].([]hostPrompt)
-		if len(prompts) != 1 || prompts[0].Host != check.host || prompts[0].Fingerprint != check.fingerprint {
+		if len(prompts) != 1 || prompts[0].Host != check.host || prompts[0].Fingerprint != check.fingerprint ||
+			prompts[0].TrustID != check.host || prompts[0].Tailnet != "" {
 			t.Fatalf("want trust prompt for %s, got %+v", check.host, prompts)
 		}
+	}
+	config.Trusted = map[string]string{jumpHost: jumpFingerprint, targetHost: "SHA256:old", draftTrust: targetFingerprint}
+	reset(t, config)
+	if _, err := dialProbe(ctx, target, probe); !errors.Is(err, errProbeChangedSSHKey) {
+		t.Fatalf("draft must check the target key in the phone jump's trust scope: %v", err)
 	}
 	config.Trusted = map[string]string{jumpHost: jumpFingerprint, targetHost: targetFingerprint}
 	reset(t, config)
@@ -131,6 +151,80 @@ func TestSSHJumpTrustAuthenticationAndStream(t *testing.T) {
 	buf := make([]byte, len("hello via jump"))
 	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "hello via jump" {
 		t.Fatalf("Rex stream: %q %v", buf, err)
+	}
+	state.Lock()
+	next := state.config
+	state.Unlock()
+	next.Routes = map[string]string{target: "phone", jump: "phone"}
+	next.Trusted = map[string]string{jumpHost: jumpFingerprint, targetHost: targetFingerprint, savedTrust: "SHA256:old"}
+	if err := configureNetwork(next, true); err != nil {
+		t.Fatal(err)
+	}
+	state.Lock()
+	targetCached := state.clients[target] != nil
+	state.Unlock()
+	if !targetCached {
+		t.Fatal("changing the idle direct route and its trust should not evict the forwarded client")
+	}
+	next.Jumps = nil
+	if err := configureNetwork(next, true); err != nil {
+		t.Fatal(err)
+	}
+	state.Lock()
+	targetCached, jumpCached := state.clients[target] != nil, state.clients[jump] != nil
+	state.Unlock()
+	if targetCached || !jumpCached {
+		t.Fatal("removing the jump mapping should only evict the forwarded client")
+	}
+}
+
+func TestSSHJumpUsesSavedTailnet(t *testing.T) {
+	const target, jump = "ssh://tester!@target", "ssh://tester!@gateway"
+	const trustPrefix = "work\nhttps://control.example\n"
+	config := configuration{
+		Routes:        map[string]string{jump: "builtin", target: "phone"},
+		TailnetRoutes: map[string]string{jump: "work"},
+		Tailnets:      map[string]tailnetConfig{"work": {ControlURL: "https://control.example", Suspended: true}},
+		Jumps:         map[string]string{target: jump + "/"},
+		Trusted:       map[string]string{trustPrefix + "gateway:22": "SHA256:saved"},
+	}
+	_, key, _ := testSSH(t, true)
+	config.SSH = map[string]sshCredential{jump: {Key: key}}
+	reset(t, config)
+	defer reset(t, configuration{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	checkRoute := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "set up built-in Tailscale for this host") {
+			t.Fatalf("expected the suspended jump profile, got %v", err)
+		}
+	}
+	checkRoute(waitForConfiguredTailnet(target + "/"))
+	_, err := dial(ctx, target)
+	checkRoute(err)
+	_, err = dialProbe(ctx, target, probeOptions{Jump: jump})
+	checkRoute(err)
+	if profile := config.activeTailnet(target); profile != "work" {
+		t.Fatalf("target must inherit the gateway's tailnet, got %q", profile)
+	}
+	next := config
+	next.Trusted = map[string]string{trustPrefix + "gateway:22": "SHA256:saved", trustPrefix + "target:22": "SHA256:target"}
+	if !endpointNetworkChanged(config, next, target) || endpointNetworkChanged(config, next, jump) {
+		t.Fatal("changing the target's forwarded trust must invalidate only the target")
+	}
+	next.Trusted = map[string]string{trustPrefix + "gateway:22": "SHA256:saved", "target:22": "SHA256:direct"}
+	if endpointNetworkChanged(config, next, target) {
+		t.Fatal("changing the target's direct trust must not invalidate the forwarded connection")
+	}
+	next.Trusted = nil
+	if !endpointNetworkChanged(config, next, target) {
+		t.Fatal("revoking the gateway's scoped trust must invalidate its target")
+	}
+	next = config
+	next.TailnetRoutes = map[string]string{jump: "other"}
+	if !endpointNetworkChanged(config, next, target) {
+		t.Fatal("changing the gateway's tailnet must invalidate its target")
 	}
 }
 

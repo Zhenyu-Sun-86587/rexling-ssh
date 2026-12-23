@@ -1,5 +1,8 @@
 package dev.shulhi.rex
 
+import android.view.KeyEvent
+import androidx.test.platform.app.InstrumentationRegistry
+
 import androidx.compose.ui.unit.dp
 
 import androidx.compose.material3.MaterialTheme
@@ -91,7 +94,7 @@ class KeyboardToolbarTest {
         }}
         ui.onNodeWithText("Your toolbar · 7/7").performClick()
         ui.runOnIdle {assertEquals(0,dismissals)}
-        androidx.test.espresso.Espresso.pressBack()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         ui.runOnIdle {assertEquals(0,dismissals)}
         ui.onNodeWithText("Keyboard toolbar").performTouchInput {click(androidx.compose.ui.geometry.Offset(center.x,-100f))}
         ui.runOnIdle {assertEquals(0,dismissals)}

@@ -38,10 +38,10 @@ def main():
     assert label == "Rexling SSH", label
     jni_prefix = "Java_dev_shulhi_rex_NativeBridge_"
     expected = {jni_prefix + name for name in [
-        "create", "command", "poll", "awaitUpdate", "readUpdate", "destroy",
+        "create", "command", "poll", "awaitUpdate", "readUpdate", "readUpdateInto", "destroy",
         "uploadCreate", "uploadPoll", "uploadDestroy",
         "forwardCreate", "forwardPoll", "forwardDestroy",
-        "setDevelop", "readDevelopLog", "networkCommand",
+        "setDevelop", "readDevelopLog", "networkCommand", "probeServer",
     ]}
     libraries = []
     profiles = []

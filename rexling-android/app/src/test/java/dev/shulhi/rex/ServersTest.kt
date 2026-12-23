@@ -34,6 +34,27 @@ class ServersTest {
         assertEquals(profile,SavedServers.decode(SavedServers.encode(listOf(profile)),"").single())
     }
 
+    @Test fun sshJumpHostMustBeADifferentHostOrPort() {
+        val target="ssh://alice@work/tmp/rex.sock"
+        assertTrue(sameSshHost(target,"ssh://bob@WORK:22"))
+        assertFalse(sameSshHost(target,"ssh://bob@work:2222"))
+        assertFalse(sameSshHost(target,"ssh://bob@gateway"))
+    }
+
+    @Test fun addressQrCodesUseTheSameNormalizationAsManualSetup() {
+        assertEquals("https://studio.tail1234.ts.net",scannedServerAddress("  HTTPS://Studio.tail1234.ts.net:443/\n"))
+        assertEquals("http://192.0.2.10:7297",scannedServerAddress("http://192.0.2.10:7297"))
+        assertEquals("https://[fd7a:115c:a1e0::1]:7297",scannedServerAddress("https://[fd7a:115c:a1e0::1]:7297/"))
+    }
+
+    @Test fun addressQrCodesRejectTokensAndOtherPayloads() {
+        for(payload in listOf(
+            "rex://pair?token=example", "ssh://user@server", "https://user@server",
+            "https://server/pair", "https://server/?token=example", "https://server/#fragment",
+            "http://server:65536", "https://host with spaces", "WIFI:T:WPA;S:home;;",
+        )) assertNull(payload,scannedServerAddress(payload))
+    }
+
     @Test fun sshURLsKeepUserAndOptionalSocketWithoutAllowingPasswords() {
         assertEquals("ssh://alice@host:2222/tmp/rex%20socket",ServerProfile.normalizeEndpoint("ssh://alice@HOST:2222/tmp/rex%20socket"))
         assertEquals("ssh://alice@host",ServerProfile.normalizeEndpoint("ssh://alice@host"))

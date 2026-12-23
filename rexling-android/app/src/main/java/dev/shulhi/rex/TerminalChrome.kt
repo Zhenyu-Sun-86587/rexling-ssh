@@ -1,6 +1,7 @@
 package dev.shulhi.rex
 
 import android.os.SystemClock
+import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -35,14 +36,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,8 +66,8 @@ import kotlin.math.abs
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.pager.PageSize
@@ -88,7 +90,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRON, CHEVRONS_DOWN, SESSIONS, COPY, MORE, ADD, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
+internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, ALL_HOSTS, ONLINE_HOSTS, CURRENT_HOST, CHEVRON, CHEVRONS_DOWN, SESSIONS, NEW_SESSION, SWITCH_SESSIONS, LAST_WORKSPACE, SCAN_QR, COPY, LINK, OPEN_EXTERNAL, MORE, ADD, ADD_CIRCLE, KEYBOARD, HIDE_KEYBOARD, LEFT, RIGHT, UP, DOWN, MOVE_TAB_UP, MOVE_TAB_DOWN, TAB, CLOSE, ESCAPE, CONTROL, ALT, SHIFT, POINTER, EYE, BACKSPACE, ARROWS, ENTER, SEND, SETTINGS, PASTE, IMAGE, FILE, SERVER, PORT_FORWARD, REFRESH, SUN, MOON, EDIT, UNPLUG, DELETE, FLOAT, MINIMIZE, RESIZE, CHECK, PLAY, STOP, ZOOM, UNZOOM, MOVE }
 
 @Composable internal fun ChromeSymbol(icon: ChromeIcon, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
     Canvas(modifier.size(19.dp)) {
@@ -119,12 +121,74 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
                 if(right) line(12f,4f,12f,20f) else line(3f,12f,21f,12f)
             }
             ChromeIcon.SEARCH -> { drawCircle(color,6f*u,Offset(10f*u,10f*u),style=Stroke(width));line(15f,15f,21f,21f) }
+            ChromeIcon.ALL_HOSTS -> {
+                line(4f,9f,12f,4f);line(12f,4f,20f,9f)
+                line(20f,9f,12f,14f);line(12f,14f,4f,9f)
+                line(4f,13f,12f,18f);line(12f,18f,20f,13f)
+                line(4f,17f,12f,22f);line(12f,22f,20f,17f)
+            }
+            ChromeIcon.ONLINE_HOSTS -> {
+                line(3f,16f,9f,10f);line(9f,10f,14f,14f);line(14f,14f,21f,7f)
+            }
+            ChromeIcon.CURRENT_HOST -> {
+                drawCircle(color,8f*u,Offset(12f*u,12f*u),style=Stroke(width))
+                drawCircle(color,3f*u,Offset(12f*u,12f*u))
+            }
             ChromeIcon.CHEVRON -> {line(7f,10f,12f,15f);line(12f,15f,17f,10f)}
             ChromeIcon.CHEVRONS_DOWN -> {
                 line(7f,6f,12f,11f);line(12f,11f,17f,6f)
                 line(7f,13f,12f,18f);line(12f,18f,17f,13f)
             }
             ChromeIcon.SESSIONS -> { box(4f,8f,13f,12f); line(8f,4f,20f,4f); line(20f,4f,20f,16f); line(7f,12f,11f,12f); line(7f,16f,13f,16f) }
+            ChromeIcon.NEW_SESSION -> {
+                line(10f,3f,20f,3f)
+                line(8f,6f,21f,6f)
+                val front = Path().apply {
+                    moveTo(6f*u,12f*u)
+                    lineTo(6f*u,11f*u)
+                    quadraticTo(6f*u,9f*u,8f*u,9f*u)
+                    lineTo(21f*u,9f*u)
+                    quadraticTo(23f*u,9f*u,23f*u,11f*u)
+                    lineTo(23f*u,19f*u)
+                    quadraticTo(23f*u,21f*u,21f*u,21f*u)
+                    lineTo(12f*u,21f*u)
+                }
+                drawPath(front, color, style = Stroke(width, cap = StrokeCap.Round))
+                drawCircle(color, 4.5f*u, Offset(5.5f*u,18f*u), style = Stroke(1.4f*u))
+                line(3.5f,18f,7.5f,18f)
+                line(5.5f,16f,5.5f,20f)
+            }
+            ChromeIcon.SWITCH_SESSIONS -> {
+                line(4f,8f,20f,8f);line(16f,4f,20f,8f);line(16f,12f,20f,8f)
+                line(20f,16f,4f,16f);line(8f,12f,4f,16f);line(8f,20f,4f,16f)
+            }
+            ChromeIcon.LAST_WORKSPACE -> {
+                line(4f,7f,17f,7f);line(13f,3.5f,17f,7f);line(13f,10.5f,17f,7f)
+                line(20f,3f,20f,11f)
+                line(20f,17f,7f,17f);line(11f,13.5f,7f,17f);line(11f,20.5f,7f,17f)
+                line(4f,13f,4f,21f)
+            }
+            ChromeIcon.SCAN_QR -> {
+                line(3f,8f,3f,3f);line(3f,3f,8f,3f)
+                line(16f,3f,21f,3f);line(21f,3f,21f,8f)
+                line(21f,16f,21f,21f);line(21f,21f,16f,21f)
+                line(8f,21f,3f,21f);line(3f,21f,3f,16f)
+                box(7f,7f,3f,3f);box(14f,7f,3f,3f);box(7f,14f,3f,3f)
+                line(14f,14f,14f,17f);line(17f,17f,17f,17f+.1f)
+            }
+            ChromeIcon.LINK -> {
+                drawLine(color,Offset(8f*u,16f*u),Offset(16f*u,8f*u),width,StrokeCap.Round)
+                drawPath(Path().apply {
+                    moveTo(9f*u,8f*u);lineTo(13f*u,4f*u);quadraticBezierTo(16f*u,1f*u,20f*u,4f*u)
+                    quadraticBezierTo(23f*u,8f*u,20f*u,11f*u);lineTo(16f*u,15f*u)
+                    moveTo(8f*u,9f*u);lineTo(4f*u,13f*u);quadraticBezierTo(1f*u,16f*u,4f*u,20f*u)
+                    quadraticBezierTo(8f*u,23f*u,11f*u,20f*u);lineTo(15f*u,16f*u)
+                },color,style=Stroke(width,cap=StrokeCap.Round,join=StrokeJoin.Round))
+            }
+            ChromeIcon.OPEN_EXTERNAL -> {
+                line(19f,12f,19f,20f);line(19f,20f,4f,20f);line(4f,20f,4f,5f);line(4f,5f,12f,5f)
+                line(11f,13f,21f,3f);line(15f,3f,21f,3f);line(21f,3f,21f,9f)
+            }
             ChromeIcon.COPY -> { box(8f,8f,12f,12f); line(15f,4f,4f,4f); line(4f,4f,4f,15f) }
             ChromeIcon.PASTE -> {box(6f,5f,14f,16f);box(9f,3f,6f,4f,1f);line(10f,12f,16f,12f);line(10f,16f,15f,16f)}
             ChromeIcon.EDIT -> {
@@ -147,6 +211,18 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
             ChromeIcon.IMAGE -> {box(3f,4f,18f,16f);drawCircle(color,1.4f*u,Offset(16f*u,8f*u));line(3f,17f,8f,12f);line(8f,12f,12f,16f);line(12f,16f,15f,13f);line(15f,13f,21f,18f)}
             ChromeIcon.SERVER -> {
                 for(y in listOf(4f,14f)) {box(4f,y,16f,6f,1.5f);drawCircle(color,.8f*u,Offset(7f*u,(y+3f)*u));line(11f,y+3f,17f,y+3f)}
+            }
+            ChromeIcon.PORT_FORWARD -> {
+                drawCircle(color,2f*u,Offset(5f*u,5f*u),style=Stroke(width))
+                val route=Path().apply {
+                    moveTo(5f*u,7f*u)
+                    lineTo(5f*u,12f*u)
+                    quadraticTo(5f*u,16f*u,9f*u,16f*u)
+                    lineTo(20f*u,16f*u)
+                }
+                drawPath(route,color,style=Stroke(width,cap=StrokeCap.Round))
+                line(15f,11f,20f,16f)
+                line(20f,16f,15f,21f)
             }
             ChromeIcon.REFRESH -> {drawArc(color,50f,270f,false,Offset(4f*u,4f*u),Size(16f*u,16f*u),style=Stroke(width));line(18f,7f,13f,7f);line(18f,7f,18f,2f)}
             ChromeIcon.SETTINGS -> {
@@ -177,10 +253,25 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
             ChromeIcon.CHECK -> {line(5f,12f,10f,17f);line(10f,17f,20f,6f)}
             ChromeIcon.CLOSE -> {line(6f,6f,18f,18f);line(6f,18f,18f,6f)}
             ChromeIcon.ADD -> { line(5f,12f,19f,12f); line(12f,5f,12f,19f) }
+            ChromeIcon.ADD_CIRCLE -> {
+                drawCircle(color, 9f*u, Offset(12f*u,12f*u), style = Stroke(width))
+                line(8f,12f,16f,12f)
+                line(12f,8f,12f,16f)
+            }
             ChromeIcon.LEFT -> arrow(-1f,0f)
             ChromeIcon.RIGHT -> arrow(1f,0f)
             ChromeIcon.UP -> arrow(0f,-1f)
             ChromeIcon.DOWN -> arrow(0f,1f)
+            ChromeIcon.MOVE_TAB_UP, ChromeIcon.MOVE_TAB_DOWN -> {
+                val up=icon==ChromeIcon.MOVE_TAB_UP
+                val tip=if(up) 5f else 19f
+                val shoulder=if(up) 9f else 15f
+                line(7f,5f,7f,19f)
+                line(7f,tip,3f,shoulder)
+                line(7f,tip,11f,shoulder)
+                line(14f,8f,21f,8f)
+                line(14f,16f,21f,16f)
+            }
             ChromeIcon.ARROWS -> {
                 val center=Offset(12f*u,12f*u)
                 drawCircle(color,10.5f*u,center,style=Stroke(width))
@@ -225,16 +316,39 @@ internal enum class ChromeIcon { SPLIT, SPLIT_RIGHT, SPLIT_BELOW, SEARCH, CHEVRO
     }
 }
 
-@Composable internal fun ScrollToLatestButton(hazeState: HazeState,modifier: Modifier=Modifier,onClick: ()->Unit) {
+internal val scrollToLatestHitSize=48.dp
+internal val scrollToLatestGlassSize=36.dp
+
+@Composable internal fun ScrollToLatestButton(
+    hazeState: HazeState,modifier: Modifier=Modifier,launchDestination: Boolean=false,
+    visualOffset: Dp=0.dp,onClick: ()->Unit,
+) {
     val scheme=MaterialTheme.colorScheme
-    Box(modifier.size(48.dp).clickable(role=Role.Button,onClick=onClick)
-        .semantics {contentDescription="Scroll to latest"},contentAlignment=Alignment.Center) {
-        TransferNoticeSurface(Modifier.size(36.dp).shadow(4.dp,CircleShape,clip=false)
-            .background(scheme.surface,CircleShape).border(.5.dp,scheme.outlineVariant,CircleShape),
-            hazeState,container=scheme.surface,title=null) {
-            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
-                ChromeSymbol(ChromeIcon.CHEVRONS_DOWN,color=scheme.primary)
+    val reportTarget=LocalLaunchLatestTarget.current.takeIf {launchDestination}
+    val targetModifier=if(reportTarget==null) Modifier else {
+        val location=remember {arrayOfNulls<LayoutCoordinates>(1)}
+        val ink by rememberUpdatedState(scheme.onSurface)
+        val visualOffsetPixels by rememberUpdatedState(with(LocalDensity.current) {visualOffset.roundToPx()})
+        DisposableEffect(reportTarget) {
+            reportTarget {
+                val coordinates=location[0]?.takeIf {it.isAttached} ?: return@reportTarget null
+                val center=coordinates.localToScreen(
+                    Offset(coordinates.size.width/2f,coordinates.size.height/2f+visualOffsetPixels))
+                val halfWidth=coordinates.size.width/16f
+                val halfHeight=coordinates.size.height/8f
+                if(!center.x.isFinite() || !center.y.isFinite()) null else
+                    LaunchCursor(RectF(center.x-halfWidth,center.y-halfHeight,center.x+halfWidth,center.y+halfHeight),
+                        ink.toArgb())
             }
+            onDispose {location[0]=null}
+        }
+        Modifier.onGloballyPositioned {location[0]=it}
+    }
+    Box(modifier.size(scrollToLatestHitSize).then(targetModifier).clickable(role=Role.Button,onClick=onClick)
+        .semantics {contentDescription="Scroll to latest"},contentAlignment=Alignment.Center) {
+        Box(Modifier.offset(y=visualOffset).size(scrollToLatestGlassSize).noticeGlass(hazeState,CircleShape),
+            contentAlignment=Alignment.Center) {
+            ChromeSymbol(ChromeIcon.CHEVRONS_DOWN,color=scheme.onSurface)
         }
     }
 }
@@ -303,23 +417,23 @@ internal enum class CompactHeaderMode(val label: String) {
 @Composable internal fun SessionHeader(sessions: List<SessionItem>, selectedId: String,
     connected: Boolean, enabled: Boolean,
     programs: List<ProgramIdentity>, paneIndex: Int,
-    onSessions: ()->Unit, onSelect: (String)->Unit, onLast: ()->Unit, title: String="", working: Boolean=false, expanded: Boolean=false,
+    onSessions: (()->Unit)?, onSelect: (String)->Unit, onLast: ()->Unit, title: String="", working: Boolean=false, expanded: Boolean=false,
     serverIcons: Map<String,ServerIcon> = emptyMap(), collapseForIme: WindowInsets?=null, onHeaderHeightSaved: (Int)->Unit={},
     headerHaze: HazeState?=null,onHeaderOverlap: ((Int)->Unit)?=null,iconSlotWidth: androidx.compose.ui.unit.Dp=HeaderIconSlotWidth,
     topCutout: IntRect?=null,alwaysCompact: Boolean=false,directory: String="",
-    modifier: Modifier=Modifier,menu: @Composable ()->Unit) {
+    modifier: Modifier=Modifier,statusBarInsets: WindowInsets?=null,scrollbackHaze: Boolean=false,menu: @Composable ()->Unit) {
     val program=programs.getOrNull(paneIndex) ?: ProgramIdentity.Terminal
     val paneTitle=title.ifBlank {program.title}
     val scheme=MaterialTheme.colorScheme
     val connectionStatus=if(connected) "Connected" else "Disconnected"
     val connectionTint=if(connected) scheme.primary else scheme.outline
-    val titleHeight=with(LocalDensity.current) {SettingsType.paneTitle.lineHeight.toDp()}
-    val sessionHeight=maxOf(17.dp,with(LocalDensity.current) {14.sp.toDp()})
+    val titleHeight=with(LocalDensity.current) {SettingsType.section.lineHeight.toDp()}
+    val sessionHeight=maxOf(17.dp,with(LocalDensity.current) {SettingsType.detail.lineHeight.toDp()})
     val lineStyle=androidx.compose.ui.text.TextStyle(
         platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false),
         lineHeightStyle=LineHeightStyle(LineHeightStyle.Alignment.Center,LineHeightStyle.Trim.None))
-    val headingStyle=lineStyle.merge(SettingsType.paneTitle).copy(fontWeight=FontWeight.Bold,letterSpacing=0.sp)
-    val contextStyle=lineStyle.copy(fontSize=11.sp,lineHeight=14.sp,letterSpacing=0.sp,color=scheme.onSurfaceVariant)
+    val headingStyle=lineStyle.merge(SettingsType.section)
+    val contextStyle=lineStyle.merge(SettingsType.detail).copy(color=scheme.onSurfaceVariant)
     val titleBaseline=rememberTextMeasurer().measure("Ag",
         style=androidx.compose.material3.LocalTextStyle.current.merge(headingStyle),
         maxLines=1).firstBaseline.roundToInt()
@@ -391,7 +505,7 @@ internal enum class CompactHeaderMode(val label: String) {
             Spacer(Modifier.width(9.dp))
         }
         Column(Modifier.weight(1f).padding(top=4.dp,bottom=4.dp,start=if(expanded) 9.dp else 0.dp).then(if(expanded) Modifier else Modifier.combinedClickable(role=Role.Button,
-            onClickLabel="Open session drawer",onLongClick=onLast,onClick=onSessions)),verticalArrangement=Arrangement.Center) {
+            onClickLabel=if(onSessions!=null) "Open session drawer" else null,onLongClick=onLast,onClick={onSessions?.invoke()})),verticalArrangement=Arrangement.Center) {
             if(!expanded) {
                 Text(paneTitle,style=headingStyle,maxLines=1,
                     overflow=TextOverflow.Ellipsis,modifier=Modifier.fillMaxWidth().height(titleHeight).layout {measurable,constraints->
@@ -414,16 +528,15 @@ internal enum class CompactHeaderMode(val label: String) {
                             .border(1.dp,if(expanded && active) MaterialTheme.colorScheme.primary.copy(alpha=.5f) else Color.Transparent,RoundedCornerShape(19.dp))
                             .padding(horizontal=if(expanded) 9.dp else 0.dp).graphicsLayer { alpha=if(active || sessions.isEmpty()) 1f else .38f }
                             .then(if(expanded || (!active && item!=null)) Modifier.combinedClickable(
-                                onClick={if(active || item==null) onSessions() else onSelect(item.id)},onLongClick=onLast) else Modifier)
-                            .semantics { contentDescription=if(active || item==null) "Switch session" else "Session ${item.label}" },
+                                onClick={if(active || item==null) onSessions?.invoke() else onSelect(item.id)},onLongClick=onLast) else Modifier)
+                            .semantics { contentDescription=if((active || item==null) && onSessions!=null) "Switch session" else item?.let {"Session ${it.label}"} ?: "Sessions" },
                             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(expanded) 6.dp else 4.dp)) {
                             val serverIcon=serverIcons[item?.id] ?: ServerIcon.GLOBE
                             ServerGlyph(serverIcon,Modifier.size(if(expanded) 14.dp else 12.dp).semantics {
                                 contentDescription=serverIcon.label
                                 if(active || item==null) stateDescription=connectionStatus
                             },color=if(active || item==null) connectionTint else scheme.onSurfaceVariant)
-                            val style=if(expanded) contextStyle.copy(fontSize=12.sp,lineHeight=16.sp,
-                                fontWeight=FontWeight.Bold,color=scheme.onSurface) else contextStyle
+                            val style=if(expanded) lineStyle.merge(SettingsType.section).copy(color=scheme.onSurface) else contextStyle
                             HeaderContextLine(item?.label ?: if(connected) "Sessions" else "Connect",
                                 directory=directory.takeIf {active && !expanded}.orEmpty(),style=style,modifier=Modifier.weight(1f,fill=false))
                         }
@@ -434,12 +547,13 @@ internal enum class CompactHeaderMode(val label: String) {
         }
     }}
     val compact: @Composable ()->Unit={
-        val frost=headerHaze?.let {Modifier.paneFrost(it,RectangleShape,edge=false,opacity=.66f,blur=16.dp)} ?: Modifier
+        val frost=headerHaze?.takeIf {statusBarInsets==null && !scrollbackHaze}
+            ?.let {Modifier.chromeBlur(it,scheme.surface,opacity=.70f,radius=16.dp)} ?: Modifier
         SessionHeaderRow(frost.testTag("Compact session header"),topCutout,menu) {
             val session=sessions.getOrNull(selectedIndex)?.label.orEmpty()
             val serverIcon=serverIcons[selectedId] ?: ServerIcon.GLOBE
             Row(Modifier.weight(1f).heightIn(min=36.dp).padding(start=9.dp).combinedClickable(role=Role.Button,
-                onClickLabel="Open session drawer",onLongClick=onLast,onClick=onSessions),
+                onClickLabel=if(onSessions!=null) "Open session drawer" else null,onLongClick=onLast,onClick={onSessions?.invoke()}),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 ServerGlyph(serverIcon,Modifier.size(14.dp).semantics {
                     contentDescription=serverIcon.label
@@ -450,16 +564,22 @@ internal enum class CompactHeaderMode(val label: String) {
         }
     }
     val divider=scheme.outlineVariant.copy(alpha=.65f)
-    Box(modifier.fillMaxWidth().drawWithContent {
+    val edgeFrost=headerHaze?.takeIf {statusBarInsets!=null || scrollbackHaze}
+        ?.let {
+            if(scrollbackHaze) Modifier.collapsedChromeFrost(it,scheme.surface)
+            else Modifier.chromeBlur(it,scheme.surface,opacity=.70f,radius=16.dp)
+        } ?: Modifier
+    val topPadding=statusBarInsets?.let {Modifier.windowInsetsPadding(it)} ?: Modifier
+    Box(modifier.fillMaxWidth().then(edgeFrost).drawWithContent {
         drawContent()
         val stroke=.5.dp.toPx()
         val y=size.height-stroke/2
         drawLine(divider,Offset(0f,y),Offset(size.width,y),strokeWidth=stroke)
-    }) {
+    }.then(topPadding)) {
         when {
             expanded->full()
             collapseForIme!=null->KeyboardCollapsingHeader(collapseForIme,WindowInsets.navigationBars,onHeaderHeightSaved,
-                onHeaderOverlap,if(alwaysCompact) null else full,compact)
+                onHeaderOverlap,if(alwaysCompact) null else full,compact,statusBarInsets=statusBarInsets)
             alwaysCompact->compact()
             else->full()
         }
@@ -514,15 +634,18 @@ private val workingPhase by lazy {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun TerminalTabs(windows: List<WindowItem>,selectedId: String,enabled: Boolean,
-    onSelect: (String)->Unit,panePrograms: (WindowItem)->List<ProgramIdentity>,selectedPane: (WindowItem)->Int,paneTitle: (WindowItem,Int)->String={_,_->""},paneWorking: (WindowItem)->Boolean={false},onClose: (WindowItem)->Unit={},onMove: (String,String?)->Boolean={_,_->false},reorderKey: String="",animateWorking: Boolean=true,contentReady: Boolean=true,paneProgress: (WindowItem)->TerminalProgress?={null},tabAttention: (WindowItem)->Int={0},onNewTab: (() -> Unit)?=null,actions: @Composable ()->Unit) {
-    val newTab=if(currentTabWidth().first!=TabWidthClass.NARROW) onNewTab else null
+    onSelect: (String)->Unit,panePrograms: (WindowItem)->List<ProgramIdentity>,selectedPane: (WindowItem)->Int,paneTitle: (WindowItem,Int)->String={_,_->""},paneWorking: (WindowItem)->Boolean={false},onClose: (WindowItem)->Unit={},onMove: (String,String?)->Boolean={_,_->false},reorderKey: String="",animateWorking: Boolean=true,contentReady: Boolean=true,paneProgress: (WindowItem)->TerminalProgress?={null},tabAttention: (WindowItem)->Int={0},onNewTab: (() -> Unit)?=null,onSwitchWorkspace: (()->Unit)?=null,actions: @Composable ()->Unit) {
+    val widthClass=currentTabWidth().first
+    val newTab=if(widthClass!=TabWidthClass.NARROW) onNewTab else null
+    val lastWorkspace=onSwitchWorkspace.takeIf {widthClass==TabWidthClass.WIDE}
     val markerHeight=3.dp
     val markerBottom=5.dp
     val markerSpace=markerHeight+markerBottom
-    val newTabButton: @Composable ()->Unit = {
-        newTab?.let {onClick->
-            Box(Modifier.fillMaxHeight().padding(bottom=markerHeight),contentAlignment=Alignment.Center) {
-                ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=onClick)
+    val leadingButtons: @Composable ()->Unit = {
+        if(newTab!=null || lastWorkspace!=null) {
+            Row(Modifier.fillMaxHeight().padding(bottom=markerHeight),verticalAlignment=Alignment.CenterVertically) {
+                newTab?.let {ChromeButton(ChromeIcon.ADD,"New tab",enabled=enabled,onClick=it)}
+                lastWorkspace?.let {ChromeButton(ChromeIcon.LAST_WORKSPACE,"Switch to previous tab or session",enabled=enabled,onClick=it)}
             }
         }
     }
@@ -537,7 +660,7 @@ private val workingPhase by lazy {
     if(!contentReady && !revealed) {
         // Reserve the dock's normal bounds so first-load metadata cannot resize the terminal.
         Row(strip,verticalAlignment=Alignment.CenterVertically) {
-            newTabButton()
+            leadingButtons()
             Spacer(Modifier.weight(1f).fillMaxHeight())
             actions()
         }
@@ -554,6 +677,10 @@ private val workingPhase by lazy {
     val edge=with(LocalDensity.current) {36.dp.toPx()}
     val speed=with(LocalDensity.current) {420.dp.toPx()}
     val index=windows.indexOfFirst {it.id==selectedId}
+    val markerWarp=rememberTabMarkerWarp(selectedId,reorderKey,vertical=false)
+    val selectedProgress=windows.getOrNull(index)?.let(paneProgress)
+    val selectedColor=terminalProgressColor(selectedProgress)
+    val direction=LocalLayoutDirection.current
     val measurer=rememberTextMeasurer()
     val textDensity=LocalDensity.current
     val labels=windows.mapIndexed {i,w->
@@ -564,8 +691,7 @@ private val workingPhase by lazy {
     val contentWidths=remember(labels,index,measurer,textDensity) {
         val chrome=with(textDensity) {36.dp.roundToPx()+2*6.dp.roundToPx()+2.dp.roundToPx()}
         labels.mapIndexed {i,title->
-            val style=androidx.compose.ui.text.TextStyle(fontSize=12.sp,lineHeight=18.sp,letterSpacing=0.sp,
-                fontWeight=if(i==index) FontWeight.Bold else FontWeight.Normal,
+            val style=(if(i==index) SettingsType.section else SettingsType.row).copy(
                 platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false))
             (chrome+measurer.measure(title,style,maxLines=1,softWrap=false).size.width)/textDensity.density
         }
@@ -588,7 +714,7 @@ private val workingPhase by lazy {
         }
     }
     Row(strip,verticalAlignment=Alignment.CenterVertically) {
-        newTabButton()
+        leadingButtons()
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val density=LocalDensity.current.density
             val widths=remember(maxWidth,contentWidths,index,density) {tabWidths(maxWidth.value,contentWidths,index,density)}
@@ -596,6 +722,7 @@ private val workingPhase by lazy {
                 if(index>=0 && drag.id==null) list.animateScrollToItem(index)
             }
             LazyRow(Modifier.fillMaxSize().clipToBounds().semantics {contentDescription="Tabs"}
+                .then(markerWarp.overlay(selectedId,selectedColor,selectedProgress?.percent))
                 .pointerInput(enabled,reorderKey,ids,sign) {
                     if(enabled) detectTabDrag(
                         start={point->
@@ -641,21 +768,20 @@ private val workingPhase by lazy {
                     val program=programs.getOrNull(pane) ?: ProgramIdentity.Terminal
                     val title=program.tabTitle(w.label,w.blocks.getOrNull(pane)?.label.orEmpty(),i+1,paneTitle(w,pane))
                     val iconInset=(36.dp-programStackPaintedWidth(programs.size))/2
+                    // A label makes the slot's invisible leading padding asymmetric.
+                    val markerLeading=5.dp+if(showTitle) iconInset else 0.dp
+                    DisposableEffect(markerWarp,w.id) {onDispose {markerWarp.forget(w.id)}}
                     Box(Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null,placementSpec=if(drag.id==w.id) null else androidx.compose.animation.core.spring())
                         .zIndex(if(drag.id==w.id) 1f else 0f)
                         .graphicsLayer {translationX=drag.translation(w.id,list)*sign}) {
                     Column(Modifier.height(45.dp).width(width)
+                        .then(markerWarp.item(w.id,textDensity,direction,markerLeading))
                         .drawWithContent {
                             drawContent()
-                            if(active) {
-                                val end=5.dp.toPx()
-                                // A label makes the slot's invisible leading padding asymmetric.
-                                val start=end+if(showTitle) iconInset.toPx() else 0f
-                                val bar=Size((size.width-start-end).coerceAtLeast(0f),markerHeight.toPx())
-                                val origin=Offset(if(layoutDirection==LayoutDirection.Ltr) start else end,
-                                    size.height-bar.height-markerBottom.toPx())
+                            if(active && markerWarp.stationary(selectedId)) {
+                                val bounds=tabMarkerBounds(size,layoutDirection,vertical=false,leading=markerLeading)
                                 val brightness=if(breathe) workingBarBrightness(workPhase.value) else 1f
-                                drawTabMarker(indicatorColor,origin,bar,progress?.percent,brightness)
+                                drawTabMarker(indicatorColor,bounds.topLeft,bounds.size,progress?.percent,brightness)
                             }
                         }
                         .clipToBounds()
@@ -684,10 +810,11 @@ private val workingPhase by lazy {
                                         .semantics {testTag="Tab unread dot ${w.id}"})
                                 }
                             }
-                            if(showTitle) Text(title,Modifier.weight(1f,fill=false),fontSize=12.sp,lineHeight=18.sp,
-                                style=androidx.compose.ui.text.TextStyle(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)),fontWeight=if(active) FontWeight.Bold else FontWeight.Normal,
+                            if(showTitle) Text(title,Modifier.weight(1f,fill=false),
+                                style=(if(active) SettingsType.section else SettingsType.row)
+                                    .copy(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)),
                                 color=if(active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines=1,overflow=TextOverflow.Ellipsis,letterSpacing=0.sp)
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.height(markerSpace))
                     }
@@ -708,13 +835,13 @@ internal val activityButtonDiameter=41.dp
 
 @Composable internal fun TerminalActions(enabled: Boolean,activityEnabled: Boolean,
     onActivity: ()->Unit,onSwitcher: ()->Unit,attentionCount: Int=0,vertical: Boolean=false,
-    keyboard: (@Composable ()->Unit)?=null) {
+    showSwitcher: Boolean=true,keyboard: (@Composable ()->Unit)?=null) {
     // The icon-only side rail stacks these actions.
     @Composable fun Group(content: @Composable ()->Unit)=
         if(vertical) Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {content()}
         else BoxWithConstraints {
-            val buttonCount=if(keyboard==null) 1 else 2
-            val spacing=if(constraints.hasBoundedWidth) with(LocalDensity.current) {
+            val buttonCount=(if(showSwitcher) 1 else 0)+(if(keyboard!=null) 1 else 0)
+            val spacing=if(buttonCount>0 && constraints.hasBoundedWidth) with(LocalDensity.current) {
                 val buttonWidth=36.dp.roundToPx()*buttonCount+activityButtonDiameter.roundToPx()
                 ((constraints.maxWidth-buttonWidth)/buttonCount).coerceIn(0,4.dp.roundToPx()).toDp()
             } else 4.dp
@@ -722,17 +849,16 @@ internal val activityButtonDiameter=41.dp
         }
     Group {
         if(!vertical) keyboard?.invoke()
-        ChromeButton(ChromeIcon.SPLIT,"Tabs and panes",enabled,readable=activityEnabled,onClick=onSwitcher)
+        if(showSwitcher) ChromeButton(ChromeIcon.SPLIT,"Open sidebar",enabled,onClick=onSwitcher)
         Box(Modifier.size(activityButtonDiameter).testTag("Activity button surface"),contentAlignment=Alignment.Center) {
-            Box(Modifier.matchParentSize().clip(RoundedCornerShape(23.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled=activityEnabled,role=Role.Button,onClick=onActivity)
                 .semantics {contentDescription="Activity";stateDescription=if(attentionCount>0) "$attentionCount new activity items" else "All activity seen"},contentAlignment=Alignment.Center) {
                 ChromeSymbol(ChromeIcon.EYE,color=MaterialTheme.colorScheme.onSurface.copy(alpha=if(activityEnabled) .85f else .3f))
             }
             // Badge the eye glyph, rather than the corner of its larger touch target.
-            if(attentionCount>0) Box(Modifier.align(Alignment.Center).offset(x=7.dp,y=(-4).dp).size(9.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(5.dp)).padding(1.dp)
-                .background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)).semantics {testTag="Activity unread dot"})
+            if(attentionCount>0) Box(Modifier.align(Alignment.Center).offset(x=7.dp,y=(-5.5).dp).size(10.dp)
+                .border(1.5.dp,MaterialTheme.colorScheme.surface,CircleShape)
+                .background(MaterialTheme.colorScheme.primary,CircleShape).semantics {testTag="Activity unread dot"})
         }
         if(vertical) keyboard?.invoke()
     }
@@ -818,7 +944,7 @@ internal val activityButtonDiameter=41.dp
         .then(if(repeat) Modifier.repeatKey(enabled,inputKey,onKey=onClick) else Modifier.clickable(enabled=enabled,role=Role.Button,onClick=onClick)),contentAlignment=Alignment.Center) {
         val color=(if(active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha=if(readable) 1f else .38f)
         if(icon!=null) ChromeSymbol(icon,Modifier.size(20.dp),color)
-        else Text(label,fontFamily=MonoUi,fontSize=11.sp,fontWeight=if(active) FontWeight.Bold else FontWeight.Normal,color=color,letterSpacing=0.sp)
+        else Text(label,fontFamily=MonoUi,style=SettingsType.detail,fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,color=color)
     }
 }
 

@@ -10,9 +10,27 @@ transparency, animation and snapshot restore after reconnecting. Long-press the
 terminal keyboard button or use the selection toolbar's Paste action to paste
 text or images through the existing clipboard route.
 
+### Fold cover display
+
+| Light · Keyboard open | Dark · Keyboard closed |
+| :---: | :---: |
+| <img src="docs/images/rexlink-android.png" alt="Codex in Rexling on the Fold cover display in light theme with the keyboard open" width="340"> | <img src="docs/images/rexlink-android-dark.png" alt="Codex in Rexling on the Fold cover display in dark theme with the keyboard closed" width="340"> |
+
+### Unfolded portrait
+
+The expanded sidebar shows sessions and tabs alongside the terminal.
+
 | Light theme | Dark theme |
 | :---: | :---: |
-| <img src="docs/images/rexlink-android.png" alt="Rexling light theme showing a Codex session, pane indicator, tabs, and terminal keyboard controls" width="340"> | <img src="docs/images/rexlink-android-dark.png" alt="Rexling dark theme showing a Codex session, pane indicator, tabs, and terminal keyboard controls" width="340"> |
+| <img src="docs/images/rexlink-android-unfolded-portrait-light.png" alt="Codex and the expanded sidebar on the unfolded Fold in portrait and light theme" width="340"> | <img src="docs/images/rexlink-android-unfolded-portrait-dark.png" alt="Codex and the expanded sidebar on the unfolded Fold in portrait and dark theme" width="340"> |
+
+### Unfolded landscape
+
+Three tiled panes with the sidebar collapsed to the icon rail.
+
+| Light theme | Dark theme |
+| :---: | :---: |
+| <img src="docs/images/rexlink-android-unfolded-landscape-light.png" alt="Three terminal panes on the unfolded Fold in landscape and light theme" width="420"> | <img src="docs/images/rexlink-android-unfolded-landscape-dark.png" alt="Three terminal panes on the unfolded Fold in landscape and dark theme" width="420"> |
 
 ```text
 rexling/
@@ -33,8 +51,8 @@ and native-library name are unchanged, preserving installed app data and updates
 ## SSH fork
 
 This fork installs as **Rexling SSH** (`dev.shulhi.rex.ssh`) alongside the original app.
-Open **Your hosts → Add host**, enter `ssh://user@host` or an existing Rex HTTPS URL,
-and choose **Save only** or **Save & connect**. All SSH connections use the upstream Go client.
+Open **Settings → Connections → Remote hosts**, tap **+**, enter `ssh://user@host` or an existing Rex HTTPS URL,
+and choose **Save only** or **Connect**. All SSH connections use the Go client.
 Import a private key into the reusable SSH key library, or leave the key unset for Tailscale SSH.
 Choose **Phone network / VPN** or **Built-in Tailscale** per server. Verify the SSH host fingerprint before trusting it.
 
@@ -49,7 +67,7 @@ The launcher and About screen use the official Superlogical Rex beta icon at the
 Rexling SSH remains an independent, unofficial client.
 
 The keyboard icon opens the system keyboard. Use the keyboard’s language selector for
-Chinese composition. **Preferences → Keyboard → Secure terminal keyboard** enables the
+Chinese composition. **Settings → Keyboard & shortcuts → Secure terminal keyboard** enables the
 device’s password-style keyboard. Typing requests ownership when needed and queues input
 for the selected pane. `RexInput` logs target readiness and character counts, never
 input contents. Navigation retains the latest requested pane across slow replies and reconnects. After
@@ -61,7 +79,7 @@ Optional program metadata requests have a three-second per-request deadline and 
 ten-second batch. Successful batches refresh every 15 seconds; a failed batch retries after
 30 seconds on its independent connection.
 
-**Preferences → Keyboard** offers **Adaptive toolbar Enter** for Claude Code, Codex,
+**Settings → Keyboard & shortcuts** offers **Adaptive toolbar Enter** for Claude Code, Codex,
 OpenCode and Pi, and **Hide keyboard after sending**. With Adaptive toolbar Enter enabled,
 the toolbar and the system keyboard offer separate actions for sending and inserting a newline.
 
@@ -69,17 +87,17 @@ Open a terminal file link to save a remote file to the phone. **Undo** restores 
 closed panes and tabs on Rex Server API revision 23 or later. The terminal menu shows
 program resume availability on Rex Server API revision 24 or later.
 
-Panes use the original swipe carousel. Simultaneous Split display and its extra live
-subscriptions have been removed. Creating server-side split panes remains supported;
-each pane is viewed separately on the phone.
+Swipe between panes on a phone. On an unfolded display, **Settings → Workspace**
+lets you choose between single and multiple panes for each orientation.
 
-Brief background visits retain the existing connections for **10 minutes**, release input
-ownership and stop UI rendering. Returning within this grace period reuses the connection
+Background visits release input ownership and stop UI rendering. Connections stay open for
+**10 minutes** by default, adjustable from 0 to 30 minutes in **Settings → Connections → Network**.
+Returning within this grace period reuses the connection
 when it is healthy. Network replacement still reconnects; Android process termination can
 end connections. Repeated connections that immediately fail retain exponential backoff;
 a connection must remain stable for 30 seconds before resetting it.
 
-In **Preferences → Development**, enable **Develop mode** before reproducing an issue.
+In **Settings → Advanced → Development**, enable **Develop mode** before reproducing an issue.
 The app saves bounded diagnostic logs privately across restarts. **Copy logs** copies recent
 Android and native events; **Export logs** saves the complete retained log to a text file.
 Logs include IME connection identity and acceptance/rejection, input sequence numbers,
@@ -96,7 +114,7 @@ navigation and RPC waits, so server Ping replies do not depend on rendering or i
 
 Rexling currently supports **64-bit ARM phones running Android 9 or newer**,
 including the Galaxy S22+. You need access to a host with Rex installed. For a server on a
-private tailnet, use your phone's Tailscale VPN or configure built-in Tailscale in **Preferences → Network**.
+private tailnet, use your phone's Tailscale VPN or configure built-in Tailscale in **Settings → Connections → Network**.
 
 Download the ARM64 APK from [GitHub Releases](https://github.com/Zhenyu-Sun-86587/rexling-ssh/releases), or build it below. Open the
 APK on your phone and allow installation from that file/browser app when Android
@@ -170,8 +188,9 @@ appear directly above it without moving the terminal content.
 Rexling saves the last session, tab and pane for each server, including the last
 pane used in each tab, and restores them when reopened. Closed terminals fall
 back to an existing pane.
-Check **⋮ → Preferences → About Rexling** for the date-based app version, build number and
-commit; **Copy build info** copies these details for bug reports.
+Check **Settings → About Rexling** for the date-based app version, build number and
+commit; **Copy build info** copies these details for bug reports. The update checker
+uses Rexling SSH releases and verifies the APK checksum, package and signing key before installation.
 The Sessions drawer provides compact, searchable server groups without a second
 session carousel above it. Activity uses the same compact drawer styling.
 Unseen finished tasks, input requests and failures light the Activity dot;

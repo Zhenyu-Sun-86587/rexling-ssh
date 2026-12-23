@@ -33,7 +33,6 @@ class DrawerFrostTest {
         val choice=mutableIntStateOf(-1);val dark=mutableStateOf(false);val green=mutableStateOf(false)
         val captureBackdrop=mutableStateOf(true)
         val server=ServerProfile.create("Test Mac","https://fixture.example","mac")
-        val target=SessionTarget(server,SessionItem("s","Development"),SessionDetail("this device",1,1))
         val window=WindowItem("w","Project",listOf(BlockItem("b","shell")))
         val dockWindow=window.copy(layout=listOf(PanePlacement("b",0f,0f,1f,1f)))
         val record=ActivityRecord.parse(JSONObject().put("session","s").put("sessionLabel","Development").put("windowLabel","Project")
@@ -50,12 +49,12 @@ class DrawerFrostTest {
                 }
                 when(choice.intValue) {
                     0->ActivitySheet(listOf(ActivitySource(server,true,false,"",false,listOf(record))),{},{},{},hazeState=haze)
-                    1->TabPaneSwitcher(emptyList(),"","",emptyMap(),emptyMap(),emptyMap(),{0},true,true,true,{},{},{},{_,_->},{},{},{},hazeState=haze,
-                        sessions=SwitcherSessions(1,"") {SessionsPage(listOf(target),target.key,"",true,"","",{},{_,_->true},{},{})},openSessions=true)
-                    2->TabPaneSwitcher(listOf(window),"w","b",mapOf("b" to ProgramIdentity.resolve(listOf("codex"))),mapOf("b" to "Review changes"),mapOf("b" to "~/Dev/project"),{0},true,true,true,{},{},{},{_,_->},{},{},{},hazeState=haze)
+                    1->AllPanesDrawer(emptyList(),"","","",{},{},hazeState=haze) {false}
+                    2->ManagePanesDrawer(window,"b",mapOf("b" to ProgramIdentity.resolve(listOf("codex"))),
+                        mapOf("b" to "Review changes"),mapOf("b" to "~/Dev/project"),true,true,{},{_,_->},{},{},hazeState=haze)
                     3->Box(Modifier.align(Alignment.TopEnd).padding(top=60.dp,end=12.dp)) {
                         DropdownMenu(true,{},modifier=Modifier.drawerFrost(haze,RoundedCornerShape(16.dp)),shape=RoundedCornerShape(16.dp),containerColor=Color.Transparent,tonalElevation=0.dp) {
-                            TerminalMenuItem("Preferences",ChromeIcon.SETTINGS,onClick={})
+                            TerminalMenuItem("Settings",ChromeIcon.SETTINGS,onClick={})
                             TerminalMenuItem("Attach image",ChromeIcon.IMAGE,onClick={})
                         }
                     }
@@ -72,14 +71,14 @@ class DrawerFrostTest {
             // The content must move with the sheet, outside any pre-offset clip.
             when(kind) {
                 0->{ui.onNodeWithText("Activity").assertIsDisplayed();ui.onNodeWithText("Review changes").assertIsDisplayed()}
-                1->ui.onNodeWithText("Development").assertIsDisplayed()
-                2->ui.onNodeWithContentDescription("Tab Project").assertIsDisplayed()
-                3->ui.onNodeWithText("Preferences").assertIsDisplayed()
+                1->ui.onNodeWithText("All panes").assertIsDisplayed()
+                2->ui.onNodeWithContentDescription("Pane Review changes").assertIsDisplayed()
+                3->ui.onNodeWithText("Settings").assertIsDisplayed()
                 4->ui.onNodeWithText("Dock pane").assertIsDisplayed()
             }
             if(isDark && kind in 0..1) {
                 var text: androidx.compose.ui.text.TextLayoutResult?=null
-                ui.onNodeWithText(if(kind==0) "Activity" else "Sessions").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {get->
+                ui.onNodeWithText(if(kind==0) "Activity" else "All panes").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {get->
                     val results=mutableListOf<androidx.compose.ui.text.TextLayoutResult>();get(results);text=results.single()
                 }
                 assertTrue("Dark drawer headings must retain light foregrounds",text!!.layoutInput.style.color.luminance()>.3f)
@@ -87,14 +86,24 @@ class DrawerFrostTest {
             fun sample(): Color {
                 val image=overlay.captureToImage();return image.toPixelMap()[(image.width*.25f).toInt(),6]
             }
-            val striped=sample()
-            assertTrue("Overlay $kind must blur red/blue stripes in dark=$isDark: $striped",minOf(striped.red,striped.blue)>striped.green+.04f)
             val image=overlay.captureToImage()
+            val pixels=image.toPixelMap()
+            val x=(image.width*.25f).toInt()
+            val striped=pixels[x,6]
+            val stripeWidth=InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density*2
+            val adjacent=pixels[x+stripeWidth.toInt(),6]
+            assertTrue("Overlay $kind must mix the red and blue backdrop in dark=$isDark: $striped",
+                (striped.red+striped.blue)/2f>striped.green+.025f)
+            assertTrue("Overlay $kind must smooth neighboring backdrop stripes: $striped and $adjacent",
+                kotlin.math.abs(striped.red-adjacent.red)<.10f && kotlin.math.abs(striped.blue-adjacent.blue)<.10f)
             File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"drawer-frost-$kind-${if(isDark) "dark" else "light"}.png")
                 .outputStream().use {image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG,100,it)}
             ui.runOnIdle {green.value=true};ui.waitForIdle();Thread.sleep(80)
             val updated=sample()
-            assertTrue("Overlay $kind must update with its host: $updated",updated.green>maxOf(updated.red,updated.blue)+.08f)
+            val initialGreen=striped.green-maxOf(striped.red,striped.blue)
+            val updatedGreen=updated.green-maxOf(updated.red,updated.blue)
+            assertTrue("Overlay $kind must turn green as its host changes: $striped to $updated",
+                updatedGreen>.04f && updatedGreen-initialGreen>.08f)
             if(kind==4) {
                 ui.runOnIdle {captureBackdrop.value=false}
                 val fallback=sample()

@@ -39,7 +39,8 @@ class AboutSheetTest {
         ui.setContent {MaterialTheme {AboutSheetForTest({closed=true},{links.add(it)})}}
         for(label in listOf("Source code on GitHub","Apache License 2.0","Open-source notices")) ui.onNodeWithText(label).performScrollTo().performClick()
         ui.runOnIdle {
-            assertEquals(listOf("https://github.com/shulhi/rexling","https://github.com/shulhi/rexling/blob/main/LICENSE","https://github.com/shulhi/rexling/blob/main/THIRD_PARTY_NOTICES.md"),links)
+            val repo="https://github.com/Zhenyu-Sun-86587/rexling-ssh"
+            assertEquals(listOf(repo,"$repo/blob/main/LICENSE","$repo/blob/main/THIRD_PARTY_NOTICES.md"),links)
         }
         ui.onNodeWithContentDescription("Close about").performScrollTo().performClick()
         ui.runOnIdle {assertTrue(closed)}
