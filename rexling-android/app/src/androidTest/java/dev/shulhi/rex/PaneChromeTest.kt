@@ -829,6 +829,37 @@ class PaneChromeTest {
         ui.onNodeWithText("Search").assertIsDisplayed()
     }
 
+    @Test fun collapsedTabMenuOpensOnTheTerminalSideOfEitherRail() {
+        var side by mutableStateOf(TabBarPosition.LEFT)
+        val moves=mutableListOf<Pair<String,String?>>()
+        ui.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.align(if(side==TabBarPosition.LEFT) Alignment.CenterStart else Alignment.CenterEnd)) {
+                        TerminalTabRail(listOf("Alpha","Beta").map {WindowItem(it,it,emptyList())},
+                            "Beta",true,{}, {listOf(ProgramIdentity.Terminal)}, {0},side,TabRailStyle.ICONS,
+                            onMove={id,before->moves+=id to before;true}) {}
+                    }
+                }
+            }
+        }
+        for(railSide in listOf(TabBarPosition.LEFT,TabBarPosition.RIGHT)) {
+            ui.runOnIdle {side=railSide}
+            val tab=ui.onNodeWithContentDescription("Tab Beta,",substring=true)
+            tab.performTouchInput {longClick()}
+            val anchor=tab.fetchSemanticsNode().layoutInfo.coordinates
+            val menu=ui.onNodeWithTag("Sidebar tab menu").fetchSemanticsNode().layoutInfo.coordinates
+            val anchorLeft=anchor.positionOnScreen().x
+            val menuLeft=menu.positionOnScreen().x
+            if(railSide==TabBarPosition.LEFT) assertTrue(menuLeft>=anchorLeft+anchor.size.width)
+            else assertTrue(menuLeft+menu.size.width<=anchorLeft)
+            ui.onNodeWithText("Move down").assertIsNotEnabled()
+            ui.onNodeWithText("Move up").performClick()
+            ui.onNodeWithTag("Sidebar tab menu").assertDoesNotExist()
+        }
+        ui.runOnIdle {assertEquals(listOf("Beta" to "Alpha","Beta" to "Alpha"),moves)}
+    }
+
     @Test fun heldSidebarTabMovesOnlyWithinItsOwnSession() {
         val local=ServerProfile("mac","MacBook","https://mac.example",ServerIcon.MACBOOK)
         val remote=ServerProfile("remote","Shipyard","https://remote.example",ServerIcon.CLOUD)

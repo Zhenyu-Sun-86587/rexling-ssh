@@ -246,6 +246,8 @@ class TerminalView(context: Context) : View(context) {
         }
     var textSp: Float = 10f
         set(value) { if (field != value) { field = value; metrics(); invalidate() } }
+    internal var typography=TerminalTypography()
+        set(value) { if(field!=value) {field=value;metrics();invalidate()} }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val backgroundPaint = Paint() // Cell fills must meet without antialiased seams.
     private val textColors = TerminalTextColors()
@@ -339,7 +341,7 @@ class TerminalView(context: Context) : View(context) {
     }
     private fun metrics() {
         clearRows();advances.clear()
-        val grid=fonts.configure(paint,textSp)
+        val grid=fonts.configure(paint,textSp,typography)
         cellWidth=grid.cellWidth
         cellHeight=grid.cellHeight
         baseline=grid.baseline

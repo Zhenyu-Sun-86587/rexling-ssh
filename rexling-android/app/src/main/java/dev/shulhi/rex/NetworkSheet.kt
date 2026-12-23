@@ -13,8 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -70,8 +68,8 @@ import kotlin.math.roundToInt
         }
     }
     val surface=if(hazeState==null) MaterialTheme.colorScheme.surface else Color.Transparent
-    SettingsDrawer("Network","Close network settings",onClose,hazeState,surfaceColor=surface) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    SettingsDrawer("Network","Close network settings",onClose,hazeState,surfaceColor=surface,scrollUnderHeader=true) {
+        Column(Modifier.fillMaxWidth().settingsVerticalScroll().padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(server!=null && server.endpoint.isNotBlank()) ServerNetworkStatusCard(server.label,NetworkSettings.route(server.endpoint),serverConnected)
             if(onBackgroundConnectionMinutes!=null) {
                 val label="Keep connection open in background"

@@ -4,13 +4,25 @@ import android.app.Application
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -34,6 +46,45 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class SettingsScreensTest {
     @get:Rule val ui=createComposeRule()
+
+    @Test fun settingsHeaderStaysFixedAndBlursContentScrollingBehindIt() {
+        var topInset=0
+        ui.setContent {
+            val inset=WindowInsets.safeDrawing.getTop(LocalDensity.current)
+            SideEffect {topInset=inset}
+            MaterialTheme(colorScheme=lightColorScheme(background=Color.White)) {
+                SettingsPage("Settings",onBack={},scrollUnderHeader=true) {
+                    Column(Modifier.fillMaxWidth().weight(1f).testTag("Settings scroll area").settingsVerticalScroll()) {
+                        Box(Modifier.fillMaxWidth().height(1500.dp).background(Color.Black).testTag("Settings rows"))
+                    }
+                }
+            }
+        }
+        val header=ui.onNodeWithTag("Settings header")
+        val rows=ui.onNodeWithTag("Settings rows")
+        val before=header.fetchSemanticsNode().boundsInRoot
+        val settings=ui.onNodeWithTag("Full settings page").fetchSemanticsNode().boundsInRoot
+        val back=ui.onNodeWithContentDescription("Back")
+        assertEquals(settings.top,before.top,1f)
+        assertTrue(back.fetchSemanticsNode().boundsInRoot.top>=before.top+topInset-1f)
+        fun rowsTop(): Float {
+            val coordinates=rows.fetchSemanticsNode().layoutInfo.coordinates
+            return ui.runOnIdle {coordinates.positionInRoot().y}
+        }
+        fun headerFill(): Float {
+            val pixels=header.captureToImage().toPixelMap()
+            return pixels[pixels.width*3/4,pixels.height/2].red
+        }
+        assertTrue(rowsTop()>=before.bottom-1f)
+        assertTrue(headerFill()>.95f)
+        ui.onNodeWithTag("Settings scroll area").performTouchInput {swipeUp()}
+        assertEquals(before,header.fetchSemanticsNode().boundsInRoot)
+        assertTrue(rowsTop()<before.bottom)
+        val scrolledFill=headerFill()
+        assertTrue("Backdrop should show through the fixed header: $scrolledFill",scrolledFill in 0.55f..0.94f)
+        back.assertIsDisplayed().assertHasClickAction()
+    }
+
     @Test fun settingsRemainReadableInBothThemes() {
         var dark by mutableStateOf(false)
         ui.setContent {

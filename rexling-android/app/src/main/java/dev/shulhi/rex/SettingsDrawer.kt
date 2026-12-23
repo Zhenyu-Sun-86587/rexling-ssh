@@ -5,9 +5,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -20,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -57,6 +62,25 @@ internal val LocalNestedDrawer=staticCompositionLocalOf {false}
 internal val LocalDrawerDismiss=staticCompositionLocalOf<(() -> Unit)?> {null}
 internal val LocalFullPageSettings=staticCompositionLocalOf {false}
 private val LocalWideSettingsPage=staticCompositionLocalOf<Boolean?> {null}
+private val LocalSettingsPageBackdrop=staticCompositionLocalOf<Color?> {null}
+internal val LocalSettingsHeaderInset=staticCompositionLocalOf {0.dp}
+
+@Composable internal fun Modifier.settingsVerticalScroll(state: ScrollState=rememberScrollState()): Modifier =
+    verticalScroll(state).padding(top=LocalSettingsHeaderInset.current)
+
+@Composable internal fun Modifier.settingsTopHaze(state: LazyListState): Modifier =
+    settingsTopHaze {
+        if(state.firstVisibleItemIndex>0) Float.POSITIVE_INFINITY else state.firstVisibleItemScrollOffset.toFloat()
+    }
+
+@Composable private fun Modifier.settingsTopHaze(offset: ()->Float): Modifier {
+    val background=LocalSettingsPageBackdrop.current ?: return this
+    val currentOffset by rememberUpdatedState(offset)
+    val scrolled by remember {derivedStateOf {currentOffset()>0f}}
+    if(!scrolled) return this
+    val activationDistance=with(LocalDensity.current) {12.dp.toPx()}
+    return scrollEdgeHaze(background,atTop=true,strength={currentOffset()/activationDistance})
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun DrawerSheet(onClose: ()->Unit,animated: Boolean=true,dismissEnabled: Boolean=true,
@@ -162,12 +186,14 @@ private val LocalWideSettingsPage=staticCompositionLocalOf<Boolean?> {null}
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SettingsDrawer(title: String,closeDescription: String,onClose: ()->Unit,
     hazeState: HazeState?=null,onBack: (() -> Unit)?=null,fixed: Boolean=false,backDescription: String="Back to appearance",
-    subtitle: String?=null,surfaceColor: Color=Color.Transparent,showClose: Boolean=true,dismissEnabled: Boolean=true,headerActions: @Composable RowScope.()->Unit={},content: @Composable ColumnScope.()->Unit) {
+    subtitle: String?=null,surfaceColor: Color=Color.Transparent,showClose: Boolean=true,dismissEnabled: Boolean=true,
+    headerActions: @Composable RowScope.()->Unit={},scrollUnderHeader: Boolean=false,content: @Composable ColumnScope.()->Unit) {
     if(LocalFullPageSettings.current) {
         SettingsPage(
             title,onBack=onBack ?: onClose,
             backDescription=if(onBack==null) "Back" else backDescription,
-            subtitle=subtitle,dismissEnabled=dismissEnabled,nested=onBack!=null,headerActions=headerActions,content=content,
+            subtitle=subtitle,dismissEnabled=dismissEnabled,nested=onBack!=null,headerActions=headerActions,
+            scrollUnderHeader=scrollUnderHeader,content=content,
         )
         return
     }
@@ -191,22 +217,56 @@ private val LocalWideSettingsPage=staticCompositionLocalOf<Boolean?> {null}
 @Composable internal fun SettingsPage(
     title: String,onBack: ()->Unit,backDescription: String="Back",
     subtitle: String?=null,dismissEnabled: Boolean=true,nested: Boolean=false,
-    headerActions: @Composable RowScope.()->Unit={},content: @Composable ColumnScope.()->Unit,
+    headerActions: @Composable RowScope.()->Unit={},scrollUnderHeader: Boolean=false,
+    content: @Composable ColumnScope.()->Unit,
 ) {
     BackHandler(enabled=dismissEnabled,onBack=onBack)
     val wideChild=LocalWideSettingsPage.current
-    val pageContent: @Composable ColumnScope.()->Unit={
+    val pageContent: @Composable (Modifier)->Unit={modifier->
         val showBack=wideChild!=false || nested
-        SettingsSurfaceHeader(title,onBack.takeIf {showBack},backDescription,subtitle,dismissEnabled,headerActions,
-            Modifier.heightIn(min=56.dp),page=true)
-        CompositionLocalProvider(LocalDrawerDismiss provides onBack) {content()}
+        SettingsPageChrome(modifier,scrollUnderHeader,header={headerModifier->
+            SettingsSurfaceHeader(title,onBack.takeIf {showBack},backDescription,subtitle,dismissEnabled,
+                headerActions,headerModifier,page=true)
+        }) {
+            CompositionLocalProvider(LocalDrawerDismiss provides onBack) {content()}
+        }
     }
     if(wideChild!=null) {
-        Column(Modifier.fillMaxSize().testTag("Settings detail"),content=pageContent)
+        pageContent(Modifier.fillMaxSize().testTag("Settings detail"))
     } else {
         SettingsPageSurface {
-            Column(Modifier.widthIn(max=640.dp).fillMaxSize(),content=pageContent)
+            pageContent(Modifier.widthIn(max=640.dp).fillMaxSize())
         }
+    }
+}
+
+@Composable private fun SettingsPageChrome(
+    modifier: Modifier,scrollUnderHeader: Boolean,
+    header: @Composable (Modifier)->Unit,content: @Composable ColumnScope.()->Unit,
+) {
+    val minimumHeader=56.dp
+    val density=LocalDensity.current
+    val statusInsets=WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+    var headerHeightPx by remember {mutableIntStateOf(0)}
+    val headerHeight=with(density) {
+        if(headerHeightPx==0) minimumHeader+statusInsets.getTop(this).toDp() else headerHeightPx.toDp()
+    }
+    val background=MaterialTheme.colorScheme.background
+    val haze=remember {HazeState()}
+    Box(modifier) {
+        val capture=if(scrollUnderHeader) Modifier.captureHaze(haze) else Modifier
+        Column(Modifier.fillMaxSize().then(capture).background(background)
+            .padding(top=if(scrollUnderHeader) 0.dp else headerHeight)) {
+            CompositionLocalProvider(LocalSettingsHeaderInset provides if(scrollUnderHeader) headerHeight else 0.dp) {
+                content()
+            }
+        }
+        val material=if(scrollUnderHeader) Modifier.chromeBlur(haze,background,opacity=.78f,radius=16.dp,desaturate=false)
+            else Modifier.background(background)
+        header(Modifier.align(Alignment.TopCenter)
+            .onSizeChanged {headerHeightPx=it.height}.then(material)
+            .testTag("Settings header").pointerInput(Unit) {detectTapGestures(onTap={})}
+            .windowInsetsPadding(statusInsets).heightIn(min=minimumHeader))
     }
 }
 
@@ -225,8 +285,8 @@ internal enum class SettingsCategory(val title: String,val summary: String,val g
 @Composable internal fun <T> SettingsHome(
     sections: List<Pair<T,SettingsCategory>>,onSelect: (T)->Unit,onClose: ()->Unit,
 ) {
-    SettingsPage("Settings",onBack=onClose,backDescription="Back to terminal") {
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+    SettingsPage("Settings",onBack=onClose,backDescription="Back to terminal",scrollUnderHeader=true) {
+        Column(Modifier.fillMaxWidth().weight(1f).settingsVerticalScroll()
             .padding(horizontal=16.dp).padding(top=8.dp,bottom=16.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
             val (primary,secondary)=sections.partition {!it.second.secondary}
@@ -250,9 +310,9 @@ internal enum class SettingsCategory(val title: String,val summary: String,val g
         val colors=MaterialTheme.colorScheme
         Row(Modifier.widthIn(max=1120.dp).fillMaxSize().padding(horizontal=16.dp),
             horizontalArrangement=Arrangement.spacedBy(20.dp)) {
-            Column(Modifier.width(246.dp).fillMaxHeight().testTag("Settings navigation")) {
-                SettingsSurfaceHeader("Settings",onClose,"Back to terminal",null,true,{},Modifier.heightIn(min=56.dp),page=true)
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+            SettingsPageChrome(Modifier.width(246.dp).fillMaxHeight().testTag("Settings navigation"),scrollUnderHeader=true,
+                header={header->SettingsSurfaceHeader("Settings",onClose,"Back to terminal",null,true,{},header,page=true)}) {
+                Column(Modifier.weight(1f).fillMaxWidth().settingsVerticalScroll()
                     .selectableGroup().padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     sections.forEachIndexed {index,(destination,category)->
                         if(category.secondary && sections.getOrNull(index-1)?.second?.secondary==false) Spacer(Modifier.height(8.dp))
@@ -270,7 +330,8 @@ internal enum class SettingsCategory(val title: String,val summary: String,val g
                     }
                 }
             }
-            VerticalDivider(Modifier.fillMaxHeight().padding(vertical=12.dp),color=colors.outlineVariant.copy(alpha=.55f))
+            VerticalDivider(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .padding(vertical=12.dp),color=colors.outlineVariant.copy(alpha=.55f))
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 CompositionLocalProvider(LocalWideSettingsPage provides isChildPage,content=detail)
             }
@@ -279,15 +340,19 @@ internal enum class SettingsCategory(val title: String,val summary: String,val g
 }
 
 @Composable private fun SettingsPageSurface(content: @Composable BoxScope.()->Unit) {
+    val background=MaterialTheme.colorScheme.background
     Surface(
         Modifier.fillMaxSize().testTag("Full settings page").pointerInput(Unit) {
             // Keep empty areas of the page from passing touches to the terminal behind it.
             awaitPointerEventScope {while(true) awaitPointerEvent()}
         },
-        color=MaterialTheme.colorScheme.background,
+        color=background,
     ) {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
-            contentAlignment=Alignment.TopCenter,content=content)
+        CompositionLocalProvider(LocalSettingsPageBackdrop provides background) {
+            Box(Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom))
+                .imePadding(),contentAlignment=Alignment.TopCenter,content=content)
+        }
     }
 }
 

@@ -2,6 +2,7 @@ package dev.shulhi.rex
 
 import android.app.Application
 import android.content.SharedPreferences
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -9,7 +10,10 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -205,6 +209,47 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         preferences.getFloat("${key}_sp",previous).coerceIn(TerminalFontSizes)
     })
         private set
+    internal var terminalFonts by mutableStateOf(terminalFontDirectory(application).listFiles()
+        .orEmpty().filter {it.isFile && it.extension=="font"}.sortedBy(::terminalFontLabel))
+        private set
+    internal var terminalTypography by mutableStateOf(TerminalTypography(
+        font=terminalFonts.firstOrNull {it.name==preferences.getString("terminal_font",null)},
+        family=TerminalFontFamily.entries.firstOrNull {it.name==preferences.getString("terminal_font_family",null)}
+            ?: TerminalFontFamily.JETBRAINS,
+        weight=TerminalFontWeight.entries.firstOrNull {it.name==preferences.getString("terminal_font_weight",null)}
+            ?: TerminalFontWeight.REGULAR,
+        lineHeight=preferences.getInt("terminal_line_height",100)
+            .coerceIn(TerminalLineHeights.first,TerminalLineHeights.last),
+    ))
+        private set
+
+    internal fun changeTerminalTypography(value: TerminalTypography) {
+        if(terminalTypography==value) return
+        terminalTypography=value
+        preferences.edit {
+            putString("terminal_font",value.font?.name)
+            putString("terminal_font_family",value.family.name)
+            putString("terminal_font_weight",value.weight.name)
+            putInt("terminal_line_height",value.lineHeight)
+        }
+    }
+
+    internal fun addTerminalFont(uri: Uri,onFinished: (String?)->Unit) {
+        viewModelScope.launch {
+            val result=withContext(Dispatchers.IO) {
+                runCatching {importTerminalFont(getApplication<Application>(),uri)}
+            }
+            result.onSuccess {file: File->
+                terminalFonts=(terminalFonts+file).sortedBy(::terminalFontLabel)
+                changeTerminalTypography(terminalTypography.copy(font=file))
+            }
+            onFinished(result.exceptionOrNull()?.let {error->
+                if(error is IllegalArgumentException || error is IllegalStateException) error.message
+                    ?: "Couldn’t import the font." else "Couldn’t import the font."
+            })
+        }
+    }
+
     private fun fontSizeKey(profile: TabWidthClass)="font_size_${profile.name.lowercase()}"
 
     internal fun changeFontSize(profile: TabWidthClass,size: Float) {

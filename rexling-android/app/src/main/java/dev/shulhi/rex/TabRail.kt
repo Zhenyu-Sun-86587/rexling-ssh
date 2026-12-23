@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -320,7 +319,7 @@ private const val sidebarTransitionMillis=180
     return remember(density,scale) {Density(density.density*scale,density.fontScale/scale)}
 }
 
-private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton: Boolean): Modifier =
+private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton: Boolean,fadeBottom: Boolean): Modifier =
     graphicsLayer {compositingStrategy=CompositingStrategy.Offscreen}.drawWithContent {
         drawContent()
         val layout=list.layoutInfo
@@ -334,7 +333,7 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
             drawRect(Brush.verticalGradient(listOf(Color.Transparent,Color.Black),firstScrollableY,firstScrollableY+fade),
                 topLeft=Offset(0f,firstScrollableY),size=Size(size.width,fade),blendMode=BlendMode.DstIn)
         }
-        if(list.canScrollForward) {
+        if(fadeBottom && list.canScrollForward) {
             val start=size.height-fade
             drawRect(Brush.verticalGradient(listOf(Color.Black,Color.Transparent),start,size.height),
                 topLeft=Offset(0f,start),size=Size(size.width,fade),blendMode=BlendMode.DstIn)
@@ -353,6 +352,7 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
     swipeBackdrop: PaneSwipeBackdrop?=null,hazeState: HazeState?=null,drawerWidth: Dp?=null,
     drawerHeader: (@Composable ()->Unit)?=null,drawerBackdrop: HazeState?=null,wideWidth: Int?=null,onWideWidth: ((Int)->Unit)?=null,
     onSwitchWorkspace: (()->Unit)?=null,onOpenPanes: (()->Unit)?=null,paneDirectory: (WindowItem,Int)->String={_,_->""},
+    menuHaze: HazeState?=null,onTabMenuVisible: (Boolean)->Unit={},
     actions: @Composable ()->Unit) = CompositionLocalProvider(LocalDensity provides sidebarDensity(windowWidthDp)) {
     val titles=style==TabRailStyle.TITLES
     val hierarchy=sessions?.takeIf {titles && it.hosts.isNotEmpty()}
@@ -542,10 +542,16 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
         .then(if(searchFocused && drawerWidth==null) Modifier.imePadding() else Modifier)
         .padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         if(drawerWidth!=null) drawerHeader?.invoke()
-        val needsOverflowFade by remember(list) {derivedStateOf {list.canScrollBackward || list.canScrollForward}}
+        val fadeBottom=hierarchy==null
+        val needsOverflowFade by remember(list,fadeBottom) {
+            derivedStateOf {list.canScrollBackward || (fadeBottom && list.canScrollForward)}
+        }
+        val footerHaze=if(!fadeBottom && list.canScrollForward) Modifier.scrollEdgeHaze(scheme.surface,atTop=false)
+            else Modifier
         Box(Modifier.weight(1f).fillMaxWidth()
             .then(if(collapsed) Modifier.clipToBounds() else Modifier)
-            .then(if(needsOverflowFade) Modifier.sidebarOverflowFade(list,leadingNewTab!=null) else Modifier)) {
+            .then(if(needsOverflowFade) Modifier.sidebarOverflowFade(list,leadingNewTab!=null,fadeBottom) else Modifier)
+            .then(footerHaze)) {
             if(selectionGlassEnabled) {
                 // Feed a small accent source into the glass while keeping the marker itself above it.
                 Box(Modifier.matchParentSize().captureHaze(selectionBackdrop).drawBehind {
@@ -702,11 +708,14 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
                                         maxLines=2,overflow=TextOverflow.Ellipsis,color=if(active) scheme.onSurface else scheme.onSurfaceVariant)
                                 }
                             }
-                            DropdownMenu(menuId==w.id,{menuId=null},containerColor=scheme.surface,tonalElevation=0.dp) {
-                                if(active && onOpenPanes!=null) TerminalMenuItem("Panes",ChromeIcon.SPLIT,onClick={menuId=null;onOpenPanes()})
-                                TerminalMenuItem("Move up",ChromeIcon.UP,enabled=enabled && i>0,onClick={menuId=null;moveBy(-1)})
-                                TerminalMenuItem("Move down",ChromeIcon.DOWN,enabled=enabled && i<windows.lastIndex,onClick={menuId=null;moveBy(1)})
-                                TerminalMenuItem("Close tab",ChromeIcon.CLOSE,enabled=enabled,onClick={menuId=null;onClose(w)})
+                            if(menuId==w.id) {
+                                SidebarTabMenu(atLeftEdge,menuHaze ?: hazeState,onTabMenuVisible,onDismiss={menuId=null}) {
+                                    if(active && onOpenPanes!=null) TerminalMenuItem("Panes",ChromeIcon.SPLIT,onClick={menuId=null;onOpenPanes()})
+                                    TerminalMenuItem("Move up",ChromeIcon.MOVE_TAB_UP,enabled=enabled && i>0,onClick={menuId=null;moveBy(-1)})
+                                    TerminalMenuItem("Move down",ChromeIcon.MOVE_TAB_DOWN,enabled=enabled && i<windows.lastIndex,onClick={menuId=null;moveBy(1)})
+                                    HorizontalDivider(Modifier.padding(horizontal=12.dp),color=scheme.outlineVariant.copy(alpha=.5f))
+                                    TerminalMenuItem("Close tab",ChromeIcon.CLOSE,enabled=enabled,destructive=true,onClick={menuId=null;onClose(w)})
+                                }
                             }
                         }
                         if(hierarchy!=null && actions.isNotEmpty()) SwitcherSwipeRow(revealedTab==key,{revealTab(key,it)},

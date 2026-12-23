@@ -124,7 +124,7 @@ internal fun MultiPaneLayout(
         client.dropPane(session,window,source,target,position,placements.map {it.id})
     },
     floatingMotion: FloatingPaneMotion?=null,
-    tabOutlineOpacity: ()->Float={1f},
+    tabOutlineOpacity: ()->Float={1f},typography: TerminalTypography=TerminalTypography(),
 ) {
     val palette=LocalTerminalPalette.current
     val scheme=MaterialTheme.colorScheme
@@ -342,6 +342,7 @@ internal fun MultiPaneLayout(
                         view.importantForAccessibility=if(retiring) android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                         view.palette=palette
                         view.textSp=fontSize
+                        view.typography=typography
                         view.setTerminalPaddingDp(12,8,if(floating) 8 else bottomPaddingDp)
                         view.interactive=live
                         view.onFocusTap=focusPane

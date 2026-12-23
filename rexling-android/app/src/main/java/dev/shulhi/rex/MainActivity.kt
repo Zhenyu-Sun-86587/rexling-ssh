@@ -32,10 +32,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -378,6 +376,7 @@ private val settingsSections=SettingsCategory.entries.map {category->
     val headerHaze=remember {HazeState()}
     var wheelBackdrop by remember {mutableStateOf(false)}
     var ownerBackdrop by remember {mutableStateOf(false)}
+    var tabMenuVisible by remember {mutableStateOf(false)}
     val palette=LocalTerminalPalette.current
     var endpoint by rememberSaveable {mutableStateOf(client.savedEndpoint)}
     var drawers by rememberSaveable {mutableStateOf(emptyList<WorkspaceDrawer>())}
@@ -692,7 +691,7 @@ private val settingsSections=SettingsCategory.entries.map {category->
     val chosenBlock=blocks.firstOrNull {it.id==chosen}
     val paneTitle=if(model.servers.isEmpty()) stringResource(R.string.app_name) else
         (state.programs[chosen] ?: ProgramIdentity.Loading).paneTitle(chosenBlock?.label.orEmpty(),state.titles[chosen].orEmpty())
-    val workspaceBackdrop=rememberBackdropCapture((drawer!=null && !fullPagePreferences) || model.activityVisible || dockFloatingPane!=null || closeTarget!=null || renameTab!=null || sidebarCloseTab!=null || renameSessionTarget!=null || closeSessionTarget!=null)
+    val workspaceBackdrop=rememberBackdropCapture(tabMenuVisible || (drawer!=null && !fullPagePreferences) || model.activityVisible || dockFloatingPane!=null || closeTarget!=null || renameTab!=null || sidebarCloseTab!=null || renameSessionTarget!=null || closeSessionTarget!=null)
     val sidebarDrawerVisible=sidebarOpen && (!tabLayout.side || compactSidebar && blocks.isNotEmpty())
     val sidebarSide=if(tabLayout.side) tabLayout.position else TabBarPosition.LEFT
     if((workspaceBackdrop || sidebarDrawerVisible) && tiles!=null) DisposableEffect(client) {
@@ -771,7 +770,8 @@ private val settingsSections=SettingsCategory.entries.map {category->
                 model.serverStatuses.filterValues {it.connected}.keys,currentHost=model.activeServer.id,sidebarNavigation=sidebarNavigation),
             paneDirectory={w,pane->state.directories[w.blocks.getOrNull(pane)?.id].orEmpty()},
             headerOverlap=workspaceHeaderOverlap,swipeBackdrop=railBackdrop.takeIf {drawerWidth==null},hazeState=terminalHaze,
-            drawerWidth=drawerWidth,drawerBackdrop=drawerBackdrop,wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth) {
+            drawerWidth=drawerWidth,drawerBackdrop=drawerBackdrop,wideWidth=model.wideSidebarWidth,onWideWidth=model::changeWideSidebarWidth,
+            menuHaze=workspaceHaze,onTabMenuVisible={tabMenuVisible=it}) {
             tabActions(railStyle==TabRailStyle.ICONS,true)
         }
     }
@@ -886,7 +886,7 @@ private val settingsSections=SettingsCategory.entries.map {category->
                             floatingPanes=floatingOverlay,allowFloat=allowFloatingOverlay && tiles.size>1,
                             onMinimizeFloating=::minimizeFloating,onDockFloating={dockFloatingPane=it},
                             onClosePane={id->blocks.firstOrNull {it.id==id}?.let {closeTarget=closePaneTarget(it)}},
-                            floatingMotion=floatingMotion,tabOutlineOpacity={tabFade.value},
+                            floatingMotion=floatingMotion,tabOutlineOpacity={tabFade.value},typography=model.terminalTypography,
                         )
                         else LiveTerminal(client,carouselBlocks,chosen,liveBlock,state.programs,controlled,fontSize,
                             client::type,client::scroll,client::wheel,client::takeControl,client::scrollToBottom,client::resize,::openPane,{pushDrawer(WorkspaceDrawer.PANES)},onView,
@@ -896,7 +896,7 @@ private val settingsSections=SettingsCategory.entries.map {category->
                             headerHeightSaved=currentHeaderSavings,fitToKeyboard=fitKeyboardViewport,
                             squareCorners=squarePaneCorners,extendsUnderNavigation=extendUnderNav,
                             navigationClearance=singlePaneNavigationClearance,bottomOverlayInset=bottomOverlayInset,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,
-                            paneIndicatorStyle=model.paneIndicatorStyle,scrollbackHeaderPx=scrollbackHeaderPx)
+                            paneIndicatorStyle=model.paneIndicatorStyle,scrollbackHeaderPx=scrollbackHeaderPx,typography=model.terminalTypography)
                         if(showSinglePaneActions && window!=null && singlePane!=null) {
                             val placement=window.layout.firstOrNull {it.id==singlePane.id}
                             val tiledCount=window.layout.count {!it.floating}
@@ -951,11 +951,15 @@ private val settingsSections=SettingsCategory.entries.map {category->
                 model.images.state?.let {status->ImageUploadOverlay(status,model.images::retry,model.images::cancel,
                     modifier=Modifier.align(Alignment.BottomEnd).padding(horizontal=16.dp).padding(bottom=if(state.connected) if(floating.isNotEmpty()) 152.dp else 112.dp else 16.dp),retryable=model.images.retryable,hazeState=terminalHaze)}
                 undoClose?.let { close ->
+                    val railInset=if(blocks.isNotEmpty()) with(keyboardDensity) {railBackdrop.railWidth.toDp()} else 0.dp
                     ClosedTerminalNotice(
                         tab=close.tab,hazeState=terminalHaze,
                         onUndo={client.undoClose(close.serial)},onDismiss={dismissedUndo=close.serial},
-                        modifier=Modifier.align(Alignment.BottomCenter).padding(horizontal=10.dp)
-                            .padding(bottom=if(tabLayout.side) 62.dp else 110.dp),
+                        modifier=Modifier.align(Alignment.BottomCenter).padding(
+                            start=10.dp+if(tabLayout.position==TabBarPosition.LEFT) railInset else 0.dp,
+                            end=10.dp+if(tabLayout.position==TabBarPosition.RIGHT) railInset else 0.dp,
+                            bottom=if(tabLayout.side) 62.dp else 110.dp,
+                        ),
                     )
                 }
                 // Loading feedback must not resize the terminal grid during navigation.
@@ -1025,6 +1029,8 @@ private val settingsSections=SettingsCategory.entries.map {category->
                     model::changeAppearance,model::chooseTheme,hazeState=workspaceHaze,glassEffects=model.glassEffects,
                     onGlassEffects=model::changeGlassEffects,overlayGlassPresets=model.overlayGlassPresets,
                     onOverlayGlassPreset=model::changeOverlayGlassPreset,fontSizes=model.fontSizes,onFontSize=model::changeFontSize,
+                    typography=model.terminalTypography,onTypography=model::changeTerminalTypography,
+                    terminalFonts=model.terminalFonts,onImportFont=model::addTerminalFont,
                     appZoomLevels=model.appZoomLevels,onAppZoom=model::changeAppZoom,currentWidth=tabWidth.first) {onBack()}
             }
         }
@@ -1414,13 +1420,15 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
     onSelect: (String)->Unit,onPanes: ()->Unit,onView: (TerminalView)->Unit,modifier: Modifier=Modifier,
     floatingDock: Boolean=false,paneLayout: List<PanePlacement> = emptyList(),titles: Map<String,String> = emptyMap(),directories: Map<String,String> = emptyMap(),hazeState: HazeState?=null,captureBackdrop: Boolean=false,onImage: (android.net.Uri,()->Unit)->Boolean={_,release->release();false},onPaste: ()->Boolean={false},imeEnterSubmits: Boolean=false,keyboardChrome: ()->Int={0},squareCorners: Boolean=false,extendsUnderNavigation: Boolean=false,
     navigationClearance: Dp=0.dp,bottomOverlayInset: Dp=0.dp,headerHeightSaved: ()->Int={0},floatingMotion: FloatingPaneMotion?=null,swipeBackdrop: PaneSwipeBackdrop?=null,
-    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS,scrollbackHeaderPx: Int=0,fitToKeyboard: Boolean=false) {
+    paneIndicatorStyle: PaneIndicatorStyle=PaneIndicatorStyle.DOTS,scrollbackHeaderPx: Int=0,fitToKeyboard: Boolean=false,
+    typography: TerminalTypography=TerminalTypography()) {
     val layout by client.displayLayout.collectAsState()
     val screen=client.screenForLayout(layout)
     TerminalCarousel(blocks,chosen,liveBlock,screen,{client.paneFrames[it]},programs,controlled,fontSize,
         onInput,onScroll,onWheel,onActivate,onBottom,onDimensions,onSelect,onPanes,onView,modifier,client::bindTerminalView,onMouseClick=client::click,mouseTarget=client::keyTarget,onImage=onImage,onPaste=onPaste,imageTarget=client::imageInputTarget,bottomControlsInset=if(floatingDock) 56.dp else 0.dp,paneLayout=paneLayout,titles=titles,directories=directories,hazeState=hazeState,captureBackdrop=captureBackdrop,imeEnterSubmits=imeEnterSubmits,keyboardChrome=keyboardChrome,squareCorners=squareCorners,extendsUnderNavigation=extendsUnderNavigation,
         navigationClearance=navigationClearance,bottomOverlayInset=bottomOverlayInset,headerHeightSaved=headerHeightSaved,floatingMotion=floatingMotion,swipeBackdrop=swipeBackdrop,
-        paneIndicatorStyle=paneIndicatorStyle,scrollbackHeaderPx=scrollbackHeaderPx,drawUnderHeader=scrollbackHeaderPx>0,fitToKeyboard=fitToKeyboard,onHorizontalWheel=client::wheelHorizontal)
+        paneIndicatorStyle=paneIndicatorStyle,scrollbackHeaderPx=scrollbackHeaderPx,drawUnderHeader=scrollbackHeaderPx>0,fitToKeyboard=fitToKeyboard,onHorizontalWheel=client::wheelHorizontal,
+        typography=typography)
 }
 
 @Composable private fun BackgroundAlertsDialog(model: RexModel,hazeState: HazeState?=null,onClose: ()->Unit) {
@@ -1429,8 +1437,8 @@ private fun getClipboard(context: Context)=context.getSystemService(Context.CLIP
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {granted->
         if(granted) {model.setBackgroundAlerts(true);denied=false} else denied=true
     }
-    SettingsDrawer("Background alerts","Close background alerts",onClose,hazeState) {
-        Column(Modifier.fillMaxWidth().heightIn(max=600.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    SettingsDrawer("Background alerts","Close background alerts",onClose,hazeState,scrollUnderHeader=true) {
+        Column(Modifier.fillMaxWidth().heightIn(max=600.dp).settingsVerticalScroll().padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("Get notified when a task finishes, needs input, approval, sign-in, or fails while Rexling is in the background or your phone is locked.",style=SettingsType.body)
             Text("A quiet monitoring notification stays visible. Stop it there, or turn this off. Closing Rexling stops monitoring.",style=SettingsType.body)
             Text("Your phone may delay alerts while sleeping.",style=SettingsType.detail,color=MaterialTheme.colorScheme.onSurfaceVariant)

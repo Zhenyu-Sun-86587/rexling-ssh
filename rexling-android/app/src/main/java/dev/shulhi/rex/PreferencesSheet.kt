@@ -10,7 +10,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,8 +48,8 @@ import androidx.compose.ui.unit.dp
     separateSendAndNewline: Boolean=false,onSeparateSendAndNewline: (Boolean)->Unit={},
 ) {
     val scroll=rememberScrollState()
-    SettingsPage(section.title,onBack=onClose) {
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)
+    SettingsPage(section.title,onBack=onClose,scrollUnderHeader=true) {
+        Column(Modifier.fillMaxWidth().weight(1f).settingsVerticalScroll(scroll)
             .padding(horizontal=16.dp).padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(section==SettingsCategory.WORKSPACE) {
                 TabLayoutPreferences(tabLayouts,tabWidth,onTabLayout)

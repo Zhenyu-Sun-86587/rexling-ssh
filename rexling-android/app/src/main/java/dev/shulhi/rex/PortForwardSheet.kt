@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.semantics
@@ -37,7 +35,8 @@ import dev.chrisbanes.haze.HazeState
     val listState=rememberLazyListState()
     val canAdd=servers.any {it.connected && it.session.isNotBlank()} && PortForwards.items.size<64
     val subtitle="All servers · ${PortForwards.items.count {it.running}} running"
-    if(!editing) SettingsDrawer("Port forwarding","Close port forwarding",onClose,hazeState,subtitle=subtitle,headerActions={
+    if(!editing) SettingsDrawer("Port forwarding","Close port forwarding",onClose,hazeState,subtitle=subtitle,
+        scrollUnderHeader=PortForwards.notice==null && PortForwards.items.isNotEmpty(),headerActions={
         ChromeButton(ChromeIcon.ADD,"Add port forward",enabled=canAdd) {editing=true}
     }) {
         PortForwards.notice?.let {notice->
@@ -48,7 +47,7 @@ import dev.chrisbanes.haze.HazeState
             Text("Tap a localhost link, long-press a web link and choose Forward via Rex, or add a forward.",Modifier.padding(16.dp),style=SettingsType.detail)
             TextButton(onClick={editing=true},enabled=canAdd,modifier=Modifier.padding(horizontal=8.dp)) {Text("Add port forward")}
         }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp),state=listState,contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp),state=listState,contentPadding=PaddingValues(start=16.dp,end=16.dp,top=LocalSettingsHeaderInset.current+8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             PortForwards.items.groupBy {it.serverId.ifBlank {it.endpoint}}.forEach {(serverId,entries)->
                 item(key="server:$serverId") {
                     val profile=servers.firstOrNull {it.profile.id==serverId}?.profile
@@ -141,7 +140,7 @@ import dev.chrisbanes.haze.HazeState
         }) {
         HorizontalDivider(color=colors.outlineVariant.copy(alpha=.55f))
         Column(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp)
-            .verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=12.dp,bottom=28.dp),
+            .settingsVerticalScroll().padding(horizontal=16.dp).padding(top=12.dp,bottom=28.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             ExposedDropdownMenuBox(serverMenu,{serverMenu=it}) {
                 Row(

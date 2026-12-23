@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,11 +74,12 @@ import java.net.URI
     val subtitle="${model.connectedCount} of ${model.servers.size} connected"+
         if(model.servers.size>1) " · switching keeps others open" else ""
     val activity=model.activitySources.associateBy {it.server.id}
-    if(!editor) SettingsDrawer("Remote hosts","Close remote hosts",onDismiss,hazeState,subtitle=subtitle,headerActions={
+    if(!editor) SettingsDrawer("Remote hosts","Close remote hosts",onDismiss,hazeState,subtitle=subtitle,
+        scrollUnderHeader=true,headerActions={
         ChromeButton(ChromeIcon.ADD,"Add Remote host") {revealedServer=null;editingId=null;editor=true}
     }) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp),state=scroll,
-            contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            contentPadding=PaddingValues(start=16.dp,end=16.dp,top=LocalSettingsHeaderInset.current+8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             if(model.servers.isEmpty()) item {
                 Text("Add a remote host to get started.",Modifier.padding(vertical=12.dp),style=SettingsType.paneDetail,
                     color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -336,7 +336,7 @@ import java.net.URI
         onBack=onClose.takeIf {server!=null},backDescription="Back to remote hosts",surfaceColor=colors.surface,
         showClose=server==null,dismissEnabled=!busy) {
         HorizontalDivider(color=colors.outlineVariant.copy(alpha=.55f))
-        Column(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp).verticalScroll(scroll)
+        Column(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp).settingsVerticalScroll(scroll)
             .padding(horizontal=16.dp).padding(top=12.dp,bottom=12.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(canScan) {

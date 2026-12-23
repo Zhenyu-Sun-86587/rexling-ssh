@@ -69,12 +69,12 @@ class AppZoomTest {
         val increase=ui.onNodeWithContentDescription("Increase app zoom").performScrollTo()
         val originalButton=increase.fetchSemanticsNode().boundsInRoot.height
         repeat(4) {increase.performScrollTo().performClick()}
-        ui.onNodeWithText("120%").performScrollTo().assertIsDisplayed()
+        ui.onNode(hasText("120%") and hasAnyAncestor(hasTestTag("App zoom settings"))).performScrollTo().assertIsDisplayed()
         assertTrue(increase.fetchSemanticsNode().boundsInRoot.height>originalButton)
         ui.onNode(hasText("Wide") and hasAnyAncestor(hasTestTag("Appearance size"))).performScrollTo().performClick()
-        ui.onNodeWithText("100%").performScrollTo().assertIsDisplayed()
+        ui.onNode(hasText("100%") and hasAnyAncestor(hasTestTag("App zoom settings"))).performScrollTo().assertIsDisplayed()
         repeat(2) {increase.performScrollTo().performClick()}
-        ui.onNodeWithText("110%").performScrollTo().assertIsDisplayed()
+        ui.onNode(hasText("110%") and hasAnyAncestor(hasTestTag("App zoom settings"))).performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Back").performClick()
         assertEquals(originalWidth*1.2f,tabs.fetchSemanticsNode().boundsInRoot.width,2f)
 
@@ -82,9 +82,9 @@ class AppZoomTest {
         assertEquals(unscaledRailWidth*1.10f*1.10f,tabs.fetchSemanticsNode().boundsInRoot.width,2f)
         ui.runOnIdle {showPreferences.value=true}
         ui.onNodeWithText("This window uses Wide.").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("110%").performScrollTo().assertIsDisplayed()
+        ui.onNode(hasText("110%") and hasAnyAncestor(hasTestTag("App zoom settings"))).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Reset").performScrollTo().performClick()
-        ui.onNodeWithText("100%").performScrollTo().assertIsDisplayed()
+        ui.onNode(hasText("100%") and hasAnyAncestor(hasTestTag("App zoom settings"))).performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Back").performClick()
         assertEquals(unscaledRailWidth*1.10f,tabs.fetchSemanticsNode().boundsInRoot.width,2f)
 

@@ -143,21 +143,22 @@ class AppearanceSheetTest {
     @Test fun fontSizeChangesHalfAnSpAtATimeForTheSelectedWidth() {
         val sizes=mutableStateMapOf(TabWidthClass.NARROW to 8f,TabWidthClass.MEDIUM to 10f,TabWidthClass.WIDE to 12f)
         var current by mutableStateOf(TabWidthClass.MEDIUM)
+        var typography by mutableStateOf(TerminalTypography())
         ui.setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalFullPageSettings provides true) {
                     AppearanceSheet(Appearance.LIGHT,themes,ThemeCatalog.defaults[1],ThemeCatalog.defaults[0],
                         {},{},glassEffects=false,fontSizes=sizes,onFontSize={width,size->sizes[width]=size},
-                        currentWidth=current,onClose={})
+                        currentWidth=current,typography=typography,onTypography={typography=it},onClose={})
                 }
             }
         }
-        ui.onNodeWithText("Medium").performScrollTo().assertIsSelected()
+        ui.onNode(hasText("Medium") and hasAnyAncestor(hasTestTag("Appearance size"))).performScrollTo().assertIsSelected()
         ui.runOnIdle {current=TabWidthClass.WIDE}
         ui.onNodeWithText("This window uses Wide.").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Wide").performScrollTo().assertIsSelected()
         ui.onNodeWithText("12 sp").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Medium").performScrollTo().performClick().assertIsSelected()
+        ui.onNode(hasText("Medium") and hasAnyAncestor(hasTestTag("Appearance size"))).performScrollTo().performClick().assertIsSelected()
         ui.onNodeWithContentDescription("Increase font size").performScrollTo().performClick()
         ui.onNodeWithText("10.5 sp").assertIsDisplayed()
         ui.onNodeWithContentDescription("Decrease font size").performClick()
@@ -169,7 +170,25 @@ class AppearanceSheetTest {
         ui.onNodeWithText("Narrow").performScrollTo().performClick().assertIsSelected()
         ui.onNodeWithText("8 sp").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Decrease font size").assertIsNotEnabled()
-        ui.runOnIdle {assertEquals(mapOf(TabWidthClass.NARROW to 8f,TabWidthClass.MEDIUM to 11.5f,TabWidthClass.WIDE to 12f),sizes.toMap())}
+        ui.onNode(hasText("Medium") and hasAnyAncestor(hasTestTag("Terminal typography")))
+            .performScrollTo().performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("Increase line height").performScrollTo().performClick()
+        ui.onNodeWithText("105%").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(mapOf(TabWidthClass.NARROW to 8f,TabWidthClass.MEDIUM to 11.5f,TabWidthClass.WIDE to 12f),sizes.toMap())
+            assertEquals(TerminalTypography(weight=TerminalFontWeight.MEDIUM,lineHeight=105),typography)
+        }
+        ui.onNodeWithText("JetBrains Mono Nerd Font").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Back to appearance").assertIsDisplayed()
+        ui.onNodeWithText("JetBrains Mono Nerd Font").assertIsSelected()
+        ui.onNodeWithText("Fira Mono").assertIsDisplayed()
+        ui.onNodeWithText("Source Code Pro").assertIsDisplayed()
+        ui.onNodeWithText("DejaVu Sans Mono").assertIsDisplayed()
+        ui.onNodeWithText("Geist Mono").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(TerminalFontFamily.GEIST_MONO,typography.family)
+            assertEquals(105,typography.lineHeight)
+        }
     }
     @Test fun lightAndDarkChoicesAndFontSizeSurviveModelRecreation() {
         val name="rexlink-theme-test-${System.nanoTime()}";val store=ViewModelStore()

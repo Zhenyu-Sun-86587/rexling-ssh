@@ -43,6 +43,64 @@ class TerminalTypographyTest {
             }
         }
     }
+    @Test fun terminalWeightAndLineHeightKeepColumnWidthsAndNerdGlyphs() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val fonts=TerminalFonts(context)
+        val paint=Paint()
+        val original=fonts.configure(paint,12f)
+        for(weight in TerminalFontWeight.entries) {
+            val grid=fonts.configure(paint,12f,TerminalTypography(weight=weight,lineHeight=120))
+            assertEquals(original.cellWidth,grid.cellWidth,.02f)
+            assertTrue(grid.cellHeight>original.cellHeight)
+            for((style,face) in listOf(fonts.regular,fonts.bold,fonts.italic,fonts.boldItalic).withIndex()) {
+                paint.typeface=face
+                assertEquals(grid.cellWidth,advance(paint,"M"),.02f)
+                val icon=""
+                paint.typeface=fonts.typefaceFor(style,icon)
+                assertTrue(paint.hasGlyph(icon))
+            }
+        }
+    }
+
+    @Test fun bundledAlternativesKeepAsciiAndNerdGlyphsAligned() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val sample="iW@0 ".repeat(40)
+        for(composite in listOf(true,false)) {
+            val fonts=TerminalFonts(context,compositeFallback=composite)
+            val paint=Paint()
+            for(family in TerminalFontFamily.entries.filterNot {it==TerminalFontFamily.JETBRAINS}) {
+                for(weight in family.weights) {
+                    val grid=fonts.configure(paint,12f,TerminalTypography(family=family,weight=weight))
+                    for((style,face) in listOf(fonts.regular,fonts.bold,fonts.italic,fonts.boldItalic).withIndex()) {
+                        paint.typeface=face
+                        assertEquals("$family $weight style $style",sample.length*grid.cellWidth,advance(paint,sample),.25f)
+                        paint.typeface=fonts.typefaceFor(style,"")
+                        assertTrue("$family lost its Nerd glyph fallback",paint.hasGlyph(""))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun importedMonospaceUsesItsOwnFaceAndKeepsNerdGlyphFallback() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val file=java.io.File.createTempFile("terminal-font-", ".ttf",context.cacheDir)
+        try {
+            context.resources.openRawResource(R.font.jetbrains_mono_medium).use {input->
+                file.outputStream().use {input.copyTo(it)}
+            }
+            assertEquals(1,terminalFontFaceCount(file))
+            val fonts=TerminalFonts(context)
+            val paint=Paint()
+            val grid=fonts.configure(paint,12f,TerminalTypography(font=file))
+            assertEquals(grid.cellWidth*5,advance(paint,"iW@0 "),.02f)
+            paint.typeface=fonts.typefaceFor(0,"")
+            assertTrue(paint.hasGlyph(""))
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun bundledStylesKeepAsciiAlignedToTheGridAtEverySupportedSize() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val fonts = TerminalFonts(context)

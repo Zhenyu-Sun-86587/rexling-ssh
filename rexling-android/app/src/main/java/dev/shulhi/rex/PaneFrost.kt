@@ -7,13 +7,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -21,11 +27,13 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeSourceRetention
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -254,6 +262,32 @@ internal fun collapsedChromeTint(surface: Color): Color =
     return clip(RectangleShape)
         .hazeBlur(HazeInput.Sources(haze, retention = HazeSourceRetention.ClearWhenUnavailable),style,
             performanceMode=performanceMode)
+}
+
+/** Blur only the edge where scrolling content meets a fixed control. */
+@Composable internal fun Modifier.scrollEdgeHaze(
+    background: Color,atTop: Boolean,strength: ()->Float={1f},
+): Modifier {
+    val edgePx=with(LocalDensity.current) {22.dp.toPx()}
+    val currentStrength by rememberUpdatedState(strength)
+    val style=remember(background,atTop,edgePx) {
+        val edge=object : ShaderBrush() {
+            override fun createShader(size: Size): Shader {
+                val extent=minOf(edgePx,size.height).coerceAtLeast(1f)
+                val border=if(atTop) 0f else size.height
+                val inner=if(atTop) extent else size.height-extent
+                return LinearGradientShader(Offset(0f,border),Offset(0f,inner),listOf(Color.Black,Color.Transparent))
+            }
+        }
+        HazeBlurStyle {
+            backgroundColor(background)
+            blurRadius(10.dp*currentStrength().coerceIn(0f,1f))
+            noiseFactor(0f)
+            colorEffects(emptyList())
+            progressive(HazeProgressive.Brush(edge))
+        }
+    }
+    return hazeBlur(HazeInput.Content,style,performanceMode=HazePerformanceMode.Performance,expandLayerBounds=false)
 }
 
 internal fun drawerGlassTint(surface: Color): Color =
