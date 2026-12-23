@@ -1095,24 +1095,16 @@ private val settingsSections=SettingsCategory.entries.map {category->
                             model.changeAppearance(if(palette.dark) Appearance.LIGHT else Appearance.DARK)
                         },
                     ),
-                    actions=buildList {
-                        add(TerminalDrawerAction("Settings",ChromeIcon.SETTINGS,opensDrawer=true) {
+                    actions=listOf(
+                        TerminalDrawerAction("Settings",ChromeIcon.SETTINGS,opensDrawer=true) {
                             terminalView?.hideKeyboard()
                             closeDrawers()
                             pushDrawer(WorkspaceDrawer.PREFERENCES)
                             if(tabWidth.first==TabWidthClass.WIDE) pushDrawer(WorkspaceDrawer.APPEARANCE)
-                        })
-                        add(TerminalDrawerAction("Port forwarding",ChromeIcon.PORT_FORWARD,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)})
-                        add(TerminalDrawerAction("Remote hosts · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)})
-                        if(!tabLayout.side) {
-                            add(TerminalDrawerAction("New tab",ChromeIcon.ADD_CIRCLE,enabled=ready && displayedSession.isNotBlank(),run=client::createTab))
-                            if(window!=null) add(TerminalDrawerAction("Rename tab",ChromeIcon.EDIT,enabled=ready) {
-                                renameTab=TabRenameRequest(TerminalRenameTarget(window.id,window.id,true,window.label)) {label->
-                                    client.editTerminal(displayedSession,window.id,window.id,"rename_tab",label=label)
-                                }
-                            })
-                        }
-                    },
+                        },
+                        TerminalDrawerAction("Port forwarding",ChromeIcon.PORT_FORWARD,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)},
+                        TerminalDrawerAction("Remote hosts · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)},
+                    ),
                     onManageSession={pushDrawer(WorkspaceDrawer.MANAGE_SESSION)},
                     onManagePanes=if(ready && window!=null && chosenBlock!=null) ({pushDrawer(WorkspaceDrawer.PANE_CONTROLS)}) else null,
                     showProgramResume=showProgramResume,

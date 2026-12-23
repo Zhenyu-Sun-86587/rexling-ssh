@@ -967,7 +967,7 @@ class PaneChromeTest {
             assertEquals(expectedLabelPixels,with(nameLayout.density) {nameLayout.style.fontSize.toPx()},.01f)
             val filter=ui.onNodeWithContentDescription("Filter hosts").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue(host.top-list.boundsInRoot.top<=with(list.layoutInfo.density) {12.dp.toPx()})
-            assertTrue(list.boundsInRoot.bottom<=filter.top)
+            assertTrue(list.boundsInRoot.bottom>=filter.bottom)
             val previous=ui.onNodeWithContentDescription("Switch to previous tab or session").fetchSemanticsNode().boundsInRoot
             val chevron=ui.onNodeWithContentDescription("Show icons only").fetchSemanticsNode().boundsInRoot
             if(width==800) {

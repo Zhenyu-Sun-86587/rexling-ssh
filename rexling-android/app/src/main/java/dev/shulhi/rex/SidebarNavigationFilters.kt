@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
@@ -52,7 +53,7 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
     query: String,onQuery: (String)->Unit,onSearchFocus: (Boolean)->Unit,
     hosts: List<ServerProfile>,shownHosts: List<String>,filter: SidebarHostFilter,
     hazeState: dev.chrisbanes.haze.HazeState,menuOpen: Boolean,onMenuOpen: (Boolean)->Unit,
-    onFilter: (SidebarHostFilter)->Unit,onToggleHost: (String)->Unit,
+    onFilter: (SidebarHostFilter)->Unit,onToggleHost: (String)->Unit,modifier: Modifier=Modifier,
 ) {
     val scheme=MaterialTheme.colorScheme
     val menuLabel=SettingsType.row
@@ -88,12 +89,12 @@ internal enum class SidebarHostFilter { ALL, ONLINE, CURRENT, CUSTOM }
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(start=10.dp,end=8.dp,top=4.dp,bottom=2.dp),
-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+    Row(modifier.fillMaxWidth().padding(start=2.dp),
+        verticalAlignment=Alignment.CenterVertically) {
         filterButton()
         SwitcherSearchField(query,onQuery,"Search",Modifier.weight(1f).onFocusChanged {onSearchFocus(it.isFocused)},
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
-            keyboardActions=KeyboardActions(onDone={focus.clearFocus()}),containerColor=sessionTabBackgroundColor()) {
+            keyboardActions=KeyboardActions(onDone={focus.clearFocus()}),containerColor=Color.Transparent) {
             if(query.isNotEmpty()) ChromeButton(ChromeIcon.CLOSE,"Clear sidebar search",modifier=Modifier.size(22.dp)) {onQuery("")}
         }
     }

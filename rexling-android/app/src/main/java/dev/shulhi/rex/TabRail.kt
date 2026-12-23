@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -199,7 +200,7 @@ private val LocalSidebarMoving=compositionLocalOf {false}
                 Box(Modifier.matchParentSize().then(if(captureSelection) Modifier.captureHaze(drawerBackdrop) else Modifier)
                     .then(drawerBlur))
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(
-                    WindowInsetsSides.Top+WindowInsetsSides.Bottom+
+                    WindowInsetsSides.Bottom+
                         if(atStart) WindowInsetsSides.Start else WindowInsetsSides.End)).imePadding()) {
                     CompositionLocalProvider(LocalContentColor provides scheme.onSurface,LocalSidebarMoving provides moving) {
                         drawer(width,drawerBackdrop)
@@ -319,7 +320,7 @@ private const val sidebarTransitionMillis=180
     return remember(density,scale) {Density(density.density*scale,density.fontScale/scale)}
 }
 
-private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton: Boolean,fadeBottom: Boolean): Modifier =
+private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton: Boolean,fadeTop: Boolean,fadeBottom: Boolean): Modifier =
     graphicsLayer {compositingStrategy=CompositingStrategy.Offscreen}.drawWithContent {
         drawContent()
         val layout=list.layoutInfo
@@ -328,7 +329,7 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
             ?.coerceIn(0f,size.height) ?: 0f
         val fade=minOf(16.dp.toPx(),(size.height-firstScrollableY)/2)
         if(fade<=0f) return@drawWithContent
-        if(list.canScrollBackward) {
+        if(fadeTop && list.canScrollBackward) {
             // Start below the sticky Add tab button, which stays fully visible.
             drawRect(Brush.verticalGradient(listOf(Color.Transparent,Color.Black),firstScrollableY,firstScrollableY+fade),
                 topLeft=Offset(0f,firstScrollableY),size=Size(size.width,fade),blendMode=BlendMode.DstIn)
@@ -383,6 +384,8 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
         remember(hosts,targets,tree.current,search) {SessionCatalog.sidebarGroups(hosts,targets,tree.current,search)}
     }.orEmpty()
     val filterHaze=remember {HazeState()}
+    val sidebarListHaze=remember {HazeState()}
+    var filterBarHeight by remember {mutableIntStateOf(0)}
     val captureFilterBackdrop=rememberBackdropCapture(hostFilterMenuOpen)
     var collapsedSessions by rememberSaveable {mutableStateOf(emptyList<String>())}
     val sessionKeys=hierarchy?.targets.orEmpty().filter {it.server.id in shownHosts}.map {it.key}
@@ -494,6 +497,14 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
     // The overlay drawer already supplies its own glass. The inline rail keeps its swipe glass at rest.
     val keepGlass=drawerWidth==null && hazeState!=null
     val glassTint=collapsedChromeTint(scheme.surface)
+    val underStatusBar=drawerWidth!=null && drawerHeader==null
+    val statusBarInsets=WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+    val statusBarInset=if(underStatusBar) with(density) {statusBarInsets.getTop(this).toDp()} else 0.dp
+    val statusBarChrome=if(underStatusBar) {
+        Modifier.chromeBlur(sidebarListHaze,if(darkRail) glassTint else scheme.surface,opacity=.70f,
+            radius=16.dp,desaturate=false,performanceMode=HazePerformanceMode.Performance)
+            .pointerInput(Unit) {detectTapGestures(onTap={})}
+    } else Modifier
     val glass=when {
         !keepGlass || hazeState==null -> Modifier
         collapsed || darkRail -> Modifier.collapsedChromeFrost(hazeState,scheme.surface)
@@ -540,18 +551,25 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
             layout(content.width,content.height+inset) {content.placeRelative(0,inset)}
         } else Modifier)
         .then(if(searchFocused && drawerWidth==null) Modifier.imePadding() else Modifier)
-        .padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+        .then(if(drawerWidth!=null && !underStatusBar) Modifier.windowInsetsPadding(statusBarInsets) else Modifier)
+        .padding(top=if(underStatusBar) 0.dp else 4.dp,bottom=4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         if(drawerWidth!=null) drawerHeader?.invoke()
+        val fadeTop=!underStatusBar
         val fadeBottom=hierarchy==null
-        val needsOverflowFade by remember(list,fadeBottom) {
-            derivedStateOf {list.canScrollBackward || (fadeBottom && list.canScrollForward)}
+        val needsOverflowFade by remember(list,fadeTop,fadeBottom) {
+            derivedStateOf {(fadeTop && list.canScrollBackward) || (fadeBottom && list.canScrollForward)}
         }
-        val footerHaze=if(!fadeBottom && list.canScrollForward) Modifier.scrollEdgeHaze(scheme.surface,atTop=false)
-            else Modifier
+        val filterBarOverlap=if(hierarchy==null) 0 else filterBarHeight
+        val filterBarInset=with(density) {filterBarOverlap.toDp()}
         Box(Modifier.weight(1f).fillMaxWidth()
             .then(if(collapsed) Modifier.clipToBounds() else Modifier)
-            .then(if(needsOverflowFade) Modifier.sidebarOverflowFade(list,leadingNewTab!=null,fadeBottom) else Modifier)
-            .then(footerHaze)) {
+            .then(if(hierarchy!=null) Modifier.layout {measurable,constraints->
+                // Keep the filter row fixed while letting tabs scroll beneath it.
+                val content=measurable.measure(constraints.offset(vertical=filterBarOverlap))
+                layout(content.width,content.height-filterBarOverlap) {content.placeRelative(0,0)}
+            } else Modifier)
+            .then(if(underStatusBar || hierarchy!=null) Modifier.captureHaze(sidebarListHaze) else Modifier)
+            .then(if(needsOverflowFade) Modifier.sidebarOverflowFade(list,leadingNewTab!=null,fadeTop,fadeBottom) else Modifier)) {
             if(selectionGlassEnabled) {
                 // Feed a small accent source into the glass while keeping the marker itself above it.
                 Box(Modifier.matchParentSize().captureHaze(selectionBackdrop).drawBehind {
@@ -600,7 +618,7 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
                             drag.cancel()
                         })
                 },state=list,userScrollEnabled=drag.id==null,
-                contentPadding=PaddingValues(vertical=2.dp),
+                contentPadding=PaddingValues(top=if(underStatusBar) statusBarInset+6.dp else 2.dp,bottom=2.dp+filterBarInset),
                 verticalArrangement=tabArrangement) {
                 val tabRows: LazyListScope.(List<SessionTab>?)->Unit={matchingTabs->
                     // Lay out the add button with the tabs so their placement can animate together.
@@ -811,7 +829,11 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
                 val next=if(id in shownHosts) shownHosts-id else shownHosts+id
                 navigation.hosts=next
                 navigation.mode=if(next.size==hostIds.size) SidebarHostFilter.ALL else SidebarHostFilter.CUSTOM
-            })
+            },modifier=Modifier.zIndex(1f).onSizeChanged {filterBarHeight=it.height}
+                .padding(horizontal=8.dp).padding(top=4.dp,bottom=2.dp)
+                .paneFrost(sidebarListHaze,CircleShape,tint=if(darkRail) glassTint else scheme.surface,
+                    opacity=.55f,blur=12.dp,refraction=5.dp,performanceMode=HazePerformanceMode.Performance)
+                .pointerInput(Unit) {detectTapGestures(onTap={})})
         if(!(searchFocused && WindowInsets.ime.getBottom(density)>0)) {
             val switchButton: (@Composable ()->Unit)?=onSwitchWorkspace?.let {switch->
                 {ChromeButton(ChromeIcon.LAST_WORKSPACE,"Switch to previous tab or session",enabled=enabled,onClick=switch)}
@@ -850,6 +872,10 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
                 }
             }
         }
+    }
+    if(underStatusBar && statusBarInset>0.dp) {
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+            .windowInsetsTopHeight(statusBarInsets).then(statusBarChrome))
     }
     if(allowResize) {
         val density=LocalDensity.current
