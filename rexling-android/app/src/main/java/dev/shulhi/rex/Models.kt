@@ -77,6 +77,7 @@ data class AppState(
     internal val sidebarTabResult: SidebarTabResult?=null,
     internal val cachedPrograms: Set<String> = emptySet(),
     internal val awaitingPaneSelection: Boolean = false,
+    internal val otherOwnedBlocks: Set<String> = emptySet(),
 ) {
     val connected: Boolean get() = phase == "connected"
     companion object {
@@ -98,6 +99,7 @@ data class AppState(
                 } } ?: emptyMap(),
                 staleSession=root.optString("staleSession"), awaitingPaneSelection=root.optBoolean("awaitingPaneSelection"),
                 mirrorWaiting=root.optJSONArray("mirrorWaiting").objects {it as String}.toSet(),
+                otherOwnedBlocks=root.optJSONArray("otherOwnedBlocks").objects {it as String}.toSet(),
                 previewFrames = root.optJSONObject("previews")?.let { frames -> frames.keys().asSequence().associateWith { TerminalScreen.parse(frames.getJSONObject(it)) } } ?: emptyMap(),
                 sessionDetails = root.optJSONObject("sessionDetails")?.let { details -> details.keys().asSequence().associateWith { key ->
                     val d=details.getJSONObject(key)

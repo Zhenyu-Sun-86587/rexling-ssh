@@ -389,6 +389,7 @@ struct Actor {
     network_online: bool,
     connection_epoch: u64,
     other_owner: bool,
+    other_owned_blocks: BTreeSet<String>,
     data: Option<Data>,
     retained_floating: Option<RetainedFloating>,
     /// The multi-pane layout's other panes; empty, and inert, in the single-pane layout.
@@ -476,6 +477,7 @@ impl Actor {
             endpoint: None,
             server: String::new(),
             control: None,commands:Commands::default(),input_acks:VecDeque::new(),input_limit:8,batch_text:true,connect_task:None,network_online:true,connection_epoch:0,other_owner:false,
+            other_owned_blocks: BTreeSet::new(),
             data: None,
             retained_floating: None,
             mirror: Default::default(),
@@ -567,7 +569,7 @@ impl Actor {
                 "serverVersion":self.server_version, "supportsProgramResume":supports_program_resume, "programResume":resume.map(|watch|&watch.status),
                 "supportsUndoClose":self.phase=="connected" && self.supports_undo_close,
                 "undoClose":self.undo_close.as_ref().map(|close|json!({"serial":close.serial,"tab":close.tab})),
-                "selectedBlock":self.selected_block,"navigationId":self.navigation_id,"tabMoveId":self.tab_move_id,"paneMoveId":self.pane_move_id,"connectionEpoch":self.connection_epoch,"otherOwner":self.other_owner,"controlled":self.controlled,"creating":self.creating,"sessionDetails":self.session_details,"sidebarTabResult":self.sidebar_tab_result,"paneCatalog":self.pane_catalog,"paneCatalogLoading":self.pane_catalog_task.is_some(),"programs":self.programs,"directories":self.directories,"titles":self.titles,"working":self.working,"activityError":self.activity_error,"activityPartial":self.activity_partial,"activityLoading":(self.activity_open || self.monitoring) && (self.activity_task.is_some() || self.activity_full),"attentionCount":self.attention_count}).to_string();
+                "selectedBlock":self.selected_block,"navigationId":self.navigation_id,"tabMoveId":self.tab_move_id,"paneMoveId":self.pane_move_id,"connectionEpoch":self.connection_epoch,"otherOwner":self.other_owner,"otherOwnedBlocks":self.other_owned_blocks,"controlled":self.controlled,"creating":self.creating,"sessionDetails":self.session_details,"sidebarTabResult":self.sidebar_tab_result,"paneCatalog":self.pane_catalog,"paneCatalogLoading":self.pane_catalog_task.is_some(),"programs":self.programs,"directories":self.directories,"titles":self.titles,"working":self.working,"activityError":self.activity_error,"activityPartial":self.activity_partial,"activityLoading":(self.activity_open || self.monitoring) && (self.activity_task.is_some() || self.activity_full),"attentionCount":self.attention_count}).to_string();
             shared
                 .pending_previews
                 .extend(std::mem::take(&mut self.preview_updates));
@@ -922,7 +924,7 @@ impl Actor {
         self.mirror=Default::default();
         self.stale_session.clear();
         self.commands.clear();self.input_acks.clear();
-        self.connect_task=None;self.other_owner=false;
+        self.connect_task=None;self.other_owner=false;self.other_owned_blocks.clear();
         self.preview_task = None;
         self.summary_task = None;
         self.pending_tab_details.clear();
@@ -961,7 +963,7 @@ impl Actor {
         self.mirror.clear();
         self.progress_reports.clear();self.activity_dirty=true;
         self.commands.clear();self.input_acks.clear();
-        self.connect_task=None;self.other_owner=false;
+        self.connect_task=None;self.other_owner=false;self.other_owned_blocks.clear();
         self.preview_task = None;
         self.summary_task = None;
         self.pending_tab_details.clear();
@@ -1094,6 +1096,7 @@ impl Actor {
         self.dirty = false;
         self.controlled = false;
         self.other_owner = false;
+        self.other_owned_blocks.clear();
         self.clipboard = Value::Null;
         self.commands.discard_input();
         self.preview_task = None;
@@ -1214,6 +1217,7 @@ impl Actor {
     fn set_view(&mut self, view: &Value) {
         self.stale_session.clear();
         self.other_owner=false;
+        self.other_owned_blocks.clear();
         let client = self
             .control
             .as_ref()
@@ -1249,13 +1253,20 @@ impl Actor {
                         continue;
                     }
                     let id = block["block_id"].as_str().unwrap_or("");
-                    if !id.is_empty() && !client.is_empty() && block["owner"].as_str() == Some(client) {
-                        self.owned_blocks.insert(id.to_owned());
+                    let owner = block["owner"].as_str().filter(|owner| !owner.is_empty());
+                    let owned_here = owner == Some(client);
+                    let owned_elsewhere = owner.is_some() && !owned_here;
+                    if !id.is_empty() {
+                        if owned_here {
+                            self.owned_blocks.insert(id.to_owned());
+                        } else if owned_elsewhere {
+                            self.other_owned_blocks.insert(id.to_owned());
+                        }
                     }
                     if id == self.selected_block {
                         selected_exists = true;
-                        self.controlled = block["owner"].as_str() == Some(client);
-                        self.other_owner=block["owner"].as_str().is_some_and(|owner|!owner.is_empty() && owner!=client);
+                        self.controlled = owned_here;
+                        self.other_owner = owned_elsewhere;
                         if self.controlled {clear_ownership_error(&mut self.error);}
                     }
                     blocks.push(
@@ -3054,6 +3065,32 @@ mod tests {
             let mut invalid=valid.clone();invalid[key]=value;assert!(pane_reorder_swaps(&windows,&invalid).is_err());
         }
     }
+    #[test]
+    fn ownership_snapshot_includes_both_visible_and_unfocused_panes() {
+        let shared=Arc::new(Mutex::new(Shared{revision:0,json:String::new(),pending_previews:BTreeMap::new(),frame:None,key:String::new(),wire:crate::updates::WireBase::default(),activity:Arc::default()}));
+        let mut actor=Actor::new(shared.clone(),Arc::new(crate::updates::Updates::default()));
+        actor.selected_block = "focused".into();
+        let pane = |id: &str, owner: Value| json!({
+            "block_id": id, "creator_name": "com.superlogical.terminal", "owner": owner
+        });
+        let snapshot = |focused_owner: Value, mirror_owner: Value| json!({"windows":[{
+            "window_id":"tab","layers":[{"kind":"tiled","blocks":[
+                pane("focused", focused_owner), pane("mirror", mirror_owner), pane("unowned", Value::Null)
+            ]}]
+        }]});
+        actor.set_view(&snapshot(json!("desktop"), json!("desktop")));
+        actor.publish();
+        let state: Value = serde_json::from_str(&shared.lock().unwrap().json).unwrap();
+        assert_eq!(state["otherOwner"], true);
+        assert_eq!(state["otherOwnedBlocks"], json!(["focused", "mirror"]));
+
+        actor.set_view(&snapshot(Value::Null, json!("desktop")));
+        actor.publish();
+        let state: Value = serde_json::from_str(&shared.lock().unwrap().json).unwrap();
+        assert_eq!(state["otherOwner"], false);
+        assert_eq!(state["otherOwnedBlocks"], json!(["mirror"]));
+    }
+
     #[test]
     fn pane_layout_preserves_nested_window_rects_and_floating_layers() {
         let shared=Arc::new(Mutex::new(Shared{revision:0,json:String::new(),pending_previews:BTreeMap::new(),frame:None,key:String::new(),wire:crate::updates::WireBase::default(),activity:Arc::default()}));

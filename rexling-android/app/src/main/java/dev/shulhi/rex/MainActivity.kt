@@ -883,6 +883,7 @@ private val settingsSections=SettingsCategory.entries.map {category->
                             extendsUnderNavigation=extendUnderNav,hazeState=terminalHaze,captureBackdrop=captureTerminal,
                             bottomPaddingDp=if(floating.isNotEmpty()) 28 else 6,navigationClearance=tiledNavigationClearance,
                             splits=window.splits,zoomed=window.zoomed,paneActionsEnabled=ready,
+                            otherOwnedBlocks=state.otherOwnedBlocks,
                             floatingPanes=floatingOverlay,allowFloat=allowFloatingOverlay && tiles.size>1,
                             onMinimizeFloating=::minimizeFloating,onDockFloating={dockFloatingPane=it},
                             onClosePane={id->blocks.firstOrNull {it.id==id}?.let {closeTarget=closePaneTarget(it)}},
@@ -915,7 +916,7 @@ private val settingsSections=SettingsCategory.entries.map {category->
                         if(connectionNotice!=null) ConnectionNotice(connectionNotice,::retryConnection,
                             Modifier.align(Alignment.TopCenter).offset {IntOffset(0,workspaceHeaderOverlap())}.padding(8.dp),
                             hazeState=terminalHaze)
-                        OtherOwnerNotice(chosen,state.otherOwner && !controlled,ready,client.screenDimensions,{client.takeControl()},
+                        if(tiles==null) OtherOwnerNotice(chosen,state.otherOwner && !controlled,ready,client.screenDimensions,{client.takeControl()},
                             otherOwnerNoticePosition(workspaceHeaderOverlap,if(showSinglePaneActions && singlePane!=null) paneCornerSize else 0.dp),
                             hazeState=terminalHaze,onVisibleChange={ownerBackdrop=it})
                         if(model.neovimShortcutsEnabled && ready && chosen==liveBlock && chosen !in state.cachedPrograms && state.programs[chosen]?.kind==ProgramKind.NEOVIM && model.neovimShortcuts.isNotEmpty()) {

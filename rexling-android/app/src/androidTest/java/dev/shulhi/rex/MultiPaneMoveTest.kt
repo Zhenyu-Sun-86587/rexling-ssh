@@ -22,9 +22,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +42,62 @@ import org.junit.Test
 
 class MultiPaneMoveTest {
     @get:Rule val ui=createComposeRule()
+
+    @Test fun takeoverNoticesStayInTheirPanesAndTargetTheTappedPane() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val scope = CoroutineScope(Dispatchers.Main)
+        val ownership = mutableStateOf(AppState.parse("""{"otherOwnedBlocks":["left","lower"]}""").otherOwnedBlocks)
+        val takes = mutableListOf<String>()
+        val placements = listOf(
+            PanePlacement("left", 0f, 0f, .5f, 1f),
+            PanePlacement("upper", .5f, 0f, .5f, .5f),
+            PanePlacement("lower", .5f, .5f, .5f, .5f),
+        )
+        lateinit var client: RexConnection
+        ui.runOnUiThread { client = RexConnection(app, scope, "") }
+        try {
+            ui.setContent {
+                MaterialTheme {
+                    Box(Modifier.width(380.dp).height(320.dp).testTag("Workspace")) {
+                        MultiPaneLayout(
+                            client, "session", "tab", placements, focused = "left", liveBlock = "left",
+                            controlled = false, programs = emptyMap(), waiting = emptySet(), fontSize = 11f,
+                            onFocus = { _, _ -> }, onView = {}, onImage = { _, _ -> false },
+                            onPaste = { false }, imeEnterSubmits = false, keyboardChrome = { 0 },
+                            extendsUnderNavigation = false, hazeState = remember { HazeState() },
+                            captureBackdrop = false, otherOwnedBlocks = ownership.value,
+                            onTakePane = { id, _ ->
+                                takes += id
+                                ownership.value = ownership.value - id
+                            },
+                        )
+                    }
+                }
+            }
+            ui.mainClock.advanceTimeBy(450)
+            val workspace = ui.onNodeWithTag("Workspace").fetchSemanticsNode().boundsInRoot
+            val left = ui.onNodeWithTag("Takeover notice left").assertIsDisplayed()
+            val lower = ui.onNodeWithTag("Takeover notice lower").assertIsDisplayed()
+            assertTrue(left.fetchSemanticsNode().boundsInRoot.right <= workspace.center.x)
+            assertTrue(lower.fetchSemanticsNode().boundsInRoot.left >= workspace.center.x)
+            assertTrue(lower.fetchSemanticsNode().boundsInRoot.top >= workspace.center.y)
+            ui.onNodeWithTag("Takeover notice upper").assertDoesNotExist()
+            val inLowerNotice = hasAnyAncestor(hasTestTag("Takeover notice lower"))
+            for (label in listOf("Sized elsewhere", "Take over")) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                ui.onNode(hasText(label) and inLowerNotice)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+                assertEquals(12.sp, layouts.single().layoutInput.style.fontSize)
+            }
+            lower.assertHeightIsEqualTo(30.dp)
+            ui.onNode(hasText("Take over") and inLowerNotice).performClick()
+            lower.assertDoesNotExist()
+            left.assertIsDisplayed()
+            ui.runOnIdle { assertEquals(listOf("lower"), takes) }
+        } finally {
+            ui.runOnIdle { client.close(); scope.cancel() }
+        }
+    }
 
     @Test fun paneAndSidebarGuttersAreNarrowWithWideDividerTargets() {
         val app=InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application

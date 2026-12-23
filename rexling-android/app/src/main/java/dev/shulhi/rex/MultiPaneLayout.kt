@@ -112,6 +112,8 @@ internal fun MultiPaneLayout(
     ime: WindowInsets = WindowInsets.ime, navigation: WindowInsets = WindowInsets.navigationBars,
     headerHeightSaved: () -> Int = {0},headerOverlap: () -> Int = {0},fitToKeyboard: Boolean=false,
     paneActionsEnabled: Boolean = true,
+    otherOwnedBlocks: Set<String> = emptySet(),
+    onTakePane: (String,Pair<Int,Int>?)->Unit = client::takePaneControl,
     floatingPanes: List<PanePlacement> = emptyList(),
     allowFloat: Boolean = false,
     onMinimizeFloating: (String)->Unit = {},
@@ -382,6 +384,13 @@ internal fun MultiPaneLayout(
                     },
                 )
                 if(retiring) return@Box
+                if(pane.id in otherOwnedBlocks) {
+                    val reportedSize=if(live) client.screenDimensions else paneFrame?.let {it.columns to it.rows}
+                    OtherOwnerNotice(pane.id,true,paneActionsEnabled,reportedSize,
+                        onTake={onTakePane(pane.id,sizes[pane.id])},
+                        modifier=otherOwnerNoticePosition({0},if(toolbarVisible) 44.dp else 0.dp)
+                            .testTag("Takeover notice ${pane.id}"),hazeState=paneHaze,compact=true)
+                }
                 if(!active) {
                     if(paneWaiting) {
                         val label=Modifier.align(Alignment.Center).background(scheme.surface).padding(6.dp)

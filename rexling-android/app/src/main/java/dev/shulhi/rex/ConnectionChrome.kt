@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 private val TopNoticeText=SettingsType.row.copy(lineHeight=15.sp)
+private val CompactNoticeHeight=30.dp
 
 internal enum class ConnectionNoticeKind(val title: String) {
     CONNECTING("Connecting…"),
@@ -213,11 +214,12 @@ private fun TopNoticePill(
 internal fun noticeActionInk(scheme: ColorScheme,dark: Boolean): Color =
     if(dark) lerp(scheme.primary,scheme.onSurface,.65f) else scheme.primary
 
-@Composable private fun NoticePillAction(label: String,color: Color,onClick: ()->Unit) {
+@Composable private fun NoticePillAction(label: String,color: Color,onClick: ()->Unit,compact: Boolean=false) {
     VerticalDivider(Modifier.height(18.dp),thickness=.5.dp,color=MaterialTheme.colorScheme.outlineVariant)
-    Box(Modifier.heightIn(min=32.dp).clickable(role=Role.Button,onClick=onClick)
+    val textStyle=if(compact) SettingsType.detail else TopNoticeText
+    Box(Modifier.heightIn(min=if(compact) CompactNoticeHeight else 32.dp).clickable(role=Role.Button,onClick=onClick)
         .padding(horizontal=6.dp,vertical=5.dp),contentAlignment=Alignment.Center) {
-        Text(label,style=TopNoticeText.copy(fontWeight=FontWeight.SemiBold),color=color,maxLines=1)
+        Text(label,style=textStyle.copy(fontWeight=FontWeight.SemiBold),color=color,maxLines=1)
     }
 }
 
@@ -295,7 +297,7 @@ internal fun BoxScope.otherOwnerNoticePosition(headerOverlap: ()->Int,cornerClea
         .offset {IntOffset(0,headerOverlap())}
         .padding(top=cornerClearance+6.dp,end=10.dp)
 
-@Composable internal fun OtherOwnerNotice(block: String,otherOwner: Boolean,ready: Boolean,dimensions: Pair<Int,Int>?,onTake: ()->Unit,modifier: Modifier=Modifier,hazeState: dev.chrisbanes.haze.HazeState?=null,onVisibleChange: (Boolean)->Unit={}) {
+@Composable internal fun OtherOwnerNotice(block: String,otherOwner: Boolean,ready: Boolean,dimensions: Pair<Int,Int>?,onTake: ()->Unit,modifier: Modifier=Modifier,hazeState: dev.chrisbanes.haze.HazeState?=null,compact: Boolean=false,onVisibleChange: (Boolean)->Unit={}) {
     var visible by remember(block) {mutableStateOf(false)}
     LaunchedEffect(block,otherOwner,ready) {visible=false;if(otherOwner && ready) {delay(350);visible=true}}
     val showing=visible && otherOwner && ready
@@ -305,7 +307,8 @@ internal fun BoxScope.otherOwnerNoticePosition(headerOverlap: ()->Int,cornerClea
     val colors=MaterialTheme.colorScheme
     val dark=LocalTerminalPalette.current.dark
     if(showing) TopNoticePill(modifier, hazeState, colors.onSurface) {
-        Row(Modifier.heightIn(min=32.dp).padding(start=13.dp,end=6.dp),
+        val textStyle=if(compact) SettingsType.detail else TopNoticeText
+        Row(Modifier.heightIn(min=if(compact) CompactNoticeHeight else 32.dp).padding(start=13.dp,end=6.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
             Text(buildAnnotatedString {
                 append("Sized elsewhere")
@@ -315,9 +318,9 @@ internal fun BoxScope.otherOwnerNoticePosition(headerOverlap: ()->Int,cornerClea
                         append(" $columns×$rows")
                     }
                 }
-            },Modifier.weight(1f,fill=false),style=TopNoticeText.copy(fontWeight=FontWeight.SemiBold),
+            },Modifier.weight(1f,fill=false),style=textStyle.copy(fontWeight=FontWeight.SemiBold),
                 maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurface)
-            NoticePillAction("Take over",noticeActionInk(colors,dark),onTake)
+            NoticePillAction("Take over",noticeActionInk(colors,dark),onTake,compact=compact)
         }
     }
 }

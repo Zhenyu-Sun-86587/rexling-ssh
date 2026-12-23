@@ -444,14 +444,15 @@ internal class RexConnection(application: Application, private val scope: Corout
         command("session", "id" to id, "navigationId" to navigationRequest.id,"createTab" to createTab)
     }
     fun selectBlock(id: String) = selectBlock(id,null)
-    internal fun selectBlock(id: String,grid: Pair<Int,Int>?,keepTiled: Boolean=false,restoreMinimized: Boolean=false) {
+    internal fun selectBlock(id: String,grid: Pair<Int,Int>?,keepTiled: Boolean=false,restoreMinimized: Boolean=false,showKeyboard: Boolean=false) {
         val current = state.value
         if (navigationRequest.session != null && navigationRequest.session != current.selectedSession) return
         if (id == navigationRequest.block || (id == current.selectedBlock && !navigationRequest.pending)) return
         if (current.windows.none { window -> window.blocks.any { it.id == id } }) return
         cancelDisplay();cancelKeyRepeats();resizeJob?.cancel();activation.navigate()
         navigationRequest = NavigationRequest(block = id, id = ++navigationSerial)
-        controlModifier = false; altModifier = false;shiftState=ShiftKeyState();keyboardRequest=""
+        controlModifier = false; altModifier = false;shiftState=ShiftKeyState()
+        keyboardRequest=if(showKeyboard) id else ""
         restoreWorkspace=false
         workspace.remember(current.selectedSession,current.windows,id)
         if(grid!=null) lastSize=grid
@@ -607,6 +608,19 @@ internal class RexConnection(application: Application, private val scope: Corout
         if(visible && current.connected && !current.creating && !navigationRequest.pending && current.selectedBlock.isNotBlank()) {
             if(showKeyboard) keyboardRequest=current.selectedBlock
             sendTake(current)
+        }
+    }
+    internal fun takePaneControl(id: String,grid: Pair<Int,Int>?) {
+        val current=state.value
+        if(!visible || !foreground || !current.connected || current.creating || navigationRequest.pending ||
+            id !in current.otherOwnedBlocks) return
+        if(id==current.selectedBlock) {
+            takeControl()
+        } else if(current.windows.any {window->
+            window.blocks.any {it.id==current.selectedBlock} && window.visiblePanes().any {it.id==id}
+        }) {
+            // Selecting a tiled pane promotes its mirror and claims it through PaneActivation.
+            selectBlock(id,grid,keepTiled=true,showKeyboard=true)
         }
     }
     fun keyboardShown() {keyboardRequest=""}
