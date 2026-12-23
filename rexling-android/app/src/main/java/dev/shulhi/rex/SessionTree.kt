@@ -33,6 +33,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 private val sidebarHostGlyphOffset=(-2).dp
@@ -175,7 +176,7 @@ internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
 }
 
 @Composable internal fun SidebarTabIcon(id: String,programs: List<ProgramIdentity>,focus: Int,unread: Int,background: Color,
-    frontOutline: Color?=null,alignStart: Boolean=false) {
+    frontOutline: Color?=null,alignStart: Boolean=false,unreadDotInset: Dp=0.dp) {
     val primary=MaterialTheme.colorScheme.primary
     Box(Modifier.semantics {testTag="Tab program icon $id"},contentAlignment=Alignment.Center) {
         ProgramStack(programs.map {if(it.pending) ProgramIdentity.Terminal else it},focus,fixedSlot=!alignStart,
@@ -183,7 +184,7 @@ internal fun sessionTabShape(index: Int,count: Int): RoundedCornerShape {
         if(unread>0) {
             val paintedWidth=programStackPaintedWidth(programs.size)
             val inset=if(alignStart) sidebarIconWidth-paintedWidth else (36.dp-paintedWidth)/2
-            Box(Modifier.align(Alignment.TopEnd).offset(x=4.dp-inset,y=(-2).dp).size(10.dp)
+            Box(Modifier.align(Alignment.TopEnd).offset(x=4.dp-inset-unreadDotInset,y=(-2).dp).size(10.dp)
                 .border(1.5.dp,background,CircleShape).background(primary,CircleShape)
                 .semantics {testTag="Tab unread dot $id"})
         }

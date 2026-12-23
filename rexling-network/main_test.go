@@ -315,6 +315,64 @@ func TestCancelledEnrollmentKeepsServerRoutesButDoesNotRestartTailscale(t *testi
 	}
 }
 
+func TestRemovingOneHostPreservesSharedTailnetRoute(t *testing.T) {
+	const studio, shipyard, work = "https://studio", "https://shipyard", "https://work"
+	before := configuration{
+		Routes:        map[string]string{studio: "builtin", shipyard: "builtin", work: "builtin"},
+		TailnetRoutes: map[string]string{studio: "personal", shipyard: "personal", work: "work"},
+		Tailnets:      map[string]tailnetConfig{"personal": {}, "work": {}},
+	}
+	after := before
+	after.Routes = map[string]string{shipyard: "builtin", work: "builtin"}
+	after.TailnetRoutes = map[string]string{shipyard: "personal", work: "work"}
+	if before.tailscaleEnabled() || after.tailscaleEnabled() {
+		t.Fatal("explicit profiles should not enable the legacy node")
+	}
+	if !endpointNetworkChanged(before, after, studio) || endpointNetworkChanged(before, after, shipyard) ||
+		endpointNetworkChanged(before, after, work) {
+		t.Fatal("only the removed host's route should change")
+	}
+	if after.tailnetFor(shipyard+"/") != "personal" || after.tailnetFor(work) != "work" {
+		t.Fatal("remaining hosts lost their tailnet assignment")
+	}
+	if tailnetDirectory("state", "personal", "") == tailnetDirectory("state", "work", "") {
+		t.Fatal("sign-ins must have separate state even with the same control server")
+	}
+	if tailnetDirectory("state", "", "") == tailnetDirectory("state", "personal", "") {
+		t.Fatal("existing shared state must stay separate from new sign-ins")
+	}
+	if before.hostTrustKey("personal", "machine:22") == before.hostTrustKey("work", "machine:22") {
+		t.Fatal("SSH hosts with the same address on different tailnets must have separate trust")
+	}
+}
+
+func TestRemoveTailnetStateOnlyDeletesAnUnusedProfile(t *testing.T) {
+	root := t.TempDir()
+	const removed, attached = "removed", "attached"
+	for _, profile := range []string{removed, attached} {
+		if err := os.MkdirAll(tailnetDirectory(root, profile, ""), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := configureNetwork(configuration{Directory: root,
+		Tailnets: map[string]tailnetConfig{attached: {Suspended: true}},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeTailnetState(attached); err == nil {
+		t.Fatal("removed a configured connection")
+	}
+	if err := removeTailnetState(removed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tailnetProfileDirectory(root, removed)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unused sign-in is still present: %v", err)
+	}
+	if _, err := os.Stat(tailnetDirectory(root, attached, "")); err != nil {
+		t.Fatalf("other sign-in was removed: %v", err)
+	}
+}
+
 func TestImportedSSHKeyIdentityIsStableAcrossPassphrasesAndEncoding(t *testing.T) {
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

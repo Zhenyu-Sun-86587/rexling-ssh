@@ -241,17 +241,18 @@ pub extern "system" fn Java_dev_shulhi_rex_NativeBridge_networkCommand(mut env: 
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_shulhi_rex_NativeBridge_probeServer(
-    mut env: JNIEnv, _class: JClass, endpoint: JString, built_in: jni::sys::jboolean, key: JString,
+    mut env: JNIEnv, _class: JClass, endpoint: JString, built_in: jni::sys::jboolean, key: JString, tailnet: JString,
 ) -> jstring {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> anyhow::Result<serde_json::Value> {
         let endpoint: String = env.get_string(&endpoint)?.into();
         let key: String = env.get_string(&key)?.into();
+        let tailnet: String = env.get_string(&tailnet)?.into();
         use std::time::Duration;
         let endpoint = rex_core::transport::Endpoint::new(&endpoint, Duration::from_secs(4))?;
         #[cfg(target_os = "android")]
-        let endpoint = endpoint.with_probe_options(built_in != 0, &key);
+        let endpoint = endpoint.with_probe_options(built_in != 0, &key, &tailnet);
         #[cfg(not(target_os = "android"))]
-        let _ = (built_in, key);
+        let _ = (built_in, key, tailnet);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let result = runtime.block_on(async {
             tokio::time::timeout(Duration::from_secs(5), async {

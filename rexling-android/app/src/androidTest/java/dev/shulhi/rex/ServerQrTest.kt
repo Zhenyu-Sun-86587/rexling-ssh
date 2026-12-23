@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.zxing.client.android.Intents
@@ -50,15 +51,15 @@ class ServerQrTest {
             assertEquals(null,saved)
             scanner.payload="https://studio.tail1234.ts.net/"
         }
-        val scan=ui.onNodeWithText("Pair via QR Code")
-        val divider=ui.onNodeWithText("or")
+        ui.onNodeWithContentDescription("Back from Add remote host")
+            .assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        val scan=ui.onNodeWithContentDescription("Pair via QR Code")
         val form=ui.onNodeWithText("Host address")
+        val details=ui.onNodeWithText("Host details")
         val connect=ui.onNodeWithText("Connect")
-        val scanBounds=scan.fetchSemanticsNode().boundsInRoot
-        assertEquals(form.fetchSemanticsNode().boundsInRoot.center.x,scanBounds.center.x,1f)
-        assertTrue(scanBounds.bottom<=divider.fetchSemanticsNode().boundsInRoot.top)
-        assertTrue(divider.fetchSemanticsNode().boundsInRoot.bottom<=form.fetchSemanticsNode().boundsInRoot.top)
-        assertTrue(form.fetchSemanticsNode().boundsInRoot.bottom<=connect.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(scan.fetchSemanticsNode().boundsInRoot.bottom<=form.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(form.fetchSemanticsNode().boundsInRoot.bottom<=details.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(details.fetchSemanticsNode().boundsInRoot.bottom<=connect.fetchSemanticsNode().boundsInRoot.top)
         scan.performClick()
         ui.waitUntil(5_000) {ui.runOnUiThread {saved==("studio" to "https://studio.tail1234.ts.net")}}
     }

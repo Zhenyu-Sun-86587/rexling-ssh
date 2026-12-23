@@ -1,6 +1,7 @@
 package dev.shulhi.rex
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,9 +14,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +67,42 @@ internal object SettingsType {
 
 @Composable internal fun SettingsDivider() {
     HorizontalDivider(Modifier.padding(start=64.dp,end=16.dp),color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
+}
+
+@Composable internal fun SettingsDisclosureHeader(title: String,expanded: Boolean,enabled: Boolean,
+    subtitle: String?=null,onClick: ()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(enabled=enabled,role=Role.Button,onClick=onClick)
+        .semantics {stateDescription=if(expanded) "Expanded" else "Collapsed"}
+        .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end=8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Text(title,style=SettingsType.section)
+            if(!expanded && subtitle!=null) Text(subtitle,style=SettingsType.detail,color=colors.onSurfaceVariant,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        ChromeSymbol(ChromeIcon.CHEVRON,Modifier.size(18.dp).graphicsLayer {rotationZ=if(expanded) 180f else 0f},
+            color=colors.onSurfaceVariant)
+    }
+}
+
+@Composable internal fun SettingsActionRow(label: String,icon: ChromeIcon,enabled: Boolean,
+    destructive: Boolean=false,trailing: String?=null,onClick: ()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    val tint=when {
+        !enabled -> colors.onSurface.copy(alpha=.38f)
+        destructive -> colors.error
+        else -> colors.onSurface
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(enabled=enabled,role=Role.Button,onClick=onClick)
+        .padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(32.dp).background(tint.copy(alpha=.08f),RoundedCornerShape(10.dp)),
+            contentAlignment=Alignment.Center) {
+            ChromeSymbol(icon,Modifier.size(18.dp),tint)
+        }
+        Text(label,Modifier.weight(1f),style=SettingsType.row,color=tint)
+        trailing?.let {Text(it,style=SettingsType.detail,color=colors.onSurfaceVariant)}
+    }
 }
 
 internal enum class SettingsGlyph { APPEARANCE,FONT,ALERTS,UPLOAD,INFO,SERVER,COMMAND,NETWORK,KEY,WORKSPACE,ADVANCED,PORT_FORWARD }

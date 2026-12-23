@@ -86,6 +86,8 @@ internal fun serverCheckFailure(error: String): String {
         "unable to authenticate" in message -> "SSH authentication failed"
         "connection refused" in message -> "Connection refused"
         "connection reset" in message -> "The connection was reset"
+        "connection closed" in message || "unexpected eof" in message || message.endsWith(": eof") ||
+            message=="eof" -> "The host closed the connection"
         "no route to host" in message || "network is unreachable" in message -> "Host unreachable"
         "timeout" in message || "timed out" in message || "deadline exceeded" in message -> "Timeout"
         "certificate" in message -> "TLS certificate check failed"
@@ -94,6 +96,18 @@ internal fun serverCheckFailure(error: String): String {
         "did not negotiate" in message || "http error: 404" in message -> "Rex endpoint not found"
         else -> "Connection failed"
     }
+}
+
+internal fun serverCheckAdvice(reason: String): String = when(reason) {
+    "Rex is not running on the SSH host" -> "Start Rex on the host, then retry the check."
+    "SSH authentication failed" -> "Check the SSH username and the key selected under Advanced."
+    "Connection refused" -> "Check the port and make sure the service is running on the host."
+    "The connection was reset", "The host closed the connection" -> "Check the port and confirm the host accepts connections from this device."
+    "Host not found" -> "Check the host name and your network or VPN."
+    "TLS certificate check failed" -> "Check that the address matches the host’s certificate."
+    "Rex endpoint not found" -> "Use the address shown in Rex’s Tailscale settings."
+    "Connect to built-in Tailscale first" -> "Sign in to Tailscale, then check this address again."
+    else -> "Check the address and your network or VPN, then retry the check."
 }
 
 data class ServerStatus(val phase: String="disconnected",val error: String="",val version: String="") {

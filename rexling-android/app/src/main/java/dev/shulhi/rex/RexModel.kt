@@ -15,8 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -452,7 +450,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
     private val connectionFeedbackTimers=mutableMapOf<String,Job>()
     private var timedOutConnections by mutableStateOf(emptySet<String>())
     private var manualRetries by mutableStateOf(emptySet<String>())
-    private var builtInTailnet by mutableStateOf(builtInTailnetState(NetworkSettings.status.value))
+    private var tailnetStatus by mutableStateOf(NetworkSettings.status.value)
     private var localNetworkBlocked by mutableStateOf(emptySet<String>())
     internal fun needsLocalNetwork(id: String)=id in localNetworkBlocked
     internal fun hostConnectionFeedback(
@@ -464,12 +462,15 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
                 if (connections[id]?.hasScreen == true) "reconnecting" else "connecting"
             else -> status.phase
         }
-        val tailnet = builtInTailnet.takeIf { usesBuiltInTailnet(id) }
+        val tailnet = hostTailnetState(id)
         return connectionFeedback(phase, networkAvailable, status.error, id in timedOutConnections, tailnet, id in manualRetries)
     }
 
-    private fun usesBuiltInTailnet(id: String): Boolean =
-        servers.firstOrNull { it.id == id }?.let { NetworkSettings.route(it.endpoint) == ServerNetworkRoute.BUILTIN } == true
+    private fun hostTailnetState(id: String,snapshot: org.json.JSONObject=tailnetStatus): BuiltInTailnetState? {
+        val endpoint=servers.firstOrNull {it.id==id}?.endpoint ?: return null
+        if(NetworkSettings.route(endpoint)!=ServerNetworkRoute.BUILTIN) return null
+        return builtInTailnetState(NetworkSettings.tailnetStatus(snapshot,NetworkSettings.tailnetProfile(endpoint)))
+    }
 
     private fun resetConnectionFeedback(id: String) {
         connectionFeedbackTimers.remove(id)?.cancel()
@@ -483,7 +484,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         ) {
             resetConnectionFeedback(id)
         } else if (id !in connectionFeedbackTimers && id !in timedOutConnections) {
-            val timeout = if (usesBuiltInTailnet(id) && builtInTailnet != BuiltInTailnetState.READY)
+            val timeout = if (hostTailnetState(id)?.let {it!=BuiltInTailnetState.READY}==true)
                 TailnetStartupFeedbackTimeoutMs else ConnectionFeedbackTimeoutMs
             connectionFeedbackTimers[id] = viewModelScope.launch {
                 delay(timeout)
@@ -517,10 +518,13 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
 
     init {
         viewModelScope.launch {
-            NetworkSettings.status.map(::builtInTailnetState).distinctUntilChanged().collect { current ->
-                val ready = current == BuiltInTailnetState.READY && builtInTailnet != current
-                builtInTailnet = current
-                if (ready) desired.filter(::usesBuiltInTailnet).forEach { id ->
+            NetworkSettings.status.collect {current->
+                val previous=tailnetStatus
+                tailnetStatus=current
+                desired.filter {id->
+                    hostTailnetState(id,current)==BuiltInTailnetState.READY &&
+                        hostTailnetState(id,previous)!=BuiltInTailnetState.READY
+                }.forEach {id->
                     val phase = serverStatuses[id]?.phase ?: "disconnected"
                     resetConnectionFeedback(id)
                     updateConnectionFeedbackTimer(id, phase)
@@ -528,6 +532,9 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
             }
         }
         viewModelScope.launch {NetworkSettings.revision.drop(1).collect {desired.forEach {retryServer(it)}}}
+        viewModelScope.launch {NetworkSettings.routeChanges.collect {endpoint->
+            servers.firstOrNull {it.endpoint==endpoint}?.let {retryServer(it.id)}
+        }}
         preferences.registerOnSharedPreferenceChangeListener(alertsListener)
         desired.toList().forEach {id->connectServer(id,select=false)}
     }
@@ -801,9 +808,12 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
         ForwardServer(server,state?.selectedSession?.takeIf {it.isNotBlank()} ?: knownSessions.firstOrNull {it.server.id==server.id}?.session?.id.orEmpty(),serverStatuses[server.id]?.connected==true)
         }
     }
+    internal fun validateHostEndpoint(id: String?,endpoint: String): String? =
+        "That remote host is already saved".takeIf {servers.any {it.id!=id && it.endpoint==endpoint}}
+
     fun saveServer(id: String?,label: String,endpoint: String,icon: ServerIcon?=null,onPermissionRequired: ()->Unit={}): String? = runCatching {
         val profile=ServerProfile.create(label,endpoint,id ?: java.util.UUID.randomUUID().toString(),icon ?: servers.firstOrNull {it.id==id}?.icon ?: ServerIcon.GLOBE)
-        require(servers.none {it.id!=profile.id && it.endpoint==profile.endpoint}) {"That remote host is already saved"}
+        validateHostEndpoint(id,profile.endpoint)?.let {throw IllegalArgumentException(it)}
         val old=servers.firstOrNull {it.id==profile.id}
         if(old!=null && old.endpoint!=profile.endpoint) {
             PortForwards.forgetServer(getApplication(),old.id)
@@ -814,6 +824,7 @@ class RexModel @JvmOverloads constructor(application: Application, preferenceNam
             resetConnectionFeedback(old.id)
         }
         servers=if(old==null) servers+profile else servers.map {if(it.id==profile.id) profile else it}
+        if(old!=null && old.endpoint!=profile.endpoint) NetworkSettings.forget(old.endpoint,servers.map {it.endpoint})
         persist()
         val client=connection(profile)
         if(activeServerId==profile.id) {activeClient=client;client.visible=true}

@@ -719,7 +719,11 @@ private fun Modifier.sidebarOverflowFade(list: LazyListState,hasPinnedAddButton:
                                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(sidebarTitleGap)) {
                                     SidebarTabIcon(w.id,programs,pane,unread,if(active) scheme.surfaceVariant else scheme.surface,
                                         frontOutline=scheme.onSurface.copy(alpha=.42f).takeIf {active && !darkRail},
-                                        alignStart=hierarchy!=null)
+                                        alignStart=hierarchy!=null,unreadDotInset=when {
+                                            !active -> 0.dp
+                                            collapsed -> 4.dp
+                                            else -> 2.dp
+                                        })
                                     if(hierarchy!=null) {
                                         SessionTabTitle(title,paneDirectory(w,pane),scheme.onSurface,Modifier.weight(1f))
                                     } else if(titles) Text(title,Modifier.weight(1f),style=SettingsType.row,

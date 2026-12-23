@@ -775,14 +775,22 @@ private val settingsSections=SettingsCategory.entries.map {category->
             tabActions(railStyle==TabRailStyle.ICONS,true)
         }
     }
+    fun openSettings() {
+        terminalView?.hideKeyboard()
+        closeDrawers()
+        pushDrawer(WorkspaceDrawer.PREFERENCES)
+        if(tabWidth.first==TabWidthClass.WIDE) pushDrawer(WorkspaceDrawer.APPEARANCE)
+    }
     SidebarWorkspace(sidebarSide,sidebarDrawerVisible,{sidebarOpen=false},drawer=tabRail) {
     Surface(Modifier.fillMaxSize().then(if(workspaceBackdrop) Modifier.captureHaze(workspaceHaze) else Modifier)
         .then(if(fullPagePreferences) Modifier.semantics {hideFromAccessibility()} else Modifier),
         color=MaterialTheme.colorScheme.background) {
-        // The bottom navigation inset (the gesture handle) is left to the lowest element, so it can
-        // extend its background to the screen edge. imePadding consumes the keyboard first, so
-        // that element's navigation padding shrinks to nothing as the keyboard opens.
-        Column(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).imePadding()
+        // The workspace leaves the navigation inset to the lowest element. imePadding consumes
+        // the keyboard first so that element's navigation padding shrinks when the keyboard opens.
+        if(model.servers.isEmpty()) {
+            EmptyServerContent(onAdd={pushDrawer(WorkspaceDrawer.ADD_SERVER)},
+                onScan={pushDrawer(WorkspaceDrawer.SCAN_SERVER)},onSettings=::openSettings)
+        } else Column(Modifier.fillMaxSize().windowInsetsPadding(contentInsets).imePadding()
             .then(if(panelShown) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)))) {
             SessionHeader(sessionStrip,currentSessionKey,state.connected,model.sessionTargets.isNotEmpty(),
                 blocks.map {state.programs[it.id] ?: ProgramIdentity.Loading},blocks.indexOfFirst {it.id==chosen}.coerceAtLeast(0),null,model::selectSessionTarget,model::jumpLastSession,
@@ -799,9 +807,9 @@ private val settingsSections=SettingsCategory.entries.map {category->
                 .then(if(scrollbackHeaderPx>0) Modifier.underWorkspaceHeader(workspaceHeaderOverlap) else Modifier)
                 .then(if(scrollbackHaze) Modifier.captureHaze(headerHaze) else Modifier)) {
                 Column(Modifier.fillMaxSize()) {
-                    if(model.servers.isEmpty() || (!connectionRequested && state.phase=="disconnected" && !client.hasScreen)) {
+                    if(!connectionRequested && state.phase=="disconnected" && !client.hasScreen) {
                         Surface(Modifier.padding(12.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface) {
-                            if(model.servers.isEmpty()) EmptyServerContent(onAdd={pushDrawer(WorkspaceDrawer.ADD_SERVER)},onScan={pushDrawer(WorkspaceDrawer.SCAN_SERVER)}) else Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Text(stringResource(R.string.app_name),style=SettingsType.title)
                                 Text(stringResource(R.string.app_subtitle),style=SettingsType.row,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("Connect over Tailscale",fontWeight=FontWeight.SemiBold)
@@ -995,7 +1003,8 @@ private val settingsSections=SettingsCategory.entries.map {category->
             drawerState.SaveableStateProvider(drawer.name) {
                 if(drawer==WorkspaceDrawer.SSH_KEYS) SshKeysSheet(onClose=onBack,hazeState=workspaceHaze)
                 if(drawer==WorkspaceDrawer.NETWORK) NetworkSheet(model.activeServer,state.connected,hazeState=workspaceHaze,
-                    backgroundConnectionMinutes=model.backgroundConnectionMinutes,onBackgroundConnectionMinutes=model::changeBackgroundConnectionMinutes) {onBack()}
+                    backgroundConnectionMinutes=model.backgroundConnectionMinutes,onBackgroundConnectionMinutes=model::changeBackgroundConnectionMinutes,
+                    tailnetProfile=NetworkSettings.tailnetProfile(model.activeServer.endpoint)) {onBack()}
                 if(drawer==WorkspaceDrawer.PREFERENCES) SettingsHome(settingsSections,::pushDrawer,onBack)
                 if(drawer==WorkspaceDrawer.SERVERS) ServersSheet(model,requestLocalNetwork,hazeState=workspaceHaze,onDismiss=onBack)
                 if(drawer==WorkspaceDrawer.FORWARDS) portForwardContent(onBack)
@@ -1097,12 +1106,7 @@ private val settingsSections=SettingsCategory.entries.map {category->
                         },
                     ),
                     actions=listOf(
-                        TerminalDrawerAction("Settings",ChromeIcon.SETTINGS,opensDrawer=true) {
-                            terminalView?.hideKeyboard()
-                            closeDrawers()
-                            pushDrawer(WorkspaceDrawer.PREFERENCES)
-                            if(tabWidth.first==TabWidthClass.WIDE) pushDrawer(WorkspaceDrawer.APPEARANCE)
-                        },
+                        TerminalDrawerAction("Settings",ChromeIcon.SETTINGS,opensDrawer=true,run=::openSettings),
                         TerminalDrawerAction("Port forwarding",ChromeIcon.PORT_FORWARD,opensDrawer=true) {pushDrawer(WorkspaceDrawer.FORWARDS)},
                         TerminalDrawerAction("Remote hosts · ${model.connectedCount} connected",ChromeIcon.SERVER,opensDrawer=true) {pushDrawer(WorkspaceDrawer.SERVERS)},
                     ),
@@ -1177,6 +1181,7 @@ private val settingsSections=SettingsCategory.entries.map {category->
             if(drawer==WorkspaceDrawer.SERVERS) ServersSheet(model,requestLocalNetwork,hazeState=workspaceHaze){popDrawer()}
             if(drawer==WorkspaceDrawer.ADD_SERVER || drawer==WorkspaceDrawer.SCAN_SERVER)
                 ServerEditor(null,onClose=::popDrawer,requestLocalNetwork=requestLocalNetwork,scanOnOpen=drawer==WorkspaceDrawer.SCAN_SERVER,hazeState=workspaceHaze,
+                validateEndpoint={model.validateHostEndpoint(null,it)},
                 onSave={label,url,icon->model.saveServer(null,label,url,icon)})
             if(drawer==WorkspaceDrawer.PANES) {
                 ManagePanesDrawer(window,chosen,state.programs,state.titles,state.directories,ready,

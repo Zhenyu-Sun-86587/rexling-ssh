@@ -79,6 +79,8 @@ class ServerUrlCheckTest {
             ui.onNodeWithText(reachable).assertDoesNotExist()
             ui.waitUntil(8_000) {ui.onAllNodesWithText("Can’t reach host",substring=true).fetchSemanticsNodes().isNotEmpty()}
             ui.onNodeWithText("Can’t reach host",substring=true).assertIsDisplayed()
+            ui.onNodeWithText("Retry check").performScrollTo().assertIsDisplayed().performClick()
+            ui.waitUntil(8_000) {ui.onAllNodesWithText("Can’t reach host").fetchSemanticsNodes().isNotEmpty()}
             ui.runOnIdle {assertEquals(0,saves)}
             hello.get()?.close(1000,null)
         }

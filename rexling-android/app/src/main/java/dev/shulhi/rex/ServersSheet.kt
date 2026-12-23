@@ -2,38 +2,55 @@ package dev.shulhi.rex
 
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -41,16 +58,37 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.net.URI
 
-@Composable internal fun EmptyServerContent(onAdd: ()->Unit,onScan: ()->Unit) {
+@Composable internal fun EmptyServerContent(onAdd: ()->Unit,onScan: ()->Unit,onSettings: (()->Unit)?=null) {
     val canScan=hasQrCamera()
-    Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        Text("Welcome to Rexling",style=SettingsType.title)
-        Text(if(canScan) "Scan the QR code from Rex’s Tailscale settings, or enter a remote host address."
-            else "Enter your Rex host address to get started.",style=SettingsType.body,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        if(canScan) {
-            Button(onClick=onScan,modifier=Modifier.align(Alignment.CenterHorizontally)) {ScanServerLabel()}
-            TextButton(onClick=onAdd) {Text("Add Remote host")}
-        } else Button(onClick=onAdd) {Text("Add Remote host")}
+    val colors=MaterialTheme.colorScheme
+    val manualLabel="Add remote host manually"
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val viewportHeight=maxHeight
+        Column(
+            Modifier.align(Alignment.Center).widthIn(max=360.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).heightIn(min=viewportHeight)
+                .padding(horizontal=24.dp,vertical=32.dp),
+            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center,
+        ) {
+            Image(painterResource(R.drawable.rexlink_dinosaur),contentDescription=null,modifier=Modifier.size(120.dp))
+            Spacer(Modifier.height(16.dp))
+            Text("Welcome to Rexling",Modifier.semantics {heading()},
+                style=SettingsType.title.copy(fontSize=26.sp,lineHeight=31.sp),textAlign=TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Text(if(canScan) "Scan the QR code in Rex’s Tailscale settings or enter your host address."
+                else "Enter your Rex host address to get started.",
+                style=SettingsType.body,color=colors.onSurfaceVariant,textAlign=TextAlign.Center)
+            Spacer(Modifier.height(24.dp))
+            if(canScan) {
+                Button(onClick=onScan,modifier=Modifier.heightIn(min=48.dp)) {ScanServerLabel()}
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick=onAdd) {Text(manualLabel,style=SettingsType.section,textAlign=TextAlign.Center)}
+            } else Button(onClick=onAdd,modifier=Modifier.heightIn(min=48.dp)) {
+                Text(manualLabel,style=SettingsType.section,textAlign=TextAlign.Center)
+            }
+        }
+        if(onSettings!=null) ChromeButton(ChromeIcon.SETTINGS,"Settings",
+            modifier=Modifier.align(Alignment.TopEnd).padding(8.dp),onClick=onSettings)
     }
 }
 
@@ -69,14 +107,12 @@ import java.net.URI
     hazeState: HazeState?=null,onDismiss: ()->Unit) {
     var editingId by rememberSaveable {mutableStateOf<String?>(null)}
     var editor by rememberSaveable {mutableStateOf(false)}
-    var revealedServer by remember {mutableStateOf<String?>(null)}
     val scroll=rememberLazyListState()
-    val subtitle="${model.connectedCount} of ${model.servers.size} connected"+
-        if(model.servers.size>1) " · switching keeps others open" else ""
+    val subtitle="${model.connectedCount} of ${model.servers.size} connected"
     val activity=model.activitySources.associateBy {it.server.id}
     if(!editor) SettingsDrawer("Remote hosts","Close remote hosts",onDismiss,hazeState,subtitle=subtitle,
         scrollUnderHeader=true,headerActions={
-        ChromeButton(ChromeIcon.ADD,"Add Remote host") {revealedServer=null;editingId=null;editor=true}
+        ChromeButton(ChromeIcon.ADD,"Add remote host") {editingId=null;editor=true}
     }) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp),state=scroll,
             contentPadding=PaddingValues(start=16.dp,end=16.dp,top=LocalSettingsHeaderInset.current+8.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -92,13 +128,7 @@ import java.net.URI
                     onRetry={model.retryServer(server.id,manual=true)},
                     unread=source?.items?.any {it.notifiable && it.key !in source.seen}==true,
                     working=source?.items?.any {it.state==ActivityState.WORKING}==true,
-                    revealed=revealedServer==server.id,onReveal={open->
-                        if(open) revealedServer=server.id else if(revealedServer==server.id) revealedServer=null
-                    },
-                    onSelect={onDismiss();model.connectServer(server.id,onPermissionRequired={requestLocalNetwork({}, {})})},
                     onEdit={editingId=server.id;editor=true},
-                    onDisconnect={model.disconnectServer(server.id)},
-                    onRemove={model.forgetServer(server.id)},hazeState=hazeState,
                 )
             }
         }
@@ -106,28 +136,19 @@ import java.net.URI
     if(editor) {
         val server=model.servers.firstOrNull {it.id==editingId}
         ServerEditor(server,onClose={editor=false},status=model.serverStatuses[server?.id] ?: ServerStatus(),
-            onRemove=server?.let {profile->{model.forgetServer(profile.id)}},requestLocalNetwork=requestLocalNetwork,
+            onRemove=server?.let {profile->{model.forgetServer(profile.id)}},
+            onDisconnect=server?.let {profile->{model.disconnectServer(profile.id)}},
+            requestLocalNetwork=requestLocalNetwork,
+            validateEndpoint={model.validateHostEndpoint(server?.id,it)},
             hazeState=hazeState,onSave={label,endpoint,icon->model.saveServer(server?.id,label,endpoint,icon)})
     }
 }
 
 @Composable internal fun ServerDrawerRow(
     server: ServerProfile,status: ServerStatus,selected: Boolean,unread: Boolean,working: Boolean,
-    revealed: Boolean,onReveal: (Boolean)->Unit,
-    onSelect: ()->Unit,onEdit: ()->Unit,onDisconnect: ()->Unit,onRemove: ()->Unit,
+    onEdit: ()->Unit,
     feedback: ConnectionFeedback?=connectionFeedback(status.phase,null,status.error),onRetry: (() -> Unit)?=null,
-    hazeState: HazeState?=null,
 ) {
-    var confirmation by remember(server.id) {mutableStateOf<ServerConfirmation?>(null)}
-    val actions=buildList {
-        add(SwitcherRowAction("Edit Remote host",ChromeIcon.EDIT,run=onEdit))
-        if(status.maintained) add(SwitcherRowAction("Disconnect host",ChromeIcon.UNPLUG) {
-            confirmation=ServerConfirmation.DISCONNECT
-        })
-        add(SwitcherRowAction("Remove host",ChromeIcon.CLOSE,destructive=true) {
-            confirmation=ServerConfirmation.REMOVE
-        })
-    }
     val colors=MaterialTheme.colorScheme
     val connecting=feedback?.kind?.working==true
     val failed=feedback?.kind?.failed==true || feedback?.kind==ConnectionNoticeKind.PERMISSION
@@ -148,61 +169,55 @@ import java.net.URI
         failed -> colors.error
         else -> colors.outline
     }
-    SwitcherSwipeRow(revealed,onReveal,actions,enabled=true) {
-        Row(Modifier.fillMaxWidth().heightIn(min=64.dp)
-            .background(rowBackground)
-            .selectable(selected,role=Role.RadioButton,onClick={if(revealed) onReveal(false) else onSelect()})
-            .semantics {
-                contentDescription="Host ${server.label}"
-                stateDescription=accessibilityStatus
-                customActions=actions.map {action->
-                    CustomAccessibilityAction(action.label) {onReveal(false);action.run();true}
-                }
-            }
-            .padding(start=8.dp,end=12.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically,
-            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.width(3.dp).height(22.dp)
-                .then(if(selected) Modifier.background(colors.primary,RoundedCornerShape(2.dp)) else Modifier))
-            Box(Modifier.size(36.dp),contentAlignment=Alignment.Center) {
-                Box(Modifier.size(22.dp)) {
-                    ServerGlyph(server.icon,Modifier.matchParentSize(),if(selected || working) colors.primary else labelColor)
-                    if(unread) ServerIconDot(colors.primary,rowBackground,Modifier.align(Alignment.TopEnd).offset(x=2.dp,y=(-2).dp))
-                    ServerIconDot(connectionColor,rowBackground,Modifier.align(Alignment.BottomEnd).offset(x=2.dp,y=2.dp))
-                }
-            }
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.dp)) {
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(server.label,Modifier.weight(1f),style=SettingsType.paneTitle,
-                        color=if(selected) colors.primary else labelColor,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Text(status.version.takeIf {status.connected && it.isNotBlank()} ?: connection,
-                        Modifier.widthIn(max=118.dp),style=SettingsType.paneDetail,
-                        color=if(failed) colors.error else colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-                }
-                Text(server.endpoint,style=SettingsType.paneDetail,fontFamily=MonoUi,color=colors.onSurfaceVariant,
-                    maxLines=1,overflow=TextOverflow.Ellipsis)
-                if(feedback!=null && feedback.kind.failed && onRetry!=null) {
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text(feedback.detail.orEmpty(),Modifier.weight(1f),style=SettingsType.paneDetail,
-                            color=colors.error,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        OutlinedButton(onClick=onRetry,contentPadding=PaddingValues(horizontal=12.dp)) {
-                            Text("Retry",style=SettingsType.paneDetail)
-                        }
-                    }
-                } else feedback?.detail?.let {detail->
-                    Text(detail,style=SettingsType.paneDetail,color=if(failed) colors.error else colors.onSurfaceVariant,
-                        maxLines=2,overflow=TextOverflow.Ellipsis)
-                }
+    Row(Modifier.fillMaxWidth().heightIn(min=64.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(rowBackground)
+        // Let a horizontal drag cancel the row tap.
+        .pointerInput(Unit) {detectHorizontalDragGestures {_,_->}}
+        .clickable(role=Role.Button,onClickLabel="Edit host",onClick=onEdit)
+        .semantics {
+            contentDescription="Host ${server.label}"
+            stateDescription=accessibilityStatus
+        }
+        .padding(start=8.dp,end=12.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.width(3.dp).height(22.dp)
+            .then(if(selected) Modifier.background(colors.primary,RoundedCornerShape(2.dp)) else Modifier))
+        Box(Modifier.size(36.dp),contentAlignment=Alignment.Center) {
+            Box(Modifier.size(22.dp)) {
+                ServerGlyph(server.icon,Modifier.matchParentSize(),if(selected || working) colors.primary else labelColor)
+                if(unread) ServerIconDot(colors.primary,rowBackground,Modifier.align(Alignment.TopEnd).offset(x=2.dp,y=(-2).dp))
+                ServerIconDot(connectionColor,rowBackground,Modifier.align(Alignment.BottomEnd).offset(x=2.dp,y=2.dp))
             }
         }
-    }
-    confirmation?.let {action->
-        ServerConfirmationSheet(server,action,hazeState,onCancel={confirmation=null},onConfirm={
-            confirmation=null
-            when(action) {
-                ServerConfirmation.DISCONNECT -> onDisconnect()
-                ServerConfirmation.REMOVE -> onRemove()
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                Text(server.label,Modifier.weight(1f),style=SettingsType.paneTitle,
+                    color=if(selected) colors.primary else labelColor,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(connection,
+                    Modifier.widthIn(max=118.dp),style=SettingsType.paneDetail,
+                    color=if(failed) colors.error else colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
-        })
+            Text(server.endpoint,style=SettingsType.paneDetail,fontFamily=MonoUi,color=colors.onSurfaceVariant,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(status.connected && status.version.isNotBlank()) {
+                Text("Rex ${status.version}",style=SettingsType.paneDetail,color=colors.onSurfaceVariant,
+                    maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            if(feedback!=null && feedback.kind.failed && onRetry!=null) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text(feedback.detail.orEmpty(),Modifier.weight(1f),style=SettingsType.paneDetail,
+                        color=colors.error,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    OutlinedButton(onClick=onRetry,contentPadding=PaddingValues(horizontal=12.dp)) {
+                        Text("Retry",style=SettingsType.paneDetail)
+                    }
+                }
+            } else feedback?.detail?.let {detail->
+                Text(detail,style=SettingsType.paneDetail,color=if(failed) colors.error else colors.onSurfaceVariant,
+                    maxLines=2,overflow=TextOverflow.Ellipsis)
+            }
+        }
+        ChromeSymbol(ChromeIcon.CHEVRON,Modifier.size(18.dp).graphicsLayer {rotationZ=-90f},colors.onSurfaceVariant)
     }
 }
 
@@ -210,59 +225,80 @@ import java.net.URI
     Box(modifier.size(10.dp).border(1.5.dp,background,CircleShape).background(color,CircleShape))
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ServerEditor(
     server: ServerProfile?,onClose: ()->Unit,status: ServerStatus=ServerStatus(),
     onRemove: (() -> Unit)?=null,requestLocalNetwork: LocalNetworkRequest={_,denied->denied()},
-    scanOnOpen: Boolean=false,hazeState: HazeState?=null,onSave: (String,String,ServerIcon)->String?,
+    scanOnOpen: Boolean=false,hazeState: HazeState?=null,onDisconnect: (() -> Unit)?=null,
+    validateEndpoint: (String)->String?={null},
+    onSave: (String,String,ServerIcon)->String?,
 ) {
     val networkStatus by NetworkSettings.status.collectAsState()
-    val tailnetConnected=networkStatus.optJSONObject("tailscale")?.optString("BackendState")=="Running"
     val savedRoute=remember(server?.endpoint) {NetworkSettings.route(server?.endpoint.orEmpty())}
+    val savedTailnet=remember(server?.endpoint) {NetworkSettings.tailnetProfile(server?.endpoint.orEmpty())}
+    var ownTailnet by rememberSaveable(server?.id) {mutableStateOf(java.util.UUID.randomUUID().toString())}
+    val legacyTailnet=server!=null && savedRoute==ServerNetworkRoute.BUILTIN && savedTailnet.isEmpty()
+    var tailnet by rememberSaveable(server?.id) {mutableStateOf(if(legacyTailnet) "" else savedTailnet.ifEmpty {ownTailnet})}
+    val tailnetState=NetworkSettings.tailnetStatus(networkStatus,tailnet).optJSONObject("tailscale")
+        ?.optString("BackendState").orEmpty().ifBlank {"Off"}
+    val tailnetConnected=tailnetState=="Running"
     val savedKey=remember(server?.endpoint) {NetworkSettings.selectedKey(server?.endpoint.orEmpty())}
     var name by rememberSaveable(server?.id) {mutableStateOf(server?.label.orEmpty())}
     var endpoint by rememberSaveable(server?.id) {mutableStateOf(server?.endpoint.orEmpty())}
     var icon by rememberSaveable(server?.id) {mutableStateOf(server?.icon ?: ServerIcon.GLOBE)}
     var error by remember {mutableStateOf<String?>(null)}
+    var nameError by remember {mutableStateOf<String?>(null)}
     var route by rememberSaveable(server?.id) {mutableStateOf(savedRoute)}
     var selectedKey by rememberSaveable(server?.id) {mutableStateOf(savedKey)}
-    var routesOpen by remember {mutableStateOf(false)}
-    var networkOpen by remember {mutableStateOf(false)}
-    var confirmRemove by remember {mutableStateOf(false)}
+    val adding=server==null
+    var advanced by rememberSaveable(server?.id) {mutableStateOf(!adding)}
+    var addressFocused by remember {mutableStateOf(false)}
+    var addressEdited by rememberSaveable(server?.id) {mutableStateOf(false)}
+    var retryCheck by remember {mutableIntStateOf(0)}
+    var networkOpen by rememberSaveable {mutableStateOf(false)}
+    var confirmation by remember(server?.id) {mutableStateOf<ServerConfirmation?>(null)}
     var busy by remember {mutableStateOf(false)}
     val permissionGranted by LocalNetworkPermission.granted.collectAsState()
     val scope=rememberCoroutineScope()
     val scroll=rememberScrollState()
     val colors=MaterialTheme.colorScheme
-    val successTint=hostSuccessTint()
-    val shape=RoundedCornerShape(10.dp)
-    val normalized=remember(endpoint) {runCatching {ServerProfile.normalizeEndpoint(endpoint)}.getOrNull()}
+    val address=remember(endpoint) {runCatching {ServerProfile.normalizeEndpoint(endpoint)}}
+    val normalized=address.getOrNull()
+    val addressError=address.exceptionOrNull()?.message
+        ?.takeIf {addressEdited && !addressFocused && endpoint.isNotBlank()}
     val ssh=normalized?.startsWith("ssh://")==true
     val reachable=status.connected && normalized!=null && normalized==server?.endpoint &&
-        route==savedRoute && (!ssh || selectedKey==savedKey)
+        route==savedRoute && (route!=ServerNetworkRoute.BUILTIN || tailnet==savedTailnet) && (!ssh || selectedKey==savedKey)
 
     val checkAllowed=normalized!=null && !busy && !networkOpen
     val checkingKey=selectedKey.takeIf {ssh}
-    var urlCheck by remember(normalized,route,checkingKey,checkAllowed,tailnetConnected) {
+    var urlCheck by remember(normalized,route,checkingKey,checkAllowed,tailnet,tailnetConnected) {
         mutableStateOf<ServerUrlCheck>(ServerUrlCheck.Editing)
     }
-    LaunchedEffect(normalized,route,checkingKey,checkAllowed,tailnetConnected,reachable,permissionGranted) {
+    LaunchedEffect(normalized,route,checkingKey,checkAllowed,tailnet,tailnetConnected,reachable,permissionGranted,retryCheck) {
         if(normalized==null || !checkAllowed || reachable) return@LaunchedEffect
-        urlCheck=ServerUrlCheck.Editing
-        delay(700)
+        if(urlCheck!=ServerUrlCheck.Checking) delay(700)
         if(route==ServerNetworkRoute.BUILTIN && !tailnetConnected) {
             urlCheck=ServerUrlCheck.Error("Connect to built-in Tailscale first")
         } else {
             urlCheck=ServerUrlCheck.Checking
-            urlCheck=NetworkSettings.checkServer(normalized,route,checkingKey)
+            urlCheck=NetworkSettings.checkServer(normalized,route,checkingKey,tailnet)
         }
     }
     val urlState=if(reachable) ServerUrlCheck.Reachable(status.version) else urlCheck
 
+    fun openTailnet() {networkOpen=true}
+
     fun save(checkPermission: Boolean=true) {
         if(busy) return
-        val profile=runCatching {ServerProfile.create(name,endpoint,icon=icon)}.getOrElse {error=it.message;return}
+        val target=runCatching {ServerProfile.normalizeEndpoint(endpoint)}.getOrElse {error=it.message;return}
+        validateEndpoint(target)?.let {error=it;return}
+        if(route==ServerNetworkRoute.BUILTIN && tailnet.isNotEmpty() && !tailnetConnected) {
+            openTailnet()
+            return
+        }
+        val profile=runCatching {ServerProfile.create(name,target,icon=icon)}.getOrElse {nameError=it.message;return}
         val requestedRoute=route
+        val requestedTailnet=tailnet.takeIf {requestedRoute==ServerNetworkRoute.BUILTIN} ?: savedTailnet
         val requestedKey=selectedKey
         val usesSsh=profile.endpoint.startsWith("ssh://")
         busy=true
@@ -275,10 +311,11 @@ import java.net.URI
                 return@launch
             }
             val previousRoute=NetworkSettings.route(profile.endpoint)
+            val previousTailnet=NetworkSettings.tailnetProfile(profile.endpoint)
             val previousKey=NetworkSettings.selectedKey(profile.endpoint)
             var committed=false
             try {
-                error=NetworkSettings.saveRoute(profile.endpoint,requestedRoute) ?:
+                error=NetworkSettings.saveRoute(profile.endpoint,requestedRoute,requestedTailnet) ?:
                     (if(usesSsh) NetworkSettings.assignKey(profile.endpoint,requestedKey) else null) ?:
                     onSave(profile.label,profile.endpoint,profile.icon)
                 committed=error==null
@@ -288,7 +325,9 @@ import java.net.URI
                 error=failure.message ?: "Could not save remote host"
             } finally {
                 if(!committed) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    if(previousRoute!=requestedRoute) NetworkSettings.saveRoute(profile.endpoint,previousRoute)
+                    if(previousRoute!=requestedRoute || previousTailnet!=requestedTailnet) {
+                        NetworkSettings.saveRoute(profile.endpoint,previousRoute,previousTailnet)
+                    }
                     if(usesSsh && previousKey!=requestedKey) NetworkSettings.assignKey(profile.endpoint,previousKey)
                 }
                 busy=false
@@ -297,7 +336,7 @@ import java.net.URI
         }
     }
 
-    val canScan=server==null && hasQrCamera()
+    val canScan=adding && hasQrCamera()
     val focus=LocalFocusManager.current
     val scanner=rememberLauncherForActivityResult(ScanContract()) {result->
         val payload=result.contents ?: return@rememberLauncherForActivityResult
@@ -308,8 +347,7 @@ import java.net.URI
             val host=URI(address).host
             if(name.isBlank()) name=host.substringBefore('.').take(64)
             endpoint=address
-            route=if(tailnetConnected && host.endsWith(".ts.net")) ServerNetworkRoute.BUILTIN
-                else NetworkSettings.route(address)
+            route=ServerNetworkRoute.PHONE
             save()
         }
     }
@@ -328,92 +366,189 @@ import java.net.URI
     }
 
     if(networkOpen) {
-        NetworkSheet(onClose={networkOpen=false})
+        NetworkSheet(tailnetProfile=tailnet,connectionLabel=name.trim(),newConnectionId=ownTailnet,
+            onUseConnection={id->
+                tailnet=id
+                if(id==ownTailnet) ownTailnet=java.util.UUID.randomUUID().toString()
+                networkOpen=false
+            },onClose={networkOpen=false})
         return
     }
 
-    SettingsDrawer(if(server==null) "Add Remote host" else "Edit Remote host","Close remote host editor",onClose,
-        onBack=onClose.takeIf {server!=null},backDescription="Back to remote hosts",surfaceColor=colors.surface,
-        showClose=server==null,dismissEnabled=!busy) {
-        HorizontalDivider(color=colors.outlineVariant.copy(alpha=.55f))
+    SettingsDrawer(if(adding) "Add remote host" else "Edit remote host","Close remote host editor",onClose,
+        onBack=onClose,backDescription=if(adding) "Back from Add remote host" else "Back to remote hosts",
+        surfaceColor=colors.surface,showClose=false,dismissEnabled=!busy,headerActions={
+            if(canScan) ChromeButton(ChromeIcon.SCAN_QR,"Pair via QR Code",enabled=!busy,onClick=::scan)
+        }) {
         Column(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=560.dp).settingsVerticalScroll(scroll)
-            .padding(horizontal=16.dp).padding(top=12.dp,bottom=12.dp),
-            verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            if(canScan) {
-                OutlinedButton(onClick={scan()},enabled=!busy,modifier=Modifier.align(Alignment.CenterHorizontally)) {
-                    ScanServerLabel()
-                }
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                    horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    HorizontalDivider(Modifier.weight(1f))
-                    Text("or",style=SettingsType.detail,color=colors.onSurfaceVariant)
-                    HorizontalDivider(Modifier.weight(1f))
-                }
-            }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                ServerIconPicker(icon,compact=true,enabled=!busy) {icon=it}
-                OutlinedTextField(name,{name=it;error=null},Modifier.weight(1f),label={Text("Name")},singleLine=true,
-                    enabled=!busy,textStyle=SettingsType.body,shape=shape)
-            }
-            OutlinedTextField(endpoint,{endpoint=it;error=null},Modifier.fillMaxWidth(),label={Text("Host address")},singleLine=true,
-                enabled=!busy,isError=urlState is ServerUrlCheck.Error || urlState==ServerUrlCheck.SshHostKeyChanged,
-                textStyle=SettingsType.body.copy(fontFamily=MonoUi),shape=shape,
-                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),
-                placeholder={Text("https://host.tailnet.ts.net",style=SettingsType.detail,fontFamily=MonoUi)},
-                supportingText={ServerUrlStatus(urlState)})
-            if(urlState==ServerUrlCheck.LocalNetworkPermission) {
-                TextButton(enabled=!busy,onClick={requestLocalNetwork({error=null},{error="Local network access was denied."})}) {
-                    Text("Allow local network access")
-                }
-            }
-            if(normalized!=null) {
+            .padding(horizontal=16.dp).padding(top=6.dp,bottom=12.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            if(adding) Text("Connect to Rex with a host address.",Modifier.fillMaxWidth(),
+                style=SettingsType.body,color=colors.onSurfaceVariant,textAlign=TextAlign.Center)
+
+            val fieldColors=TextFieldDefaults.colors(
+                focusedContainerColor=Color.Transparent,unfocusedContainerColor=Color.Transparent,
+                disabledContainerColor=Color.Transparent,errorContainerColor=Color.Transparent,
+                focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent,
+                disabledIndicatorColor=Color.Transparent,errorIndicatorColor=Color.Transparent,
+            )
+            SettingsCard(Modifier.fillMaxWidth(),compact=false) {
                 Column {
-                    ExposedDropdownMenuBox(routesOpen,{if(!busy) routesOpen=it}) {
-                        OutlinedTextField(route.label,{},Modifier.fillMaxWidth()
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable,enabled=!busy),
-                            readOnly=true,enabled=!busy,singleLine=true,shape=shape,textStyle=SettingsType.body,
-                            label={Text("Connection network")},trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(routesOpen)},
-                            supportingText={Text(if(route==ServerNetworkRoute.BUILTIN)
-                                "Use a tailnet IP or device name." else "Use this phone’s network and existing VPN.",style=SettingsType.detail)})
-                        ExposedDropdownMenu(routesOpen,{routesOpen=false}) {
-                            ServerNetworkRoute.entries.forEach {choice->
-                                DropdownMenuItem(text={Text(choice.label,style=SettingsType.row)},
-                                    onClick={route=choice;routesOpen=false;error=null})
+                    TextField(endpoint,{endpoint=it;addressEdited=true;error=null},
+                        Modifier.fillMaxWidth().onFocusChanged {addressFocused=it.isFocused},
+                        label={Text("Host address")},enabled=!busy,singleLine=true,colors=fieldColors,
+                        isError=addressError!=null || urlState is ServerUrlCheck.Error || urlState==ServerUrlCheck.SshHostKeyChanged,
+                        textStyle=SettingsType.body.copy(fontFamily=MonoUi),
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),
+                        placeholder={Text("https://host.tailnet.ts.net",style=SettingsType.detail,fontFamily=MonoUi)})
+                    HorizontalDivider(Modifier.padding(horizontal=16.dp),color=colors.outlineVariant.copy(alpha=.55f))
+                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp)) {
+                        val formError=error ?: addressError
+                        if(formError!=null) HostFormError(formError)
+                        else ServerUrlStatus(urlState,onRetry={
+                            urlCheck=ServerUrlCheck.Checking
+                            retryCheck++
+                        },canRetry=!busy && (route!=ServerNetworkRoute.BUILTIN || tailnetConnected))
+                        if(urlState==ServerUrlCheck.LocalNetworkPermission) {
+                            TextButton(enabled=!busy,onClick={requestLocalNetwork({error=null},{error="Local network access was denied. Allow it to check this host."})}) {
+                                Text("Allow local network access",style=SettingsType.section)
+                            }
+                        }
+                        if(!advanced && normalized!=null && route==ServerNetworkRoute.BUILTIN && !tailnetConnected) {
+                            TextButton(enabled=!busy,onClick=::openTailnet) {
+                                Text("Set up",style=SettingsType.section)
                             }
                         }
                     }
-                    if(route==ServerNetworkRoute.BUILTIN) TextButton(onClick={networkOpen=true},enabled=!busy,
-                        modifier=Modifier.padding(start=6.dp)) {
-                        if(tailnetConnected) {
-                            val tint=if(busy) LocalContentColor.current else successTint
-                            HostSuccessCheck(tint)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Connected",style=SettingsType.detail,color=tint)
-                        } else Text("Set up / sign in",style=SettingsType.detail)
+                }
+            }
+
+            SettingsSection("Host details",compact=false) {
+                Row(Modifier.fillMaxWidth().padding(start=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    ServerIconPicker(icon,compact=true,enabled=!busy) {icon=it}
+                    TextField(name,{name=it;nameError=null;error=null},Modifier.weight(1f),label={Text("Name")},singleLine=true,
+                        enabled=!busy,isError=nameError!=null,textStyle=SettingsType.body,colors=fieldColors)
+                }
+                nameError?.let {message->
+                    Box(Modifier.padding(start=16.dp,end=16.dp,bottom=10.dp)) {HostFormError(message)}
+                }
+            }
+
+            SettingsCard(Modifier.fillMaxWidth(),compact=false) {
+                Column {
+                    SettingsDisclosureHeader("Advanced",advanced,!busy,subtitle=route.label) {advanced=!advanced}
+                    if(advanced) {
+                        HorizontalDivider(Modifier.padding(horizontal=16.dp),color=colors.outlineVariant.copy(alpha=.55f))
+                        Column(Modifier.selectableGroup().padding(top=10.dp,bottom=4.dp)) {
+                            Text("Connection network",Modifier.padding(horizontal=16.dp),style=SettingsType.section)
+                            for(choice in ServerNetworkRoute.entries) {
+                                val selected=route==choice
+                                val builtIn=choice==ServerNetworkRoute.BUILTIN
+                                val showTailscaleAction=builtIn && selected
+                                val statusBaseline=if(showTailscaleAction && tailnetConnected) LastBaseline else FirstBaseline
+                                Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                                    .selectable(selected,enabled=!busy,role=Role.RadioButton) {
+                                        route=choice
+                                        error=null
+                                    }.padding(horizontal=16.dp),
+                                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                    RadioButton(selected,onClick=null,enabled=!busy)
+                                    Column(Modifier.weight(1f).alignBy(statusBaseline).padding(vertical=6.dp),
+                                        verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                        Text(choice.label,style=SettingsType.row)
+                                        Text(if(builtIn) "Use a tailnet IP or device name."
+                                            else "Use this phone’s network and existing VPN.",
+                                            style=SettingsType.detail,color=colors.onSurfaceVariant)
+                                    }
+                                    if(showTailscaleAction) {
+                                        ServerEditorTailscaleStatus(tailnetState,!busy,
+                                            Modifier.widthIn(max=144.dp).alignBy(statusBaseline),onManage=::openTailnet)
+                                    }
+                                }
+                            }
+                        }
+                        if(ssh) {
+                            HorizontalDivider(Modifier.padding(horizontal=16.dp),color=colors.outlineVariant.copy(alpha=.55f))
+                            Box(Modifier.padding(horizontal=12.dp,vertical=8.dp)) {
+                                SshKeyEditor(selectedKey,enabled=!busy) {selectedKey=it}
+                            }
+                        }
                     }
                 }
-                if(ssh) SshKeyEditor(selectedKey,enabled=!busy) {selectedKey=it}
             }
-            error?.let {Text(it,color=colors.error,style=SettingsType.detail)}
-            if(onRemove!=null) {
-                HorizontalDivider(color=colors.outlineVariant.copy(alpha=.55f))
-                TextButton(onClick={confirmRemove=true},enabled=!busy,colors=ButtonDefaults.textButtonColors(contentColor=colors.error)) {
-                    ChromeSymbol(ChromeIcon.DELETE,Modifier.size(18.dp),LocalContentColor.current)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Remove host",style=SettingsType.row)
+            if(onDisconnect!=null || onRemove!=null) {
+                SettingsSection("Host actions",compact=false) {
+                    if(onDisconnect!=null) SettingsActionRow(
+                        "Disconnect",ChromeIcon.UNPLUG,enabled=!busy && status.maintained,
+                    ) {
+                        focus.clearFocus()
+                        confirmation=ServerConfirmation.DISCONNECT
+                    }
+                    if(onDisconnect!=null && onRemove!=null) SettingsDivider()
+                    if(onRemove!=null) SettingsActionRow(
+                        "Remove host",ChromeIcon.DELETE,enabled=!busy,destructive=true,
+                    ) {
+                        focus.clearFocus()
+                        confirmation=ServerConfirmation.REMOVE
+                    }
                 }
             }
         }
         Button(onClick={save()},enabled=normalized!=null && !busy,
-            modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp,bottom=20.dp)) {
-            Text(if(server==null) {
+            modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp,bottom=16.dp).heightIn(min=48.dp)) {
+            Text(if(adding) {
                 if(busy) "Connecting…" else "Connect"
             } else if(busy) "Saving…" else "Save",style=SettingsType.row)
         }
     }
-    if(confirmRemove && onRemove!=null && server!=null) {
-        ServerConfirmationSheet(server,ServerConfirmation.REMOVE,hazeState,onCancel={confirmRemove=false},
-            onConfirm={confirmRemove=false;onRemove();onClose()})
+    if(server!=null) confirmation?.let {action->
+        ServerConfirmationSheet(server,action,hazeState,onCancel={confirmation=null},onConfirm={
+            confirmation=null
+            when(action) {
+                ServerConfirmation.DISCONNECT -> onDisconnect?.invoke()
+                ServerConfirmation.REMOVE -> {
+                    onRemove?.invoke()
+                    onClose()
+                }
+            }
+        })
+    }
+}
+
+@Composable internal fun ServerEditorTailscaleStatus(state: String,enabled: Boolean,modifier: Modifier=Modifier,
+    onManage: ()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    val action=when(state) {
+        "Off" -> "Set up"
+        "Running" -> "Manage"
+        "NeedsLogin" -> "Sign in"
+        else -> "Open Tailscale"
+    }
+    val touchTarget=modifier.heightIn(min=48.dp)
+        .clickable(enabled=enabled,role=Role.Button,onClickLabel=action,onClick=onManage).padding(vertical=6.dp)
+    val actionTint=if(enabled) colors.primary else colors.onSurface.copy(alpha=.38f)
+    if(state=="Running") {
+        Box(touchTarget,contentAlignment=Alignment.BottomEnd) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                HostReadyLabel()
+                Text(action,style=SettingsType.detail.copy(fontWeight=FontWeight.SemiBold),color=actionTint)
+            }
+        }
+        return
+    }
+    Column(touchTarget,verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically),
+        horizontalAlignment=Alignment.End) {
+        if(state!="Off") Text(tailscaleStatusLabel(state),style=SettingsType.detail,
+            color=colors.onSurfaceVariant,textAlign=TextAlign.End)
+        Text(action,style=SettingsType.detail,color=actionTint,textAlign=TextAlign.End)
+    }
+}
+
+@Composable internal fun HostReadyLabel() {
+    val green=hostSuccessTint()
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+        HostSuccessCheck(green)
+        Text("Ready",style=SettingsType.detail,color=green)
     }
 }
 
@@ -426,12 +561,34 @@ import java.net.URI
     }
 }
 
-@Composable private fun ServerUrlStatus(status: ServerUrlCheck) {
+@Composable private fun HostFormError(title: String,detail: String?=null) {
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().semantics {liveRegion=LiveRegionMode.Polite},
+        horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Top) {
+        Box(Modifier.padding(top=2.dp).size(15.dp).border(1.dp,colors.error,CircleShape),
+            contentAlignment=Alignment.Center) {
+            Text("!",style=SettingsType.detail,color=colors.error,modifier=Modifier.clearAndSetSemantics {})
+        }
+        Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            Text(title,style=SettingsType.section,color=colors.error)
+            detail?.let {Text(it,style=SettingsType.detail,color=colors.onSurfaceVariant)}
+        }
+    }
+}
+
+@Composable private fun ServerUrlStatus(status: ServerUrlCheck,onRetry: ()->Unit,canRetry: Boolean) {
     val colors=MaterialTheme.colorScheme
     val green=hostSuccessTint()
     when(status) {
         ServerUrlCheck.Editing -> Text("HTTPS address or ssh://user@host",style=SettingsType.detail)
-        else -> Row(Modifier.padding(top=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        ServerUrlCheck.SshHostKeyChanged -> HostFormError("SSH host key changed",
+            "Verify the new fingerprint with your host before connecting.")
+        is ServerUrlCheck.Error -> {
+            HostFormError("Can’t reach host","${status.reason}. ${serverCheckAdvice(status.reason)}")
+            if(canRetry) TextButton(onClick=onRetry) {Text("Retry check",style=SettingsType.section)}
+        }
+        else -> Row(Modifier.semantics {liveRegion=LiveRegionMode.Polite},
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             when(status) {
                 ServerUrlCheck.Checking -> {
                     CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=1.5.dp,color=colors.onSurfaceVariant)
@@ -447,16 +604,8 @@ import java.net.URI
                     },style=SettingsType.detail)
                 }
                 ServerUrlCheck.VerifySshHost -> Text("Verify the SSH fingerprint when connecting",style=SettingsType.detail)
-                ServerUrlCheck.SshHostKeyChanged -> Text("SSH host key changed · Review the fingerprint when connecting",
-                    style=SettingsType.detail,color=colors.error)
                 ServerUrlCheck.LocalNetworkPermission -> Text("Local network access is needed to check this host",style=SettingsType.detail)
-                is ServerUrlCheck.Error -> {
-                    Box(Modifier.size(14.dp).border(1.dp,colors.error,CircleShape),contentAlignment=Alignment.Center) {
-                        Text("!",style=SettingsType.paneDetail,color=colors.error)
-                    }
-                    Text("Can’t reach host · ${status.reason}",style=SettingsType.detail,color=colors.error)
-                }
-                ServerUrlCheck.Editing -> Unit
+                else -> Unit
             }
         }
     }

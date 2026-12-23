@@ -599,7 +599,8 @@ class PaneChromeTest {
                 TerminalTabRail(windows,"tab",true,{actions+=it},{programs},{0},TabBarPosition.LEFT,style,
                     paneWorking={true},paneProgress={if(it.id=="progress") TerminalProgress("indeterminate",null) else null},
                     tabAttention={if(it.id=="tab") unread.intValue else 0},onStyle={style=it},animateWorking=false,onNewTab={actions+="new tab"}) {
-                    TerminalActions(true,true,{actions+="activity"},{actions+="switcher"},vertical=style==TabRailStyle.ICONS,showSwitcher=false) {
+                    TerminalActions(true,true,{actions+="activity"},{actions+="switcher"},attentionCount=1,
+                        vertical=style==TabRailStyle.ICONS,showSwitcher=false) {
                         TerminalKeyboardButton(true,true,keyboardVisible) {actions+="keyboard"}
                     }
                 }
@@ -657,8 +658,12 @@ class PaneChromeTest {
             val icon=ui.onNodeWithTag("Tab program icon tab",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
             val paintedRight=icon.center.x+with(railDensity) {12.5.dp.toPx()}
             val paintedTop=icon.top+with(railDensity) {3.5.dp.toPx()}
-            assertTrue("The dot should overlap the icon's top-right edge",
-                dot.left<paintedRight && dot.right>paintedRight && dot.top<paintedTop && dot.bottom>paintedTop)
+            val dotOverhang=with(railDensity) {(if(mode=="titles") 2.dp else 0.dp).toPx()}
+            assertEquals("The active tab dot should sit closer to the icon",paintedRight+dotOverhang,dot.right,1.5f)
+            assertTrue(dot.top<paintedTop && dot.bottom>paintedTop)
+            val eye=ui.onNodeWithContentDescription("Activity").fetchSemanticsNode().boundsInRoot
+            val eyeDot=ui.onNodeWithTag("Activity unread dot",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+            assertEquals(with(railDensity) {7.dp.toPx()},eyeDot.center.x-eye.center.x,1f)
             listOf("Show keyboard","Activity").forEach {description->
                 ui.onNodeWithContentDescription(description).assertIsDisplayed().assertWidthIsEqualTo(36.dp).performClick()
             }

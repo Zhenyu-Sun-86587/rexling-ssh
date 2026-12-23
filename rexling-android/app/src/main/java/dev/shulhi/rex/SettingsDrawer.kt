@@ -226,7 +226,7 @@ internal val LocalSettingsHeaderInset=staticCompositionLocalOf {0.dp}
         val showBack=wideChild!=false || nested
         SettingsPageChrome(modifier,scrollUnderHeader,header={headerModifier->
             SettingsSurfaceHeader(title,onBack.takeIf {showBack},backDescription,subtitle,dismissEnabled,
-                headerActions,headerModifier,page=true)
+                headerActions,headerModifier)
         }) {
             CompositionLocalProvider(LocalDrawerDismiss provides onBack) {content()}
         }
@@ -311,7 +311,7 @@ internal enum class SettingsCategory(val title: String,val summary: String,val g
         Row(Modifier.widthIn(max=1120.dp).fillMaxSize().padding(horizontal=16.dp),
             horizontalArrangement=Arrangement.spacedBy(20.dp)) {
             SettingsPageChrome(Modifier.width(246.dp).fillMaxHeight().testTag("Settings navigation"),scrollUnderHeader=true,
-                header={header->SettingsSurfaceHeader("Settings",onClose,"Back to terminal",null,true,{},header,page=true)}) {
+                header={header->SettingsSurfaceHeader("Settings",onClose,"Back to terminal",null,true,{},header)}) {
                 Column(Modifier.weight(1f).fillMaxWidth().settingsVerticalScroll()
                     .selectableGroup().padding(top=8.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     sections.forEachIndexed {index,(destination,category)->
@@ -359,25 +359,21 @@ internal enum class SettingsCategory(val title: String,val summary: String,val g
 @Composable private fun SettingsSurfaceHeader(
     title: String,onBack: (() -> Unit)?,backDescription: String,subtitle: String?,
     dismissEnabled: Boolean,headerActions: @Composable RowScope.()->Unit,
-    modifier: Modifier=Modifier,page: Boolean=false,closeAction: @Composable ()->Unit={},
+    modifier: Modifier=Modifier,closeAction: @Composable ()->Unit={},
 ) {
     Row(modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
         if(onBack!=null) {
-            if(page) {
-                FilledTonalIconButton(
-                    onClick=onBack,enabled=dismissEnabled,shape=CircleShape,
-                    colors=IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor=MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor=MaterialTheme.colorScheme.onSurface,
-                    ),
-                    modifier=Modifier.size(48.dp).semantics {contentDescription=backDescription},
-                ) {
-                    ChromeSymbol(ChromeIcon.LEFT,Modifier.size(24.dp),LocalContentColor.current)
-                }
-                Spacer(Modifier.width(12.dp))
-            } else {
-                ChromeButton(ChromeIcon.LEFT,backDescription,enabled=dismissEnabled,onClick=onBack)
+            FilledTonalIconButton(
+                onClick=onBack,enabled=dismissEnabled,shape=CircleShape,
+                colors=IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor=MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor=MaterialTheme.colorScheme.onSurface,
+                ),
+                modifier=Modifier.size(48.dp).semantics {contentDescription=backDescription},
+            ) {
+                ChromeSymbol(ChromeIcon.LEFT,Modifier.size(24.dp),LocalContentColor.current)
             }
+            Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
             if(subtitle==null) Text(title,style=SettingsType.title)

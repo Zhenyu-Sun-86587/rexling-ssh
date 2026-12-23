@@ -15,6 +15,7 @@ import org.junit.Assert.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -99,14 +100,29 @@ class NetworkUiTest {
             EmptyServerContent(onAdd={editor=true},onScan={})
             if(editor) ServerEditor(null,{editor=false}) {_,_,_->null}
         }}
-        compose.onNodeWithText("Add Remote host").performClick()
+        compose.onNodeWithText("Add remote host manually").performClick()
         compose.onNodeWithText("Connection network").assertDoesNotExist()
         compose.onNodeWithText("Name").performTextInput("Shipyard")
         compose.onNodeWithText("Host address").performTextInput("https://shipyard")
-        compose.onNodeWithText("Phone network / VPN").performScrollTo().performClick()
-        compose.onNodeWithText("Built-in Tailscale").performClick()
-        compose.onNodeWithText("Set up / sign in").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText("Control server (optional)").assertIsDisplayed()
+        compose.onNodeWithText("Advanced").performScrollTo().performClick()
+        compose.onNodeWithText("Phone network / VPN").assertIsSelected()
+        compose.onNodeWithText("Built-in Tailscale").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("Not set up").assertDoesNotExist()
+        val setup=compose.onNodeWithText("Set up").performScrollTo().assertIsDisplayed()
+        val setupBounds=setup.fetchSemanticsNode().boundsInRoot
+        val builtInBounds=compose.onNodeWithText("Built-in Tailscale",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+        val detail=compose.onNodeWithText("Use a tailnet IP or device name.",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+        assertTrue(detail.top>=builtInBounds.bottom)
+        assertTrue(detail.top-builtInBounds.bottom<builtInBounds.height/2)
+        assertTrue(setupBounds.left>=builtInBounds.right-1f)
+        setup.performClick()
+        val connectionSettings=compose.onNodeWithText("Connection settings")
+        val control=compose.onNodeWithText("Control server (optional)")
+        control.assertDoesNotExist()
+        connectionSettings.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        control.performScrollTo().assertIsDisplayed()
+        connectionSettings.performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        control.assertDoesNotExist()
         compose.onNodeWithText("Connect").assertDoesNotExist()
         for(isDark in listOf(false,true)) {
             compose.runOnIdle {dark=isDark}
@@ -117,10 +133,9 @@ class NetworkUiTest {
         compose.onNodeWithContentDescription("Close network settings").performClick()
         compose.onNodeWithText("Shipyard").assertIsDisplayed()
         compose.onNodeWithText("https://shipyard").assertIsDisplayed()
-        compose.onNodeWithText("Set up / sign in").assertIsDisplayed()
-        compose.onNodeWithText("Built-in Tailscale").performClick()
-        compose.onNodeWithText("Phone network / VPN").performClick()
-        compose.onNodeWithText("Use this phone’s network and existing VPN.").assertIsDisplayed()
+        compose.onNodeWithText("Set up").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Phone network / VPN").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("Set up").assertDoesNotExist()
     }
     @Test fun signInStatusHasReadableLabelAndBusyFeedback() {
         var busy by androidx.compose.runtime.mutableStateOf(false)
@@ -144,13 +159,55 @@ class NetworkUiTest {
     }
     @Test fun emptyServerStateOpensAddServerInsteadOfQuickTailscaleSetup() {
         var added=0
-        compose.setContent {MaterialTheme {EmptyServerContent(onAdd={added++},onScan={})}}
-        compose.onNodeWithText("Welcome to Rexling").assertIsDisplayed()
+        var scanned=0
+        val hasCamera=InstrumentationRegistry.getInstrumentation().targetContext.packageManager
+            .hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+        compose.setContent {MaterialTheme {EmptyServerContent(onAdd={added++},onScan={scanned++})}}
+        val title=compose.onNodeWithText("Welcome to Rexling").assertIsDisplayed()
+        val manual=compose.onNodeWithText("Add remote host manually").assertIsDisplayed()
+        assertEquals(title.fetchSemanticsNode().boundsInRoot.center.x,manual.fetchSemanticsNode().boundsInRoot.center.x,1f)
         compose.onNodeWithText("Rex server URL").assertDoesNotExist()
         compose.onNodeWithText("Connect over Tailscale").assertDoesNotExist()
-        compose.onNodeWithText("Add Remote host").performClick()
-        compose.runOnIdle {assertEquals(1,added)}
+        manual.performClick()
+        val qr=compose.onNodeWithText("Pair via QR Code")
+        if(hasCamera) qr.assertIsDisplayed().performClick() else qr.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1,added)
+            assertEquals(if(hasCamera) 1 else 0,scanned)
+        }
     }
+    @Test fun connectedEditorTailnetAlignsReadyAndManage() {
+        var managed=0
+        compose.setContent {
+            MaterialTheme {ServerEditorTailscaleStatus("Running",true) {managed++}}
+        }
+        val status=compose.onNodeWithText("Ready",useUnmergedTree=true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("Connected").assertDoesNotExist()
+        val manage=compose.onNodeWithText("Manage").assertIsDisplayed()
+        val action=compose.onNodeWithText("Manage",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+        assertTrue(status.right<action.left)
+        assertEquals(status.center.y,action.center.y,2f)
+        manage.performClick()
+        compose.runOnIdle {assertEquals(1,managed)}
+    }
+
+    @Test fun reusableTailnetsRemainSelectableWithOrWithoutAttachedHosts() {
+        var selected by mutableStateOf<String?>(null)
+        compose.setContent {MaterialTheme {
+            TailnetConnectionChoices(
+                listOf(TailnetConnection("personal","Personal",2,true),TailnetConnection("work","Work",0,true)),
+                selected=selected,newReady=false,enabled=true,onSelect={selected=it},
+            )
+        }}
+        compose.onNodeWithText("Used by 2 remote hosts").assertIsDisplayed()
+        compose.onNodeWithText("Personal").performClick().assertIsSelected()
+        compose.onNodeWithText("No hosts using this connection").assertIsDisplayed()
+        compose.onNodeWithText("Work").performClick().assertIsSelected()
+        compose.onNodeWithText("Personal").assertIsNotSelected()
+        compose.onNodeWithText("Set up new connection").performClick().assertIsSelected()
+        compose.onNodeWithText("Work").assertIsNotSelected()
+    }
+
     @Test fun connectedDevicesAndRoutesShareTheTailnetStatusCard() {
         var dark by androidx.compose.runtime.mutableStateOf(false)
         compose.setContent {RexTheme(dark,ThemeCatalog.defaults[if(dark) 0 else 1]) {
