@@ -658,12 +658,17 @@ class PaneChromeTest {
             val icon=ui.onNodeWithTag("Tab program icon tab",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
             val paintedRight=icon.center.x+with(railDensity) {12.5.dp.toPx()}
             val paintedTop=icon.top+with(railDensity) {3.5.dp.toPx()}
-            val dotOverhang=with(railDensity) {(if(mode=="titles") 2.dp else 0.dp).toPx()}
-            assertEquals("The active tab dot should sit closer to the icon",paintedRight+dotOverhang,dot.right,1.5f)
+            assertEquals("The active tab dot should use the collapsed inset",paintedRight,dot.right,1.5f)
             assertTrue(dot.top<paintedTop && dot.bottom>paintedTop)
+            assertEquals(with(railDensity) {(-2).dp.toPx()},dot.top-icon.top,1f)
             val eye=ui.onNodeWithContentDescription("Activity").fetchSemanticsNode().boundsInRoot
-            val eyeDot=ui.onNodeWithTag("Activity unread dot",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
-            assertEquals(with(railDensity) {7.dp.toPx()},eyeDot.center.x-eye.center.x,1f)
+            val eyeDot=ui.onNodeWithTag("Activity unread dot",useUnmergedTree=true).assertWidthIsEqualTo(10.dp)
+            val eyeDotCenter=eyeDot.fetchSemanticsNode().boundsInRoot.center
+            assertEquals(with(railDensity) {7.dp.toPx()},eyeDotCenter.x-eye.center.x,1f)
+            assertEquals(with(railDensity) {(-5.5).dp.toPx()},eyeDotCenter.y-eye.center.y,1f)
+            val eyePixels=eyeDot.captureToImage().toPixelMap()
+            assertNotEquals("The eye dot should have a contrasting outline",
+                eyePixels[1,eyePixels.height/2],eyePixels[eyePixels.width/2,eyePixels.height/2])
             listOf("Show keyboard","Activity").forEach {description->
                 ui.onNodeWithContentDescription(description).assertIsDisplayed().assertWidthIsEqualTo(36.dp).performClick()
             }

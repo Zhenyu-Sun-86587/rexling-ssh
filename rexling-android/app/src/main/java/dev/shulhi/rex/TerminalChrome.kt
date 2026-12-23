@@ -856,9 +856,9 @@ internal val activityButtonDiameter=41.dp
                 ChromeSymbol(ChromeIcon.EYE,color=MaterialTheme.colorScheme.onSurface.copy(alpha=if(activityEnabled) .85f else .3f))
             }
             // Badge the eye glyph, rather than the corner of its larger touch target.
-            if(attentionCount>0) Box(Modifier.align(Alignment.Center).offset(x=7.dp,y=(-4).dp).size(9.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(5.dp)).padding(1.dp)
-                .background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)).semantics {testTag="Activity unread dot"})
+            if(attentionCount>0) Box(Modifier.align(Alignment.Center).offset(x=7.dp,y=(-5.5).dp).size(10.dp)
+                .border(1.5.dp,MaterialTheme.colorScheme.surface,CircleShape)
+                .background(MaterialTheme.colorScheme.primary,CircleShape).semantics {testTag="Activity unread dot"})
         }
         if(vertical) keyboard?.invoke()
     }
